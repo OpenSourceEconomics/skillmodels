@@ -3,7 +3,8 @@
 import pickle
 from types import MappingProxyType
 
-from skillmodels.common.types import FactorInfo, _make_immutable
+from skillmodels._input_validation import _make_immutable
+from skillmodels.common.types import FactorInfo
 
 
 def test_make_immutable_list_to_tuple() -> None:

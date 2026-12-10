@@ -18,6 +18,24 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - `TobitMeasurement(interval_columns=(lo, hi))` observes a person either exactly or
   only by an interval of the latent response read from two data columns, with shared
   intercept, loadings and error SD (CHS; AF raises `NotImplementedError`).
+- The configuration records (`ModelSpec`, `FactorSpec`, `CorrectionSpec`,
+  `AnchoringSpec`, `Normalizations`, the measurement models and the three estimation
+  options classes) are Pydantic dataclasses that validate every field and every
+  container entry on construction and store one type per field: an `int` passed to a
+  float field is stored as a `float`, a `list` as a `tuple`, a mapping as a frozen
+  `MappingProxyType`. Booleans, strings and NumPy scalars are refused for numeric
+  fields, and integer fields (counts, `stagemap`, `n_categories`) accept a Python
+  `int` only. Invalid field data raises `ModelSpecInitializationError` or
+  `OptionsInitializationError`, naming each failing field; domain checks keep raising
+  `ValueError`.
+- Behaviour changes: `ModelSpec(measurement_models=None)` and
+  `ModelSpec(missing_observed_factor_moments=None)` are refused (pass `{}` or omit);
+  `AFEstimationOptions(optimizer_options=None)` and
+  `AMNEstimationOptions(optimizer_options=None)` likewise. `ModelSpec.factors` is a
+  field rather than a property.
+- Public functions convert a Python `int` passed to a `float` parameter to a `float`
+  (`skillmodels._beartype_conf.entry_point`). The test suite checks internal code
+  without the numeric tower, so internal code receives exactly the annotated type.
 
 ## 0.1.1
 

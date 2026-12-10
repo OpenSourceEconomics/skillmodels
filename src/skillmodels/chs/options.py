@@ -1,36 +1,42 @@
 """CHS-specific estimation options."""
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from types import MappingProxyType
+from dataclasses import field
 from typing import Any, Literal
 
-from skillmodels._beartype_conf import OPTIONS_CONF, beartype_init
-from skillmodels.common.types import ensure_containers_are_immutable
+from pydantic.dataclasses import dataclass
+
+from skillmodels._input_validation import (
+    STRICT_CONFIG,
+    ConfigFloat,
+    ExactInt,
+    FrozenMapping,
+    translate_validation_errors,
+)
+from skillmodels.exceptions import OptionsInitializationError
 
 
-@beartype_init(OPTIONS_CONF)
-@dataclass(frozen=True)
+@translate_validation_errors(OptionsInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class CHSEstimationOptions:
     """Tuning parameters for the CHS Kalman-MLE estimator."""
 
     robust_bounds: bool = True
     """Whether to use robust bounds."""
-    bounds_distance: float = 1e-3
+    bounds_distance: ConfigFloat = 1e-3
     """Distance for bounds. Zeroed out if `robust_bounds` is False."""
-    sigma_points_scale: float = 2
+    sigma_points_scale: ConfigFloat = 2.0
     """Scaling factor for sigma points in unscented transform."""
-    split_dataset: int = 1
+    split_dataset: ExactInt = 1
     """Number of slices of the individuals over which the gradient is accumulated.
 
     More slices lower the peak memory of the gradient; the result is the same."""
-    clipping_lower_bound: float = -1e30
+    clipping_lower_bound: ConfigFloat = -1e30
     """Lower bound for soft clipping."""
-    clipping_upper_bound: float | None = None
+    clipping_upper_bound: ConfigFloat | None = None
     """Upper bound for soft clipping (None for no upper bound)."""
-    clipping_lower_hardness: float = 1
+    clipping_lower_hardness: ConfigFloat = 1.0
     """Hardness of lower clipping."""
-    clipping_upper_hardness: float = 1
+    clipping_upper_hardness: ConfigFloat = 1.0
     """Hardness of upper clipping."""
     start_params_strategy: Literal["none", "constant", "spearman", "amn"] = "amn"
     """How to populate the `value` column of the `params_template`.
@@ -55,9 +61,7 @@ class CHSEstimationOptions:
     `estimate_chs` forwards it as `estimate_ml`'s
     `optimize_options["algorithm"]` (e.g. `"scipy_lbfgsb"`, `"fides"`)."""
 
-    optimizer_options: Mapping[str, Any] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    optimizer_options: FrozenMapping[str, Any] = field(default_factory=dict)
     """Algorithm-specific options (`optimize_options["algo_options"]`).
 
     Forwarded by `estimate_chs` to `estimate_ml` (e.g. convergence
@@ -71,9 +75,7 @@ class CHSEstimationOptions:
     point by a penalty worse than the start value, so a trust-region step into
     a numerically explosive region is rejected and the radius shrinks."""
 
-    estimate_ml_options: Mapping[str, Any] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    estimate_ml_options: FrozenMapping[str, Any] = field(default_factory=dict)
     """Extra keyword arguments forwarded verbatim to `estimagic.estimate_ml`.
 
     The generic estimagic pass-through for everything beyond the optimiser
@@ -87,13 +89,3 @@ class CHSEstimationOptions:
     def __post_init__(self) -> None:  # noqa: D105
         if not self.robust_bounds:
             object.__setattr__(self, "bounds_distance", 0.0)
-        object.__setattr__(
-            self,
-            "optimizer_options",
-            ensure_containers_are_immutable(dict(self.optimizer_options)),
-        )
-        object.__setattr__(
-            self,
-            "estimate_ml_options",
-            ensure_containers_are_immutable(dict(self.estimate_ml_options)),
-        )

@@ -13,9 +13,8 @@ params DataFrame.
 import numpy as np
 import optimagic as om
 import pandas as pd
-from beartype import beartype
 
-from skillmodels._beartype_conf import ESTIMATION_CONF
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.amn.minimum_distance import (
     _STAGE2_FIXED_CATEGORIES,
     solve_minimum_distance,
@@ -193,7 +192,7 @@ def _fail_if_non_gaussian_measurements(model_spec: ModelSpec) -> None:
         raise NotImplementedError(msg)
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def estimate_amn(
     model_spec: ModelSpec,
     data: pd.DataFrame,

@@ -60,7 +60,7 @@ def _model(measurement_models=None, anchoring=None) -> ModelSpec:
                 transition_function="linear",
             ),
         },
-        measurement_models=measurement_models,
+        measurement_models=measurement_models or {},
         anchoring=anchoring,
     )
 

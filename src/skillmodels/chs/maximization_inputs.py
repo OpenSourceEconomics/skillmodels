@@ -11,14 +11,13 @@ import jax.numpy as jnp
 import numpy as np
 import optimagic as om
 import pandas as pd
-from beartype import beartype
 from jax import Array
 from numpy.typing import NDArray
 from scipy.special import ndtri
 
 import skillmodels.chs.likelihood as lf
 import skillmodels.chs.likelihood_debug as lfd
-from skillmodels._beartype_conf import ESTIMATION_CONF
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.amn.estimate import estimate_amn
 from skillmodels.amn.mixture_em import InsufficientCompleteCasesError
 from skillmodels.amn.start_values import (
@@ -70,7 +69,7 @@ _SLICED_DATA = (
 )
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def get_maximization_inputs(  # noqa: C901, PLR0915
     model_spec: ModelSpec,
     data: pd.DataFrame,

@@ -6,11 +6,10 @@ from collections.abc import Mapping, Sequence
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
-from beartype import beartype
 from jax import Array
 from numpy.typing import NDArray
 
-from skillmodels._beartype_conf import SIMULATION_CONF
+from skillmodels._beartype_conf import SIMULATION_CONF, entry_point
 from skillmodels.common.anchoring import anchor_states_df
 from skillmodels.common.measurement_models import (
     MeasurementFamily,
@@ -33,7 +32,7 @@ from skillmodels.common.types import (
 )
 
 
-@beartype(conf=SIMULATION_CONF)
+@entry_point(SIMULATION_CONF)
 def simulate_dataset(
     model_spec: ModelSpec,
     params: pd.DataFrame,
@@ -651,7 +650,7 @@ def _draw_by_family(
     return out
 
 
-@beartype(conf=SIMULATION_CONF)
+@entry_point(SIMULATION_CONF)
 def simulate_policy_effect(
     model_spec: ModelSpec,
     params: pd.DataFrame,

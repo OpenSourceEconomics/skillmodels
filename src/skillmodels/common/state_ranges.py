@@ -14,12 +14,11 @@ imported it across the subpackage boundary, which motivated the move.
 """
 
 import pandas as pd
-from beartype import beartype
 
-from skillmodels._beartype_conf import DIAGNOSTICS_CONF
+from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def create_state_ranges(
     filtered_states: pd.DataFrame,
     factors: tuple[str, ...] | list[str],

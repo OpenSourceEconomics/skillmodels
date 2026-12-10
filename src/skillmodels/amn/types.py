@@ -7,65 +7,72 @@ production-function regression); each stage's output is held in
 `AMNStageResults`.
 """
 
-from collections.abc import Mapping
-from dataclasses import dataclass
-from types import MappingProxyType
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
-from skillmodels._beartype_conf import OPTIONS_CONF, beartype_init
+from skillmodels._input_validation import (
+    STRICT_CONFIG,
+    ConfigFloat,
+    ExactInt,
+    FrozenMapping,
+    translate_validation_errors,
+)
 from skillmodels.common.model_spec import ModelSpec
-from skillmodels.common.types import ensure_containers_are_immutable
+from skillmodels.exceptions import OptionsInitializationError
 
 
-@beartype_init(OPTIONS_CONF)
-@dataclass(frozen=True, init=False)
+@translate_validation_errors(OptionsInitializationError)
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG)
 class AMNEstimationOptions:
     """Configuration options for the AMN estimator."""
 
-    em_max_iter: int
+    em_max_iter: ExactInt = 500
     """Maximum EM iterations in Stage 1."""
 
-    em_tol: float
+    em_tol: ConfigFloat = 1e-6
     """Log-likelihood tolerance for EM convergence."""
 
-    em_n_init: int
+    em_n_init: ExactInt = 5
     """Number of EM restarts; keep the highest-likelihood fit."""
 
-    em_reg_covar: float
+    em_reg_covar: ConfigFloat = 1e-6
     """Diagonal ridge added to each EM covariance for numerical stability."""
 
-    n_simulation_draws: int
+    n_simulation_draws: ExactInt = 100_000
     """Synthetic latent-factor panel size for Stage 3."""
 
-    minimum_distance_weighting: Literal["identity", "optimal"]
+    minimum_distance_weighting: Literal["identity", "optimal"] = "identity"
     """Stage 2 minimum-distance weighting. `"identity"` (the paper's default
     and currently the only implemented option) is an unweighted identity metric
     over per-component means and full covariance matrices. `"optimal"` is
     reserved for a future 2-step Avar-weighted criterion and currently raises
     `NotImplementedError`."""
 
-    allow_ces_overnormalization: bool
+    optimizer_algorithm: str = "scipy_lbfgsb"
+    """optimagic algorithm name for Stage 2 minimum-distance optimization."""
+
+    optimizer_options: FrozenMapping[str, Any] = field(default_factory=dict)
+    """Additional kwargs forwarded to optimagic in Stage 2."""
+
+    _: KW_ONLY
+
+    allow_ces_overnormalization: bool = False
     """Opt out of the CES minimal-normalization guard. When True, extra
     normalized CES loadings are treated as a deliberate fixed-loadings
     analysis rather than a (Freyberger-adaptation-defeating) error."""
 
-    optimizer_algorithm: str
-    """optimagic algorithm name for Stage 2 minimum-distance optimization."""
-
-    optimizer_options: MappingProxyType[str, Any]
-    """Additional kwargs forwarded to optimagic in Stage 2."""
-
-    keep_synthetic_panel: bool
+    keep_synthetic_panel: bool = False
     """Retain the Stage-3 simulated panel on the result for diagnostics. Off
     by default to keep result objects compact."""
 
-    seed: int
+    seed: ExactInt = 0
     """RNG seed used for Stage 3 simulation and bootstrap inference."""
 
-    mixture_em_method: Literal["complete_case", "missing_data"]
+    mixture_em_method: Literal["complete_case", "missing_data"] = "complete_case"
     """Stage-1 mixture EM method. `"complete_case"` (default) fits `sklearn`'s
     `GaussianMixture` on listwise-complete rows and raises
     `InsufficientCompleteCasesError` when fewer than `n_mixtures` rows are
@@ -76,64 +83,19 @@ class AMNEstimationOptions:
     the option values differ (seeding picks the method and a row cap explicitly,
     rather than the estimator switching silently)."""
 
-    mixture_em_max_rows: int | None
+    mixture_em_max_rows: ExactInt | None = None
     """Optional cap on the number of rows used to fit the Stage-1 mixture. `None`
     (default) uses every row. When set, rows are subsampled with `seed` before
     fitting. CHS seeding sets a modest cap so the per-restart cost of the
     missing-data EM stays bounded; standalone estimation keeps the full sample."""
 
-    allow_never_observed_measurements: bool
+    allow_never_observed_measurements: bool = False
     """Whether the missing-data EM may proceed when an augmented-measure column is
     never observed in any (sub)sampled row. `False` (default) raises, since such a
     column's moments are unidentified and would feed noise into Stage 2. CHS
     seeding sets `True`: the row cap can drop every observation of a rare
     measurement, and the seeded value is harmless because `estimate_chs` re-fits
     every parameter from the data."""
-
-    def __init__(  # noqa: D107
-        self,
-        em_max_iter: int = 500,
-        em_tol: float = 1e-6,
-        em_n_init: int = 5,
-        em_reg_covar: float = 1e-6,
-        n_simulation_draws: int = 100_000,
-        minimum_distance_weighting: Literal["identity", "optimal"] = "identity",
-        optimizer_algorithm: str = "scipy_lbfgsb",
-        optimizer_options: Mapping[str, Any] | None = None,
-        *,
-        allow_ces_overnormalization: bool = False,
-        keep_synthetic_panel: bool = False,
-        seed: int = 0,
-        mixture_em_method: Literal["complete_case", "missing_data"] = "complete_case",
-        mixture_em_max_rows: int | None = None,
-        allow_never_observed_measurements: bool = False,
-    ) -> None:
-        object.__setattr__(self, "em_max_iter", em_max_iter)
-        object.__setattr__(self, "em_tol", em_tol)
-        object.__setattr__(self, "em_n_init", em_n_init)
-        object.__setattr__(self, "em_reg_covar", em_reg_covar)
-        object.__setattr__(self, "n_simulation_draws", n_simulation_draws)
-        object.__setattr__(
-            self, "minimum_distance_weighting", minimum_distance_weighting
-        )
-        object.__setattr__(
-            self, "allow_ces_overnormalization", allow_ces_overnormalization
-        )
-        object.__setattr__(self, "optimizer_algorithm", optimizer_algorithm)
-        object.__setattr__(
-            self,
-            "optimizer_options",
-            ensure_containers_are_immutable(optimizer_options or {}),
-        )
-        object.__setattr__(self, "keep_synthetic_panel", keep_synthetic_panel)
-        object.__setattr__(self, "seed", seed)
-        object.__setattr__(self, "mixture_em_method", mixture_em_method)
-        object.__setattr__(self, "mixture_em_max_rows", mixture_em_max_rows)
-        object.__setattr__(
-            self,
-            "allow_never_observed_measurements",
-            allow_never_observed_measurements,
-        )
 
 
 @dataclass(frozen=True)

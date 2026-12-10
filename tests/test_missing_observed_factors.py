@@ -63,7 +63,7 @@ def _model(
         factors=factors,
         observed_factors=OBSERVED,
         n_mixtures=n_mixtures,
-        missing_observed_factor_moments=moments,
+        missing_observed_factor_moments=moments or {},
     )
 
 
@@ -234,7 +234,7 @@ def _endogenous_model(moments: dict | None) -> ModelSpec:
             ),
         },
         observed_factors=("x", "z"),
-        missing_observed_factor_moments=moments,
+        missing_observed_factor_moments=moments or {},
     )
 
 
@@ -463,7 +463,7 @@ def test_unscented_predict_integrates_out_missing_observed_factors(
 ) -> None:
     inp = _predict_inputs()
     exp_means, exp_covs = _analytic_prediction(inp)
-    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(4, 2)
+    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(4, 2.0)
     # The unscented predict adds shocks in the unanchored output scale.
     shock_sds = inp["shock_sds"] / inp["scaling"][1, :2]
     means, chols = kalman_predict(
@@ -510,7 +510,7 @@ def test_unscented_predict_augmented_by_observed_cells_equals_larger_kappa() -> 
         jnp.array(inp["constants"]),
         jnp.array(inp["observed"]),
     )
-    aug_scaling, aug_weights = calculate_sigma_scaling_factor_and_weights(4, 2)
+    aug_scaling, aug_weights = calculate_sigma_scaling_factor_and_weights(4, 2.0)
     aug_means, aug_chols = kalman_predict(
         *common,
         aug_scaling,
@@ -519,7 +519,7 @@ def test_unscented_predict_augmented_by_observed_cells_equals_larger_kappa() -> 
         observed_factor_vars=jnp.zeros((3, 2)),
         missing_observed_indices=(0, 1),
     )
-    plain_scaling, plain_weights = calculate_sigma_scaling_factor_and_weights(2, 4)
+    plain_scaling, plain_weights = calculate_sigma_scaling_factor_and_weights(2, 4.0)
     plain_means, plain_chols = kalman_predict(
         *common, plain_scaling, plain_weights, *rest
     )
