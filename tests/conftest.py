@@ -16,15 +16,11 @@ needs. No annotations in that module are user-facing.
 from beartype import BeartypeConf
 from beartype.claw import beartype_package
 
-# Mirror the perimeter conf's PEP-484 numeric tower so `int` satisfies
-# `float`-typed parameters. Without this every `value=1` call site
-# (e.g. `FixedConstraintWithValue(value=1)`) trips the claw checker.
+# No numeric tower: internal code receives values the boundary has converted, so
+# an `int` passed where a `float` is annotated is a bug.
 beartype_package(
     "skillmodels",
-    conf=BeartypeConf(
-        is_pep484_tower=True,
-        claw_skip_package_names=("skillmodels.chs.qr",),
-    ),
+    conf=BeartypeConf(claw_skip_package_names=("skillmodels.chs.qr",)),
 )
 
 from dataclasses import replace  # noqa: E402

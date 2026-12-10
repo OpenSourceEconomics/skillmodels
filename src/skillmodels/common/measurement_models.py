@@ -30,7 +30,6 @@ The families:
 import enum
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -38,22 +37,33 @@ import numpy as np
 from jax import Array
 from jax.scipy.special import log_ndtr
 from jax.scipy.stats import norm
+from pydantic.dataclasses import dataclass
 
-from skillmodels._beartype_conf import MODEL_SPEC_CONF, beartype_init
+from skillmodels._input_validation import (
+    STRICT_CONFIG,
+    ConfigFloat,
+    ExactInt,
+    Pair,
+    translate_validation_errors,
+)
 from skillmodels.common.normal_terms import log_normal_interval_mass
+from skillmodels.exceptions import ModelSpecInitializationError
 
 
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class GaussianMeasurement:
     """Continuous measure with a free normal measurement-error SD (the default)."""
 
 
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class ProbitMeasurement:
     """Binary 0/1 measure with a standard-normal latent error (scale fixed to 1)."""
 
 
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class TobitMeasurement:
     """Censored-normal measure (not truncated, selected, or zero-inflated).
 
@@ -75,26 +85,24 @@ class TobitMeasurement:
     for every observation.
     """
 
-    lower: float | None = 0.0
+    lower: ConfigFloat | None = 0.0
     """Lower censoring bound, or `None` for no lower censoring."""
-    upper: float | None = None
+    upper: ConfigFloat | None = None
     """Upper censoring bound, or `None` for no upper censoring."""
-    interval_columns: tuple[str, str] | None = None
+    interval_columns: Pair[str] | None = None
     """Names of the data columns with the lower and the upper end of the latent
     interval of each observation whose value is missing, or `None`. Both ends are
     NaN where no interval is observed; `-inf` / `inf` mark an open end."""
 
     def __post_init__(self) -> None:  # noqa: D105
-        if self.interval_columns is not None:
-            columns = tuple(self.interval_columns)
-            if len(columns) != 2 or columns[0] == columns[1]:
-                msg = (
-                    "TobitMeasurement.interval_columns must name two distinct data "
-                    f"columns (lower end, upper end), got {columns}."
-                )
-                raise ValueError(msg)
-            object.__setattr__(self, "interval_columns", columns)
-        elif self.lower is None and self.upper is None:
+        columns = self.interval_columns
+        if columns is not None and columns[0] == columns[1]:
+            msg = (
+                "TobitMeasurement.interval_columns must name two distinct data "
+                f"columns (lower end, upper end), got {columns}."
+            )
+            raise ValueError(msg)
+        if columns is None and self.lower is None and self.upper is None:
             msg = (
                 "TobitMeasurement needs at least one finite censoring bound or "
                 "interval_columns."
@@ -112,8 +120,8 @@ class TobitMeasurement:
             raise ValueError(msg)
 
 
-@beartype_init(MODEL_SPEC_CONF)
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class OrderedProbitMeasurement:
     """Ordered categorical measure with integer codes `0, ..., n_categories - 1`.
 
@@ -123,18 +131,10 @@ class OrderedProbitMeasurement:
     free. With `n_categories=2` the model equals `ProbitMeasurement`.
     """
 
-    n_categories: int
+    n_categories: ExactInt
     """Number of categories `K`; at least 2."""
 
     def __post_init__(self) -> None:  # noqa: D105
-        if isinstance(self.n_categories, bool) or not isinstance(
-            self.n_categories, int
-        ):
-            msg = (
-                "OrderedProbitMeasurement.n_categories must be an int, not "
-                f"{type(self.n_categories).__name__}."
-            )
-            raise TypeError(msg)
         if self.n_categories < 2:
             msg = (
                 "OrderedProbitMeasurement needs at least 2 categories, got "
@@ -177,8 +177,8 @@ def resolve_measurement_family(
     if isinstance(model, ProbitMeasurement):
         return MeasurementFamily.PROBIT, -math.inf, math.inf
     if isinstance(model, TobitMeasurement):
-        lower = -math.inf if model.lower is None else float(model.lower)
-        upper = math.inf if model.upper is None else float(model.upper)
+        lower = -math.inf if model.lower is None else model.lower
+        upper = math.inf if model.upper is None else model.upper
         return MeasurementFamily.TOBIT, lower, upper
     if isinstance(model, OrderedProbitMeasurement):
         return MeasurementFamily.ORDERED_PROBIT, -math.inf, math.inf

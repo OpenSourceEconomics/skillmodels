@@ -233,8 +233,16 @@ These are not in `__all__` but are imported directly by application projects:
 - All model configuration and internal data structures use frozen dataclasses
 - Dict fields on internal dataclasses use `MappingProxyType` (not `Mapping`); wrap at
   the call site with `MappingProxyType(...)`
-- Dict fields on user-facing dataclasses (`AnchoringSpec`, `Normalizations`) use
-  `Mapping` with `__post_init__` conversion via `ensure_containers_are_immutable()`
+- User-facing configuration records (`ModelSpec`, `FactorSpec`, `CorrectionSpec`,
+  `AnchoringSpec`, `Normalizations`, measurement models, estimation options) are
+  Pydantic dataclasses with `STRICT_CONFIG` and the field types of
+  `skillmodels._input_validation` (`ConfigFloat`, `ExactInt`, `Tuple`, `Pair`,
+  `FrozenMapping`), wrapped in `translate_validation_errors`. They convert at
+  construction; do not add type checks or conversions in `__post_init__`, which is for
+  domain checks only
+- Public functions use `@entry_point(<CONF>)` from `skillmodels._beartype_conf`, not
+  bare `@beartype`. Internal code gets no numeric tower in the test claw: pass `1.0`,
+  not `1`, to a `float` parameter
 - List fields use `tuple`, set fields use `frozenset`
 - `ensure_containers_are_immutable()` recursively converts dict→MappingProxyType,
   list→tuple, set→frozenset

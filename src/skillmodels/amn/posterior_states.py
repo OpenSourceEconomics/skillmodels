@@ -28,9 +28,8 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from beartype import beartype
 
-from skillmodels._beartype_conf import ESTIMATION_CONF
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.amn.mixture_em import build_augmented_measure_matrix
 from skillmodels.amn.types import AMNEstimationResult
 from skillmodels.common.process_model import process_model
@@ -48,7 +47,7 @@ def _to_float(value: object) -> float:
     return float(value)  # ty: ignore[invalid-argument-type]
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def get_amn_posterior_states(  # noqa: C901, PLR0912, PLR0915
     amn_result: AMNEstimationResult,
     data: pd.DataFrame,

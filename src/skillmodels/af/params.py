@@ -1,13 +1,13 @@
 """Parameter index construction and parsing for AF estimation."""
 
-from types import MappingProxyType
-from typing import Any
+from collections.abc import Mapping
 
 import numpy as np
 import optimagic as om
 import pandas as pd
 
 from skillmodels.common.constraints import FixedConstraintWithValue
+from skillmodels.common.model_spec import FactorSpec
 from skillmodels.common.types import Normalizations, TransitionInfo
 
 
@@ -245,7 +245,7 @@ def _measurement_index_tuples(
 
 
 def get_measurements_per_factor(
-    factors: MappingProxyType[str, Any],
+    factors: Mapping[str, FactorSpec],
     period: int,
 ) -> dict[str, tuple[str, ...]]:
     """Extract measurement variable names per factor for a given period.
@@ -266,7 +266,7 @@ def get_measurements_per_factor(
 
 
 def get_normalizations_for_period(
-    factors: MappingProxyType[str, Any],
+    factors: Mapping[str, FactorSpec],
     period: int,
 ) -> dict[str, dict[tuple[str, str], float]]:
     """Extract normalization constraints for a given period.

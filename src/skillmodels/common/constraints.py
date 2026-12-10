@@ -719,7 +719,7 @@ def _get_anchoring_constraints(  # noqa: C901
         if locs:
             loc = tuple(locs)
             constraints.append(
-                FixedConstraintWithValue(loc=loc, value=0),
+                FixedConstraintWithValue(loc=loc, value=0.0),
             )
 
     if not anchoring_info.free_controls:
@@ -730,7 +730,7 @@ def _get_anchoring_constraints(  # noqa: C901
         if ind_tups:
             loc = tuple(ind_tups)
             constraints.append(
-                FixedConstraintWithValue(loc=loc, value=0),
+                FixedConstraintWithValue(loc=loc, value=0.0),
             )
 
     if not anchoring_info.free_loadings:
@@ -744,7 +744,7 @@ def _get_anchoring_constraints(  # noqa: C901
         if ind_tups:
             loc = tuple(ind_tups)
             constraints.append(
-                FixedConstraintWithValue(loc=loc, value=1),
+                FixedConstraintWithValue(loc=loc, value=1.0),
             )
 
     return constraints
