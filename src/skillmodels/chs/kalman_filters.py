@@ -192,7 +192,7 @@ def reset_negligible_mixture_components(
 
 def calculate_sigma_scaling_factor_and_weights(
     n_states: int,
-    kappa: float = 2,
+    kappa: float = 2.0,
 ) -> tuple[Array, Array]:
     """Calculate the scaling factor and weights for sigma points according to Julier.
 

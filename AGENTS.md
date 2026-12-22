@@ -231,8 +231,8 @@ These are not in `__all__` but are imported directly by application projects:
 ### Immutability Conventions
 
 - All model configuration and internal data structures use frozen dataclasses
-- Dict fields on internal dataclasses use `MappingProxyType` (not `Mapping`); wrap at
-  the call site with `MappingProxyType(...)`
+- Dict fields on internal dataclasses hold a `MappingProxyType`; wrap at the call site
+  with `MappingProxyType(...)`
 - User-facing configuration records (`ModelSpec`, `FactorSpec`, `CorrectionSpec`,
   `AnchoringSpec`, `Normalizations`, measurement models, estimation options) are
   Pydantic dataclasses with `STRICT_CONFIG` and the field types of

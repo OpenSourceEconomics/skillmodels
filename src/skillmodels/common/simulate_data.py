@@ -439,21 +439,21 @@ def _convert_policy_periods(
     """Convert ``"period"`` keys in policy dicts to ``"aug_period"``.
 
     Policies may specify either ``"period"`` (public API) or ``"aug_period"``
-    (legacy/internal). This normalises to ``"aug_period"`` for the simulation loop.
+    (legacy/internal). This normalises to ``"aug_period"`` for the simulation loop
+    and stores `effect_size` and `standard_deviation` as floats.
     """
     converted = []
     for policy in policies:
-        if "aug_period" in policy:
-            converted.append(policy)
-        elif "period" in policy:
-            p = dict(policy)
+        p = dict(policy)
+        if "aug_period" not in p:
+            if "period" not in p:
+                raise ValueError("Each policy dict must contain a 'period' key.")
             period = p.pop("period")
-            aug_periods = endogenous_factors_info.aug_periods_from_period(period)
             # Use the first aug_period for the given period
-            p["aug_period"] = aug_periods[0]
-            converted.append(p)
-        else:
-            raise ValueError("Each policy dict must contain a 'period' key.")
+            p["aug_period"] = endogenous_factors_info.aug_periods_from_period(period)[0]
+        p["effect_size"] = float(p["effect_size"])
+        p["standard_deviation"] = float(p["standard_deviation"])
+        converted.append(p)
     return converted
 
 

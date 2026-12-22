@@ -39,7 +39,7 @@ def combine_distribution_plots(
     title_kwargs: dict[str, Any] | None = None,
     eye_x: float = 2.2,
     eye_y: float = 2.2,
-    eye_z: float = 1,
+    eye_z: float = 1.0,
 ) -> go.Figure:
     """Combine individual plots into figure with subplots.
 
@@ -174,7 +174,7 @@ def univariate_densities(
     show_rug: bool = False,
     curve_type: str = "kde",
     colorscale: str = "D3",
-    bin_size: float = 1,
+    bin_size: float = 1.0,
     distplot_kwargs: dict[str, Any] | None = None,
     layout_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, go.Figure]:

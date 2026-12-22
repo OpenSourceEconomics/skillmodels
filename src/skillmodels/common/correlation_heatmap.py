@@ -32,7 +32,7 @@ def plot_correlation_heatmap(
     annotate: bool = True,
     annotation_fontsize: int = 13,
     annotation_text_color: str = "black",
-    annotation_text_angle: float = 0,
+    annotation_text_angle: float = 0.0,
     axes_tick_fontsize: tuple[int, int] = (12, 12),
     axes_tick_label_angle: tuple[float, float] = (90.0, 0.0),
     axes_tick_label_color: tuple[str, str] = ("black", "black"),
