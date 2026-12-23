@@ -46,7 +46,8 @@ def process_debug_data(
         - filtered_states (pd.DataFrame). Tidy DataFrame with filtered states
             after the last update of each period. The columns are the factor names,
             "period" and "id". The filtered states are already aggregated over
-            mixture distributions.
+            mixture distributions. Missing in the (augmented) periods after a
+            person's last observation; the state ranges leave these out.
         - state_ranges: The keys are the names of the latent factors.
             The values are DataFrames with the columns "period", "minimum", "maximum".
             Note that this aggregates over mixture distributions.

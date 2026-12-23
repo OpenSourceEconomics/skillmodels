@@ -7,6 +7,9 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 ## Unreleased
 
 - Require Python 3.15.
+- **Breaking:** CHS individual states for endogenous models now have one row per
+  person and represented calendar period. Each factor uses its own measurement
+  half. Investment is missing when the last period has no investment step.
 - `univariate_densities` draws its figures itself: Plotly 7 removed
   `create_distplot`, which left every figure empty with only a warning.
 - Update the tooling to the current boilerplate: new pre-commit hooks (codespell, dead
@@ -58,6 +61,11 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - `estimate_chs` accepts `lower_bounds` and `upper_bounds`, and moves the start values
   onto linear equality constraints. Fixed parameters and equality groups stay as they
   are; an error is raised if the bounds do not allow it.
+- CHS freezes each filter after its last observed measurement or anchoring outcome.
+  This preserves the likelihood and protects its gradient from predictions on
+  inactive inputs. Transitions used for later observations still need finite
+  values and derivatives. Subsequent filtered states are missing, so state
+  ranges and variance decompositions can change.
 - Transition plots use the person-periods in which all factors are observed.
 
 ## 0.1.1

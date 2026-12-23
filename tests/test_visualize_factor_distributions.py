@@ -163,3 +163,26 @@ def test_univariate_densities_draw_a_density_that_integrates_to_one(curve_type) 
         if curve_type == "normal":
             expected = norm.pdf(curve.x, np.mean(histogram.x), np.std(histogram.x))
             np.testing.assert_allclose(curve.y, expected, rtol=1e-6)
+
+
+@pytest.mark.filterwarnings("error:.*plot.* failed", "error:.*Plotting.* failed")
+def test_density_plots_skip_persons_without_filtered_states() -> None:
+    """Filtered states are missing after a person's last observation."""
+    data, _params, states = _load_model2_filtered()
+    states = states.copy()
+    factors = list(MODEL2.factors)
+    first_person = states.reset_index()["id"].to_numpy() == 0
+    states.loc[first_person, factors] = np.nan
+    densities = univariate_densities(
+        data=data, model_spec=MODEL2, period=1, filtered_states=states
+    )
+    contours = bivariate_density_contours(
+        data=data, model_spec=MODEL2, period=1, filtered_states=states, n_points=5
+    )
+    surfaces = bivariate_density_surfaces(
+        data=data, model_spec=MODEL2, period=1, filtered_states=states, n_points=5
+    )
+    for fig in densities.values():
+        assert len(fig.data)
+    for fig in (*contours.values(), *surfaces.values()):
+        assert np.isfinite(np.asarray(fig.data[0].z, dtype=float)).all()

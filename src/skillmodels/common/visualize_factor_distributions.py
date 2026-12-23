@@ -249,7 +249,8 @@ def univariate_densities(
     plots_dict = {}
     layout_kwargs = get_layout_kwargs(layout_kwargs)
     for fac in factors:
-        hist_data = [df[fac][df["scenario"] == s] for s in scenarios]
+        # Filtered states are missing after a person's last observation.
+        hist_data = [df[fac][df["scenario"] == s].dropna() for s in scenarios]
         try:
             fig = _create_distplot(hist_data, **distplot_kwargs)
         except Exception as e:  # noqa: BLE001
@@ -672,6 +673,7 @@ def _calculate_kde_for_3d(
     n_points: int,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """Create grid mesh and calculate Gaussian kernel over the grid."""
+    data = data[list(factors)].dropna()
     x = data[factors[0]]
     y = data[factors[1]]
     lbx = x.min()
