@@ -12,6 +12,7 @@ from jax import Array
 from skillmodels.common.measurement_models import (
     MeasurementFamily,
     MeasurementModel,
+    ObservationEvent,
     OrderedProbitMeasurement,
     classify_observations,
     measurement_family_arrays,
@@ -106,15 +107,17 @@ def process_data(
     if has_limited:
         # Validate the support of every submitted value, including rows that are
         # set to missing below because of missing controls.
-        _generate_events_array(
-            measurements=_generate_measurements_array(
-                df=df, update_info=update_info, n_obs=n_obs
-            ),
+        submitted = _generate_measurements_array(
+            df=df, update_info=update_info, n_obs=n_obs
+        )
+        events = _generate_events_array(
+            measurements=submitted,
             families=families,
             lowers=lowers,
             uppers=uppers,
             n_categories=n_categories,
         )
+        _fail_if_uncensored_values_are_constant(submitted, events, update_info)
     # The control mask applies to measurements only. Extract transition inputs
     # from the validated rows before that mask can erase values or moments.
     missing = tuple(
@@ -410,6 +413,18 @@ def _generate_measurements_array(
     for k, (aug_period, var) in enumerate(update_info.index):
         arr[k] = df.query(f"aug_period == {aug_period}")[var].to_numpy(dtype=float)
     return arr
+
+
+def _fail_if_uncensored_values_are_constant(
+    measurements: np.ndarray, events: np.ndarray, update_info: pd.DataFrame
+) -> None:
+    """Raise if a Tobit measurement has only one value and no censoring in a period."""
+    for row, codes, key in zip(measurements, events, update_info.index, strict=True):
+        observed = codes != ObservationEvent.MISSING
+        is_uncensored = (codes[observed] == ObservationEvent.DENSITY).all()
+        if is_uncensored and len(np.unique(row[observed])) == 1:
+            msg = f"The uncensored measurement {key} has no variance."
+            raise ValueError(msg)
 
 
 def _generate_events_array(

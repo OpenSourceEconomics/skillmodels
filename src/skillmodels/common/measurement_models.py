@@ -225,7 +225,7 @@ def classify_observations(
     Raises:
         ValueError: If a probit value is not 0 or 1, an ordered-probit value is not
             an integer code in `0..n_categories-1`, a limited-family value is
-            infinite, a Tobit value is beyond a bound, or a Tobit has no variance.
+            infinite, or a Tobit value is beyond a bound.
 
     """
     values = np.asarray(values, dtype=np.float64)
@@ -275,10 +275,6 @@ def classify_observations(
                 f"{upper}); found {sorted(set(values[beyond].tolist()))[:5]}. Set "
                 "censored values to the bound."
             )
-            raise ValueError(msg)
-        is_censored = (lower_tail | upper_tail).any()
-        if observed.size > 1 and not is_censored and np.ptp(observed) == 0:
-            msg = f"A Tobit measurement has only the uncensored value {observed[0]}."
             raise ValueError(msg)
     events = np.where(lower_tail, ObservationEvent.LOWER_TAIL, events)
     events = np.where(upper_tail, ObservationEvent.UPPER_TAIL, events)

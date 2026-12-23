@@ -345,6 +345,19 @@ def test_constant_limited_sample_has_start_values(strategy, model) -> None:
     assert np.isfinite(gradient).all()
 
 
+def test_uncensored_tobit_without_variance_in_a_period_raises() -> None:
+    model = _model({"g2": TobitMeasurement(lower=0.0)})
+    data = _data()
+    data["g2"] = data["g2"].abs() + 1.0
+    data.loc[data.index.get_level_values(1) == 1, "g2"] = 5.0
+    options = CHSEstimationOptions(start_params_strategy="none")
+    with pytest.raises(ValueError, match=r"measurement \(1, 'g2'\) has no variance"):
+        get_maximization_inputs(model, data, chs_options=options)
+    # A censored value is a second value.
+    data.loc[(0, 1), "g2"] = 0.0
+    get_maximization_inputs(model, data, chs_options=options)
+
+
 def test_fixed_params_contradicting_the_probit_scale_raise() -> None:
     fixed = pd.DataFrame(
         {"value": [2.0]},

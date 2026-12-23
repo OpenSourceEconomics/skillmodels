@@ -120,13 +120,6 @@ def test_af_ignores_values_that_the_model_does_not_use() -> None:
         _fail_if_measurements_have_invalid_values(data.drop(columns="y2"), model)
 
 
-def test_tobit_rejects_a_single_uncensored_value() -> None:
-    with pytest.raises(ValueError, match=r"only the uncensored value 0\.5"):
-        _classify([0.5, 0.5, np.nan], MeasurementFamily.TOBIT, 0.0, 1.0)
-    for values in ([0.0, 0.0], [0.5, 0.0], [0.5, np.nan]):
-        _classify(values, MeasurementFamily.TOBIT, 0.0, 1.0)
-
-
 def test_tobit_rejects_infinite_observations() -> None:
     with pytest.raises(ValueError, match="finite"):
         _classify([_INF], MeasurementFamily.TOBIT, 0.0, _INF)

@@ -97,8 +97,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   observations at the same bound.
 - Tobit values that are stored in 32 bit and equal to the rounded bound are censored.
 - **Breaking:** Tobit values beyond a bound raise an error. They were censored without a
-  message. A Tobit measurement with only one uncensored value in a period raises an
-  error, too. AF also refuses probit values other than 0 and 1.
+  message. CHS also refuses a Tobit measurement with one uncensored value and no
+  censoring in a period. AF also refuses probit values other than 0 and 1.
 - **Breaking:** `decompose_measurement_variance` leaves out probit and Tobit measurements
   with a warning.
 - CHS start values: free cutpoints move if fixed or tied cutpoints would put them in the
