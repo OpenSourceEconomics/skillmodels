@@ -32,6 +32,16 @@ def as_row_keys(loc: Any) -> Any:  # noqa: ANN401, PAN002 - optimagic passes par
     return loc
 
 
+def as_multi_index(loc: object) -> pd.MultiIndex | None:  # noqa: PAN001 - loc of a selector of the user
+    """Return a `loc` that lists full parameter names as a `MultiIndex`."""
+    if isinstance(loc, pd.MultiIndex):
+        return loc
+    loc = as_row_keys(loc)
+    if isinstance(loc, list) and loc and all(isinstance(tup, tuple) for tup in loc):
+        return pd.MultiIndex.from_tuples(loc)
+    return None
+
+
 def select_by_loc(params: Any, loc: Any) -> Any:  # noqa: ANN401, PAN002 - optimagic passes params, pandas takes any key
     """Select parameters by location, restricted to the `value` column.
 
@@ -44,7 +54,7 @@ def select_by_loc(params: Any, loc: Any) -> Any:  # noqa: ANN401, PAN002 - optim
     selector returns exactly the parameter values regardless of
     whether bounds columns are present.
     """
-    selected = params.loc[loc]
+    selected = params.loc[as_row_keys(loc)]
     if isinstance(selected, pd.Series) and "value" in selected.index:
         return selected["value"]
     if isinstance(selected, pd.DataFrame) and "value" in selected.columns:

@@ -177,7 +177,7 @@ def my_transition(fac1, fac2, params):
 
 Custom transition functions must:
 
-1. Accept `params` as a mandatory argument (dictionary with registered parameter names)
+1. Accept `params` as a mandatory argument (mapping with registered parameter names)
 1. Accept factor values as floats or use `states` for a JAX array of all factors
 1. Return a float (or scalar JAX array)
 1. Be JAX jit and vmap compatible (no Python control flow on state values)
