@@ -14,7 +14,7 @@ import numpy as np
 import optimagic as om
 import pandas as pd
 from beartype import beartype
-from estimagic import estimate_ml
+from estimagic import LikelihoodResult, estimate_ml
 from optimagic.algorithms import ALL_ALGORITHMS
 from optimagic.typing import AggregationLevel
 from scipy import optimize
@@ -203,6 +203,7 @@ def estimate_chs(
         constraints=[_allow_rounding_error(c) for c in all_constraints],
         **estimate_ml_kwargs,
     )
+    res = _with_score_matrix(res)
     res = dataclasses.replace(res, _optimize_result=optimize_result)
 
     loglikelihood = float(max_inputs["loglike"](res.params))
@@ -215,6 +216,17 @@ def estimate_chs(
         optimize_result=optimize_result,
         likelihood_result=res,
     )
+
+
+def _with_score_matrix(result: LikelihoodResult) -> LikelihoodResult:
+    """Return `result` with a matrix of scores, also if there is only one person.
+
+    optimagic flattens a derivative with one row when it converts the constraints.
+    """
+    scores = result._internal_jacobian  # noqa: SLF001
+    if scores is None or scores.ndim > 1:
+        return result
+    return dataclasses.replace(result, _internal_jacobian=scores[None, :])
 
 
 def _fail_if_algorithm_is_unsupported(algorithm: str) -> None:

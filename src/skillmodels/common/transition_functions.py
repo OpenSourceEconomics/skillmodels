@@ -30,7 +30,6 @@ should not be jitted yet.
 import functools
 from itertools import combinations
 
-import jax
 import jax.numpy as jnp
 import optimagic as om
 from jax import Array
@@ -420,12 +419,10 @@ def log_ces_general(states: Array, params: Array) -> Array:
     gammas = params[:n]
     sigmas = params[n : 2 * n]
 
-    # note: once the b argument is supported in jax.scipy.special.logsumexp, we can set
-    # b = gammas instead of adding the log of gammas to sigma_points * phi
-
-    # the log step for gammas underflows for gamma = 0, but this is handled correctly
-    # by logsumexp and does not raise a warning.
-    unscaled = jax.scipy.special.logsumexp(jnp.log(gammas) + states * sigmas)
+    # Not logsumexp with log(gammas): its derivative is not finite at a zero weight.
+    exponents = states * sigmas
+    max_exp = jnp.max(exponents)
+    unscaled = max_exp + jnp.log(jnp.sum(gammas * jnp.exp(exponents - max_exp)))
     return unscaled * tfp
 
 
