@@ -23,42 +23,54 @@ jobs:
           - macos-latest
           - windows-latest
         python-version:
-          - '3.14'
+          - '3.15'
     steps:
-      - uses: actions/checkout@v7
-      - uses: prefix-dev/setup-pixi@v0.10.0
+      - uses: actions/checkout@v7.0.1
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
-          pixi-version: v0.74.0
+          pixi-version: v0.87.0
           cache: true
           cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
           environments: tests-cpu
           activate-environment: true
           frozen: true
       - name: Run pytest
-        if: runner.os != 'Linux' || matrix.python-version != '3.14'
+        if: runner.os != 'Linux' || matrix.python-version != '3.15'
         shell: bash -l {0}
         run: pixi run -e tests-cpu tests
       - name: Run pytest with coverage
-        if: runner.os == 'Linux' && matrix.python-version == '3.14'
+        if: runner.os == 'Linux' && matrix.python-version == '3.15'
         shell: bash -l {0}
         run: pixi run -e tests-cpu tests-with-cov
       - name: Upload coverage report
-        if: runner.os == 'Linux' && matrix.python-version == '3.14'
-        uses: codecov/codecov-action@v7
+        if: runner.os == 'Linux' && matrix.python-version == '3.15'
+        uses: codecov/codecov-action@v7.1.1
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
   run-ty:
     name: Run ty
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: prefix-dev/setup-pixi@v0.10.0
+      - uses: actions/checkout@v7.0.1
         with:
-          pixi-version: v0.74.0
+          # `.ai-instructions` carries the scripts of the local hooks.
+          submodules: true
+      - uses: prefix-dev/setup-pixi@v0.11.4
+        with:
+          pixi-version: v0.87.0
           cache: true
           cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
           frozen: true
-          environments: type-checking
+          environments: tests-cpu
       - name: Run ty
-        run: pixi run --locked -e type-checking prek run ty --all-files
+        run: pixi run --locked -e tests-cpu prek run ty --all-files
+        shell: bash -el {0}
+      - name: Refuse dead internal and test code
+        run: pixi run --locked -e tests-cpu prek run dead-code --all-files
+        shell: bash -el {0}
+      - name: Refuse imprecise annotations
+        run: pixi run --locked -e tests-cpu prek run precise-annotations --all-files
+        shell: bash -el {0}
+      - name: Refuse mutable values and changes to existing objects
+        run: pixi run --locked -e tests-cpu prek run immutability --all-files
         shell: bash -el {0}

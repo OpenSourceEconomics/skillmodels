@@ -1,6 +1,6 @@
 """Tests for AF posterior state extraction.
 
-Regression tests for the AF-F6 fix: posterior means are computed against the
+Posterior means are computed against the
 per-observation, income-conditioned chained importance sample
 (`samples_per_component`) weighted by `conditional_weights`, NOT from fresh
 Halton draws against pooled per-component Gaussian summaries.

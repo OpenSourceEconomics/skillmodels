@@ -5,7 +5,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from jax import Array
-from numpy.typing import NDArray
 
 from skillmodels.common.state_ranges import create_state_ranges
 from skillmodels.common.types import ProcessedModel
@@ -129,7 +128,7 @@ def _create_post_update_states(
 
 
 def _convert_state_array_to_df(
-    arr: NDArray[np.float64],
+    arr: Array | np.ndarray,
     factor_names: tuple[str, ...],
 ) -> pd.DataFrame:
     """Convert a 3d state array into a 2d DataFrame.
@@ -139,7 +138,9 @@ def _convert_state_array_to_df(
         factor_names: Names of the latent factors.
     """
     n_obs, n_mixtures, n_states = arr.shape
-    df = pd.DataFrame(data=arr.reshape(-1, n_states), columns=list(factor_names))
+    df = pd.DataFrame(
+        data=np.asarray(arr).reshape(-1, n_states), columns=list(factor_names)
+    )
     df["mixture"] = np.full((n_obs, n_mixtures), np.arange(n_mixtures)).flatten()
     return df
 
@@ -182,7 +183,7 @@ def _process_residuals(
     to_concat = []
     n_obs, n_mixtures = residuals[0].shape
     for (aug_period, meas), data in zip(update_info.index, residuals, strict=False):
-        df = pd.DataFrame(data.reshape(-1, 1), columns=["residual"])
+        df = pd.DataFrame(np.asarray(data).reshape(-1, 1), columns=["residual"])
         df["mixture"] = np.full((n_obs, n_mixtures), np.arange(n_mixtures)).flatten()
         df["aug_period"] = aug_period
         df["id"] = np.repeat(np.arange(n_obs), n_mixtures)
@@ -206,7 +207,9 @@ def _process_all_contributions(
     for (period, meas), contribs in zip(
         update_info.index, all_contributions, strict=False
     ):
-        df = pd.DataFrame(data=contribs.reshape(-1, 1), columns=["contribution"])
+        df = pd.DataFrame(
+            data=np.asarray(contribs).reshape(-1, 1), columns=["contribution"]
+        )
         df["measurement"] = meas
         df["aug_period"] = period
         df["id"] = np.arange(len(df))

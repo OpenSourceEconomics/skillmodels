@@ -9,7 +9,7 @@
 # `jax[cuda12]>=0.9` (and provide a CUDA-12 toolkit on the host). See
 # https://jax.readthedocs.io/en/latest/installation.html for details.
 #
-# Usage (Python 3.14 venv):
+# Usage (Python 3.15 venv):
 #   pip install -r requirements.txt
 #
 # Notes on dependencies that come from the downstream apps and are NOT

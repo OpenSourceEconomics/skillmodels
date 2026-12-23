@@ -184,7 +184,7 @@ class FactorSpec:
 class AnchoringSpec:
     """Specification for anchoring latent factors to outcomes."""
 
-    outcomes: Mapping[str, str] = field(default_factory=dict)
+    outcomes: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     """Mapping from factor names to outcome variable names."""
     free_controls: bool = False
     """Whether control coefficients are free in anchoring equations."""

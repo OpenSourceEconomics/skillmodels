@@ -109,7 +109,7 @@ def test_estimate_chs_enforces_user_fixed_constraint_value(
     User `constraints=` are merged after `get_maximization_inputs` (which only
     enforces the internal fixed constraints), so without an explicit enforce the
     parameter was silently fixed at the seeded start value, not the requested
-    value. Regression for audit finding F9.
+    value.
 
     MODEL2 is intentionally location-under-identified (free initial mean,
     CHS convention), so the identification gate is disabled here.

@@ -8,8 +8,9 @@ from skillmodels.amn.minimum_distance import (
     _build_structure,
     _initial_guess,
     _make_objective_and_grad,
-    _objective,
     _pack_layout,
+    _Structure,
+    _unpack,
     solve_minimum_distance,
 )
 from skillmodels.amn.mixture_em import (
@@ -27,6 +28,52 @@ from skillmodels.common.model_spec import (
     Normalizations,
 )
 from skillmodels.common.process_model import process_model
+
+
+def _model_implied_moments(
+    sigma2: np.ndarray,
+    omegas: np.ndarray,
+    mu: np.ndarray,
+    lambda_mat: np.ndarray,
+    intercept: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute (per-component mean, cov) implied by the structural params.
+
+    Returns shapes ``(K, n_aug)`` and ``(K, n_aug, n_aug)`` respectively.
+    """
+    n_components = omegas.shape[0]
+    n_aug = intercept.shape[0]
+    means = np.empty((n_components, n_aug))
+    covs = np.empty((n_components, n_aug, n_aug))
+    diag_sigma2 = np.diag(sigma2)
+    for m in range(n_components):
+        means[m] = intercept + lambda_mat @ mu[m]
+        covs[m] = lambda_mat @ omegas[m] @ lambda_mat.T + diag_sigma2
+    return means, covs
+
+
+def _objective(
+    flat: np.ndarray,
+    struct: _Structure,
+    slices: dict[str, slice],
+    *,
+    n_components: int,
+    mixture_weights: np.ndarray,
+    target_means: np.ndarray,
+    target_covs: np.ndarray,
+) -> float:
+    """Evaluate the identity-metric criterion in NumPy, as an independent reference."""
+    sigma2, omegas, mu, lam, inter = _unpack(
+        flat,
+        struct,
+        slices,
+        n_components=n_components,
+        mixture_weights=mixture_weights,
+    )
+    pred_means, pred_covs = _model_implied_moments(sigma2, omegas, mu, lam, inter)
+    diff_mean = pred_means - target_means
+    diff_cov = pred_covs - target_covs
+    return float(np.sum(diff_mean**2) + np.sum(diff_cov**2))
 
 
 def _tiny_model() -> ModelSpec:
@@ -140,7 +187,7 @@ def test_build_structure_drops_mean_zero_when_initial_intercept_pinned():
 
     `_tiny_model` pins the period-0 anchor intercept to 0, which supplies the
     initial location. Imposing the weighted mean-zero on top would be a second
-    normalization of the same orbit direction (audit F7), so the period-0 factor
+    normalization of the same orbit direction, so the period-0 factor
     mean stays free and is NOT a baseline slot.
     """
     model = _tiny_model()
@@ -193,7 +240,7 @@ def test_pack_layout_returns_consistent_total():
     n_total, slices = _pack_layout(struct, n_components=2)
 
     # `_tiny_model` pins the period-0 intercept, so there is no mean-zero
-    # baseline slot and every mu entry is free (audit F7).
+    # baseline slot and every mu entry is free.
     # sigma2: 6 free; chol_0+chol_1: 2*3=6; mu: 2*2 - 0 baseline = 4;
     # lambda: 4 free; intercept: 5 free => 6+6+4+4+5 = 25.
     assert n_total == 25
