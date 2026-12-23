@@ -246,8 +246,10 @@ def test_control_function_recovers_period_specific_kappa() -> None:
     for ap in (0, 2):
         for target in ("fac1", "fac2"):
             assert est.loc[("kappa", ap, target, "cf")] == pytest.approx(0.0, abs=1e-8)
-    # first-stage betas.
-    for ap in (0, 1, 2, 3):
-        for predictor, value in TRUE_FIRST_STAGE.items():
+    # first-stage betas: pinned at 0 where kappa is 0, as they have no effect there.
+    for predictor, value in TRUE_FIRST_STAGE.items():
+        for ap in TRUE_KAPPA:
             got = est.loc[("investment_eq", ap, "inv", predictor)]
             assert got == pytest.approx(value, abs=0.1)
+        for ap in (0, 2):
+            assert est.loc[("investment_eq", ap, "inv", predictor)] == 0.0
