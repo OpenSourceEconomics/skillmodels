@@ -59,9 +59,13 @@ def simulate_dataset(
         n_obs: Number of simulated individuals.
         data: Dataset in the same format as for estimation, containing
             information about observed factors and control variables.
-        policies: Each dictionary specifies a stochastic shock to a latent factor
-            AT THE END of ``"period"`` for ``"factor"`` with mean
-            ``"effect_size"`` and ``"standard_deviation"``.
+        policies: Each dictionary specifies a stochastic shock with mean
+            `"effect_size"` and `"standard_deviation"` that is added to the value of
+            the latent `"factor"` in `"period"`. It affects the measurements of that
+            period and all later states. In a model with endogenous factors, a shock
+            to a state factor also affects the endogenous factors of the period. In a
+            model with a `correction`, a shock to the investment factor counts as an
+            unexplained part of investment, so its effect includes the kappa terms.
         seed: Random seed for reproducibility. If None, uses numpy's default random
             state.
 
@@ -146,6 +150,7 @@ def simulate_dataset(
         policies = _convert_policy_periods(
             policies=tuple(frozendict(policy) for policy in policies),
             endogenous_factors_info=processed_model.endogenous_factors_info,
+            dimensions=processed_model.dimensions,
         )
 
     _aug_measurements, aug_latent_data = _simulate_dataset(
@@ -267,12 +272,13 @@ def _simulate_dataset(
 
     """
     policies = policies or ()
+    # Simulations with and without a random policy have the same other shocks.
+    policy_rng = rng.spawn(1)[0]
 
     n_states = dimensions.n_latent_factors
-    if has_endogenous_factors:
-        n_aug_periods = dimensions.n_aug_periods - 1
-    else:
-        n_aug_periods = dimensions.n_aug_periods
+    n_aug_periods = _get_n_simulated_aug_periods(
+        dimensions, has_endogenous_factors=has_endogenous_factors
+    )
 
     weights = np.exp(log_weights)[0]
     loadings_df = pd.DataFrame(
@@ -311,17 +317,20 @@ def _simulate_dataset(
         weights=weights,
     )
 
-    for t in range(n_aug_periods - 1):
+    for t in range(n_aug_periods):
         # if there is a shock in period t, add it here
         policies_t = [p for p in policies if p["aug_period"] == t]
         for policy in policies_t:
             position = labels.latent_factors.index(policy["factor"])
             latent_states[t, :, position] += _get_shock(
-                rng=rng,
+                rng=policy_rng,
                 mean=policy["effect_size"],
                 sd=policy["standard_deviation"],
                 size=n_obs,
             )
+
+        if t == n_aug_periods - 1:
+            break
 
         # get combined states and observed factors as jax array
         to_concat = [latent_states[t], observed_factors[t]]
@@ -457,15 +466,29 @@ class _Policy:
     aug_period: ExactInt | None = None
 
 
+def _get_n_simulated_aug_periods(
+    dimensions: Dimensions, *, has_endogenous_factors: bool
+) -> int:
+    """Return the number of simulated periods: the last one has no endogenous half."""
+    return dimensions.n_aug_periods - int(has_endogenous_factors)
+
+
 def _convert_policy_periods(
     policies: tuple[frozendict, ...],
     endogenous_factors_info: EndogenousFactorsInfo,
+    dimensions: Dimensions,
 ) -> tuple[frozendict, ...]:
     """Validate policies and convert their `"period"` to `"aug_period"`.
 
     Policies may specify either `"period"` (public API) or `"aug_period"`
-    (legacy/internal). This normalises to `"aug_period"` for the simulation loop.
+    (legacy/internal). A period is converted to the augmented period that holds the
+    factor's value: the second half for endogenous factors, else the first.
     """
+    n_aug_periods = _get_n_simulated_aug_periods(
+        dimensions,
+        has_endogenous_factors=endogenous_factors_info.has_endogenous_factors,
+    )
+    factor_info = endogenous_factors_info.factor_info
     converted = []
     for policy in policies:
         # NumPy scalars are the usual result of computing an effect size from data
@@ -477,12 +500,19 @@ def _convert_policy_periods(
                 }
             )
         )
+        if p["factor"] not in factor_info:
+            msg = f"The factor of a policy must be one of {sorted(factor_info)}: {p}"
+            raise SimulationCallError(msg)
         period = p.pop("period")
         if p["aug_period"] is None:
             if period is None:
                 raise ValueError("Each policy dict must contain a 'period' key.")
-            # Use the first aug_period for the given period
-            p["aug_period"] = endogenous_factors_info.aug_periods_from_period(period)[0]
+            candidates = endogenous_factors_info.aug_periods_from_period(period)
+            half = -1 if factor_info[p["factor"]].is_endogenous else 0
+            p["aug_period"] = candidates[half] if candidates else None
+        if p["aug_period"] not in range(n_aug_periods):
+            msg = f"The model has no value of the factor in the period of {policy}."
+            raise SimulationCallError(msg)
         converted.append(frozendict(p))
     return tuple(converted)
 
@@ -676,7 +706,8 @@ def simulate_policy_effect(
             - "effect_size": Mean of the shock
             - "standard_deviation": Standard deviation of the shock (use 0 for
               deterministic effects)
-        seed: Random seed for reproducibility.
+        seed: Random seed for reproducibility. Both simulations use the same shocks,
+            also without a seed.
         use_anchored_states: Whether to use anchored states for comparison.
             Default True.
 
@@ -693,6 +724,10 @@ def simulate_policy_effect(
         >>> print(effect)  # Shows how much each factor changed due to policy
 
     """
+    if seed is None:
+        # Both simulations need the same shocks.
+        seed = int(np.random.default_rng().integers(2**63))
+
     # Simulate baseline (no policy)
     baseline = simulate_dataset(
         model_spec=model_spec,

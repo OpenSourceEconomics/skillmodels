@@ -7,6 +7,8 @@ import pandas as pd
 import pytest
 from numpy.testing import assert_array_almost_equal as aaae
 
+from skillmodels.chs.maximization_inputs import get_maximization_inputs
+from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.common.model_spec import (
     FactorSpec,
     ModelSpec,
@@ -21,6 +23,7 @@ from skillmodels.common.simulate_data import (
     simulate_dataset,
     simulate_policy_effect,
 )
+from skillmodels.exceptions import SimulationCallError
 from skillmodels.test_data.model2 import MODEL2
 
 REGRESSION_VAULT = Path(__file__).parent / "regression_vault"
@@ -261,3 +264,83 @@ def test_simulate_dataset_no_data_with_nobs() -> None:
     assert len(states) > 0
     assert "fac1" in states.columns
     assert "fac2" in states.columns
+
+
+@pytest.mark.parametrize(
+    ("factor", "period", "expected"),
+    [
+        ("inv", 0, {"inv": [1.0, 0.75, np.nan], "skill": [0.0, 0.5, 0.625]}),
+        ("inv", 1, {"inv": [0.0, 1.0, np.nan], "skill": [0.0, 0.0, 0.5]}),
+        ("skill", 0, {"inv": [0.5, 0.625, np.nan], "skill": [1.0, 0.75, 0.6875]}),
+        ("skill", 2, {"inv": [0.0, 0.0, np.nan], "skill": [0.0, 0.0, 1.0]}),
+    ],
+)
+def test_policy_shifts_the_factor_in_its_period(factor, period, expected) -> None:
+    """Investment reacts to its lag and to the skill of the same period."""
+    model, params, data = _endogenous_model()
+    policy = {
+        "period": period,
+        "factor": factor,
+        "effect_size": 1,
+        "standard_deviation": 0,
+    }
+    effect = simulate_policy_effect(
+        model_spec=model,
+        params=params,
+        data=data,
+        policies=[policy],
+        seed=0,
+        use_anchored_states=False,
+    )
+    for name, values in expected.items():
+        aaae(effect[name].to_numpy(), values)
+
+
+@pytest.mark.parametrize("seed", [0, None])
+def test_baseline_and_random_policy_have_the_same_other_shocks(seed) -> None:
+    model, params, data = _endogenous_model()
+    policy = {
+        "period": 0,
+        "factor": "skill",
+        "effect_size": 0,
+        "standard_deviation": 1e-12,
+    }
+    effect = simulate_policy_effect(
+        model, params, data, [policy], seed=seed, use_anchored_states=False
+    )
+    aaae(effect["skill"].to_numpy(), np.zeros(3))
+
+
+def test_policy_on_investment_in_the_last_period_is_refused() -> None:
+    model, params, data = _endogenous_model()
+    policy = {
+        "period": 2,
+        "factor": "inv",
+        "effect_size": 1,
+        "standard_deviation": 0,
+    }
+    with pytest.raises(SimulationCallError, match="no value of the factor"):
+        simulate_dataset(model, params, data=data, policies=[policy])
+
+
+def _endogenous_model() -> tuple[ModelSpec, pd.DataFrame, pd.DataFrame]:
+    """Return a model with x_t+1 = 0.5 skill + 0.5 inv for both factors."""
+    model = ModelSpec(
+        factors={
+            "skill": FactorSpec(
+                measurements=(("y",),) * 3, transition_function="linear"
+            ),
+            "inv": FactorSpec(
+                measurements=(("z",), ("z",), ()),
+                transition_function="linear",
+                is_endogenous=True,
+            ),
+        }
+    )
+    index = pd.MultiIndex.from_product([range(3), range(3)], names=["id", "period"])
+    data = pd.DataFrame({"y": index.codes[0] / 2, "z": index.codes[0] / 4}, index=index)
+    inputs = get_maximization_inputs(
+        model, data, chs_options=CHSEstimationOptions(start_params_strategy="none")
+    )
+    params = inputs["params_template"][["value"]].fillna(0.5)
+    return model, params, data

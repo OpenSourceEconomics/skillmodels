@@ -98,6 +98,17 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   field rather than a property.
 - Policies of `simulate_dataset` and `simulate_policy_effect` accept only the documented
   keys, with numbers (also NumPy scalars) for `effect_size` and `standard_deviation`.
+- **Breaking:** a policy with `"period"` on an endogenous factor shifts the value of the
+  factor in that period. It shifted the value carried over from the previous period, so
+  the effect was scaled by the coefficient of the lag. Policies in the last period are
+  applied; they were ignored. An unknown factor, or a period in which the factor has no
+  value, raises `SimulationCallError`.
+- `simulate_policy_effect` compares simulations with the same shocks also without a
+  `seed` and for policies with a positive `standard_deviation`.
+- **Breaking:** if `AnchoringSpec.outcomes` lists the factors in another order than the
+  model, each factor gets the loading and the constant of its own outcome. They were
+  interchanged, so the likelihood changes and such models must be estimated again. An
+  unknown factor in `outcomes` raises an error.
 - `ModelSpec.from_dict` also refuses unknown keys of factors, normalizations and
   measurement models. A misspelled key was ignored.
 - The likelihood functions accept an integer `value` column in the params and refuse

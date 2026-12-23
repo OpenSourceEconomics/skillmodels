@@ -45,6 +45,9 @@ def check_model(
         is_augmented=has_endogenous_factors,
     )
     report += _check_anchoring(anchoring)
+    unknown = sorted(set(anchoring.outcomes) - set(labels.latent_factors))
+    if unknown:
+        report += (f"anchoring.outcomes has unknown factors: {unknown}.",)
     invalid_measurements = _check_measurements(
         model_spec=model_spec, factors=labels.latent_factors
     )

@@ -673,7 +673,8 @@ def _get_update_info(
             for meas in measurements[factor][aug_period]:
                 uinfo.loc[(aug_period, meas), factor] = True
                 uinfo.loc[(aug_period, meas), "purpose"] = "measurement"
-        for factor in anchoring_info.factors:
+        # The parser assigns the anchoring rows to the factors in this order.
+        for factor in sorted(anchoring_info.factors, key=labels.latent_factors.index):
             outcome = anchoring_info.outcomes[factor]
             name = f"{outcome}_{factor}"
             uinfo.loc[(aug_period, name), factor] = True
