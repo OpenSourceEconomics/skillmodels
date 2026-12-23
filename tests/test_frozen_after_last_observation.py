@@ -58,7 +58,7 @@ def _data(n_periods: int = N_PERIODS) -> pd.DataFrame:
 
 
 @pytest.fixture(scope="module")
-def inputs() -> dict:
+def inputs() -> frozendict:
     return get_maximization_inputs(
         _model(),
         _data(),
@@ -132,7 +132,7 @@ def test_gradient_is_finite_with_many_periods_after_the_last_observation() -> No
     assert np.isfinite(np.asarray(grad)).all()
 
 
-@register_params(params=["scale", "exponent"])
+@register_params(params=("scale", "exponent"))
 def _power_law(fac1, params):
     return params["scale"] * fac1 ** params["exponent"]
 
@@ -182,7 +182,7 @@ def test_filtered_states_are_nan_exactly_after_last_observation(inputs: dict) ->
     pd.testing.assert_series_equal(is_nan, expected, check_names=False)
 
 
-@register_params(params=["b"])
+@register_params(params=("b",))
 def _shifted_exponential(fac1, params):
     return 5.0 + jax.numpy.exp(params["b"] * (6.0 - fac1))
 

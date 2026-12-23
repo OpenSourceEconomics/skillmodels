@@ -1,6 +1,5 @@
 """Tests for maximization input functions."""
 
-import jax.numpy as jnp
 import numpy as np
 import optimagic as om
 import pandas as pd
@@ -9,7 +8,6 @@ import pytest
 from skillmodels.chs.maximization_inputs import (
     _fail_if_start_params_incomplete,
     _get_jnp_params_vec,
-    _to_numpy,
     get_maximization_inputs,
 )
 from skillmodels.chs.options import CHSEstimationOptions
@@ -64,26 +62,6 @@ def test_amn_start_params_satisfy_equality_constraints() -> None:
         algo_options={"stopping_maxiter": 1},
     )
     assert res is not None
-
-
-def test_to_numpy_with_dict() -> None:
-    """Test _to_numpy with dictionary input."""
-    dict_ = {"a": jnp.ones(3), "b": 4.5}
-    calculated = _to_numpy(dict_)
-    assert isinstance(calculated["a"], np.ndarray)
-    assert isinstance(calculated["b"], float)
-
-
-def test_to_numpy_one_array() -> None:
-    """Test _to_numpy with single array input."""
-    calculated = _to_numpy(jnp.ones(3))
-    assert isinstance(calculated, np.ndarray)
-
-
-def test_to_numpy_one_float() -> None:
-    """Test _to_numpy with single float input."""
-    calculated = _to_numpy(3.5)
-    assert isinstance(calculated, float)
 
 
 def test_get_jnp_params_vec_missing_entries_raises() -> None:

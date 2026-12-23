@@ -6,7 +6,6 @@ Section 4.2.2.
 """
 
 import warnings
-from collections.abc import Mapping
 
 import pandas as pd
 
@@ -91,7 +90,7 @@ def decompose_measurement_variance(
 def _compute_variance_decomposition(
     filtered_states: pd.DataFrame,
     params: pd.DataFrame,
-    aug_periods_to_periods: Mapping[int, int],
+    aug_periods_to_periods: frozendict[int, int],
 ) -> pd.DataFrame:
     """Compute variance decomposition from filtered states and parameters.
 

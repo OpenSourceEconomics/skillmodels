@@ -1,5 +1,6 @@
 """Functions to process debug output from likelihood function into DataFrames."""
 
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -13,9 +14,9 @@ from skillmodels.common.types import ProcessedModel
 
 @entry_point(DIAGNOSTICS_CONF)
 def process_debug_data(
-    debug_data: dict[str, Any],
+    debug_data: Mapping[str, Any],  # noqa: PAN002 - arrays and DataFrames
     model: ProcessedModel,
-) -> dict[str, Any]:
+) -> frozendict[str, Any]:  # noqa: PAN002 - arrays and DataFrames
     """Process the raw debug data into pandas objects that make visualization easy.
 
     Args:
@@ -114,7 +115,7 @@ def process_debug_data(
         if key in debug_data:
             res[key] = debug_data[key]
 
-    return res
+    return frozendict(res)
 
 
 def _create_post_update_states(
@@ -189,7 +190,7 @@ def _create_filtered_states(
 
 
 def _process_residuals(
-    residuals: Array | np.ndarray | list,
+    residuals: Array | np.ndarray | tuple,
     update_info: pd.DataFrame,
 ) -> pd.DataFrame:
     to_concat = []

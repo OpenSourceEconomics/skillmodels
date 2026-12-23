@@ -75,12 +75,14 @@ def _factors_dict() -> dict:
 
 def test_from_dict_builds_an_ordered_probit_measurement() -> None:
     model = ModelSpec.from_dict(
-        {
-            "factors": _factors_dict(),
-            "measurement_models": {
-                "y3": {"family": "ordered_probit", "n_categories": _K}
-            },
-        }
+        frozendict(
+            {
+                "factors": _factors_dict(),
+                "measurement_models": {
+                    "y3": {"family": "ordered_probit", "n_categories": _K}
+                },
+            }
+        )
     )
     assert model.measurement_models["y3"] == OrderedProbitMeasurement(n_categories=_K)
 
@@ -88,10 +90,12 @@ def test_from_dict_builds_an_ordered_probit_measurement() -> None:
 def test_from_dict_requires_the_number_of_categories() -> None:
     with pytest.raises(ModelSpecInitializationError, match="n_categories"):
         ModelSpec.from_dict(
-            {
-                "factors": _factors_dict(),
-                "measurement_models": {"y3": {"family": "ordered_probit"}},
-            }
+            frozendict(
+                {
+                    "factors": _factors_dict(),
+                    "measurement_models": {"y3": {"family": "ordered_probit"}},
+                }
+            )
         )
 
 

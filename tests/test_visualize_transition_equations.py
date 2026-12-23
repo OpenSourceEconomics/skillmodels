@@ -172,7 +172,7 @@ def test_get_state_ranges_adds_factors_missing_from_given_ranges() -> None:
     )
     given = {"fac1": pd.DataFrame({"minimum": [-1.0], "maximum": [1.0]})}
     ranges = _get_state_ranges(
-        state_ranges=given, states_data=states, all_factors=("fac1", "obs")
+        state_ranges=frozendict(given), states_data=states, all_factors=("fac1", "obs")
     )
     assert ranges["fac1"] is given["fac1"]
     assert ranges["obs"]["maximum"].tolist() == [7, 9]
@@ -190,14 +190,14 @@ def test_average_over_draws_skips_persons_with_a_missing_factor() -> None:
     ranges = {"fac1": pd.DataFrame({"minimum": [0.0], "maximum": [1.0]})}
     out = _prepare_data_for_one_plot_average_2d(
         states_data=states,
-        state_ranges=ranges,
+        state_ranges=frozendict(ranges),
         aug_period=0,
         input_factor="fac1",
         output_factor="fac1",
         n_points=3,
         n_draws=10,
         transition_function=lambda _params, x: x.sum(axis=1),
-        transition_params={},
+        transition_params=frozendict({}),
         all_factors=("fac1", "obs"),
     )
     assert out["output_fac1"].tolist() == [1.0, 1.5, 2.0]

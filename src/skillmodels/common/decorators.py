@@ -1,7 +1,7 @@
 """Decorators for parameter extraction and registration in transition functions."""
 
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import jax.numpy as jnp
@@ -12,7 +12,7 @@ def extract_params(
     func: Callable | None = None,
     *,
     key: str | None = None,
-    names: list[str] | None = None,
+    names: tuple[str, ...] | None = None,
 ) -> Callable:
     """Process params before passing them to func.
 
@@ -32,7 +32,7 @@ def extract_params(
         if key is not None and names is None:
 
             @functools.wraps(func)
-            def wrapper_extract_params(**kwargs: Any) -> Any:  # noqa: ANN401
+            def wrapper_extract_params(**kwargs: Any) -> Any:  # noqa: ANN401, PAN002 - passed on to the decorated function
                 internal_kwargs = kwargs.copy()
                 internal_kwargs["params"] = kwargs["params"][key]
                 return func(**internal_kwargs)
@@ -40,9 +40,9 @@ def extract_params(
         elif key is None and names is not None:
 
             @functools.wraps(func)
-            def wrapper_extract_params(**kwargs: Any) -> Any:  # noqa: ANN401
+            def wrapper_extract_params(**kwargs: Any) -> Any:  # noqa: ANN401, PAN002 - passed on to the decorated function
                 internal_kwargs = kwargs.copy()
-                internal_kwargs["params"] = dict(
+                internal_kwargs["params"] = frozendict(
                     zip(names, kwargs["params"], strict=False)
                 )
                 return func(**internal_kwargs)
@@ -50,9 +50,9 @@ def extract_params(
         elif key is not None and names is not None:
 
             @functools.wraps(func)
-            def wrapper_extract_params(**kwargs: Any) -> Any:  # noqa: ANN401
+            def wrapper_extract_params(**kwargs: Any) -> Any:  # noqa: ANN401, PAN002 - passed on to the decorated function
                 internal_kwargs = kwargs.copy()
-                internal_kwargs["params"] = dict(
+                internal_kwargs["params"] = frozendict(
                     zip(names, kwargs["params"][key], strict=False)
                 )
                 return func(**internal_kwargs)
@@ -71,7 +71,7 @@ def jax_array_output(func: Callable) -> Callable:
     """Convert tuple output to list output."""
 
     @functools.wraps(func)
-    def wrapper_jax_array_output(*args: Any, **kwargs: Any) -> Array:  # noqa: ANN401
+    def wrapper_jax_array_output(*args: Any, **kwargs: Any) -> Array:  # noqa: ANN401, PAN002 - passed on to the decorated function
         raw = func(*args, **kwargs)
         return jnp.array(raw)
 
@@ -81,12 +81,12 @@ def jax_array_output(func: Callable) -> Callable:
 def register_params(
     func: Callable | None = None,
     *,
-    params: list[str] | None = None,
+    params: Sequence[str] | None = None,
 ) -> Callable:
     """Register parameter names for a transition function."""
 
     def decorator_register_params(func: Callable) -> Callable:
-        func.__registered_params__ = params  # ty: ignore[missing-attribute]
+        func.__registered_params__ = None if params is None else tuple(params)  # ty: ignore[missing-attribute]
         return func
 
     if callable(func):

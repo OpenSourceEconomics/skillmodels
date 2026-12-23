@@ -4,7 +4,6 @@ import inspect
 from collections.abc import Callable, KeysView, Mapping
 from dataclasses import replace
 from functools import partial
-from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -63,7 +62,7 @@ def process_model(model_spec: ModelSpec) -> ProcessedModel:
           loadings and intercepts for each factor. See :ref:`normalizations`.
 
     """
-    has_endogenous_factors = get_has_endogenous_factors(model_spec.factors)
+    has_endogenous_factors = get_has_endogenous_factors(frozendict(model_spec.factors))
     dims = get_dimensions(
         model_spec=model_spec, has_endogenous_factors=has_endogenous_factors
     )
@@ -120,7 +119,7 @@ def process_model(model_spec: ModelSpec) -> ProcessedModel:
     )
 
 
-def get_has_endogenous_factors(factors: Mapping[str, FactorSpec]) -> bool:
+def get_has_endogenous_factors(factors: frozendict[str, FactorSpec]) -> bool:
     """Return True if any endogenous factors are present."""
     for factor, fspec in factors.items():
         if not isinstance(fspec.is_endogenous, bool):
@@ -161,10 +160,10 @@ def get_dimensions(
 
 def _get_aug_periods_to_periods(
     n_aug_periods: int, *, has_endogenous_factors: bool
-) -> dict[int, int]:
+) -> frozendict[int, int]:
     """Return mapper of (potentially) augmented periods to user-provided periods."""
     aug_periods = list(range(n_aug_periods))
-    return (
+    return frozendict(
         {p: p // 2 for p in aug_periods}
         if has_endogenous_factors
         else {p: p for p in aug_periods}
@@ -172,10 +171,10 @@ def _get_aug_periods_to_periods(
 
 
 def _aug_periods_from_period(
-    period: int, aug_periods_to_periods: Mapping[int, int]
-) -> list[int]:
+    period: int, aug_periods_to_periods: frozendict[int, int]
+) -> tuple[int, ...]:
     """The inverse of the the aug_periods_to_periods mapper."""
-    return [ap for ap, p in aug_periods_to_periods.items() if p == period]
+    return tuple(ap for ap, p in aug_periods_to_periods.items() if p == period)
 
 
 def _get_labels(
@@ -234,11 +233,13 @@ def _get_labels(
         stagemap=tuple(stagemap),
         stages=tuple(stages),
         aug_periods=tuple(aug_periods_to_periods.keys()),
-        aug_periods_to_periods=MappingProxyType(aug_periods_to_periods),
+        aug_periods_to_periods=frozendict(aug_periods_to_periods),
         aug_stagemap=tuple(aug_stagemap),
         aug_stages=tuple(sorted(int(v) for v in np.unique(aug_stagemap))),
-        aug_stages_to_stages=MappingProxyType(aug_stages_to_stages),
-        missing_observed_factor_moments=model_spec.missing_observed_factor_moments,
+        aug_stages_to_stages=frozendict(aug_stages_to_stages),
+        missing_observed_factor_moments=frozendict(
+            model_spec.missing_observed_factor_moments
+        ),
     )
 
 
@@ -255,7 +256,7 @@ def _process_anchoring(model_spec: ModelSpec) -> Anchoring:
     anch = model_spec.anchoring
     if anch is not None:
         return Anchoring.from_config(
-            outcomes=dict(anch.outcomes),
+            outcomes=frozendict(anch.outcomes),
             free_controls=anch.free_controls,
             free_constant=anch.free_constant,
             free_loadings=anch.free_loadings,
@@ -335,11 +336,11 @@ def _augment_periods_for_endogenous_factors(
 
 def _inject_control_function_nodes(
     *,
-    functions: dict,
+    functions: frozendict[str, Callable],
     control_function: ControlFunctionInfo,
     all_factors: tuple[str, ...],
-) -> None:
-    """Graft the control-function nodes into the transition DAG in place.
+) -> frozendict[str, Callable]:
+    """Return the transition DAG with the control-function nodes.
 
     Adds a contemporaneous first-stage prediction node and a residual `cf`
     node, and rewrites each target factor's `__next_<target>__` node to add
@@ -364,40 +365,42 @@ def _inject_control_function_nodes(
     )
     factor_positions = {factor: i for i, factor in enumerate(all_factors)}
 
+    out = dict(functions)
     prediction_node = f"__prediction_{inv}__"
-    functions[prediction_node] = build_prediction_node(
+    out[prediction_node] = build_prediction_node(
         beta_key=f"__first_stage_{inv}__",
         predictor_positions=predictor_positions,
     )
-    functions["cf"] = rename_arguments(
+    out["cf"] = rename_arguments(
         build_cf_node(inv_pos=inv_pos),
         mapper={"prediction": prediction_node},
     )
 
     for target in control_function.targets:
         base_node = f"__base_next_{target}__"
-        functions[base_node] = functions.pop(f"__next_{target}__")
+        out[base_node] = out.pop(f"__next_{target}__")
         evaluators = build_kappa_term_evaluators(
             kappa_terms=control_function.kappa_terms[target],
-            factor_positions=factor_positions,
+            factor_positions=frozendict(factor_positions),
         )
-        functions[f"__next_{target}__"] = rename_arguments(
+        out[f"__next_{target}__"] = rename_arguments(
             build_kappa_addition_node(
                 kappa_key=f"__kappa_{target}__",
                 kappa_evaluators=evaluators,
             ),
             mapper={"base_value": base_node},
         )
+    return frozendict(out)
 
 
 def _build_base_transition_funcs(
     model_spec: ModelSpec,
     latent_factors: tuple[str, ...],
     all_factors: tuple[str, ...],
-) -> tuple[list[Callable], list[list[str]]]:
+) -> tuple[tuple[Callable, ...], tuple[tuple[str, ...], ...]]:
     """Build the per-factor base transition callables and their parameter names."""
     func_list: list[Callable] = []
-    param_names: list[list[str]] = []
+    param_names: list[tuple[str, ...]] = []
     for factor in latent_factors:
         spec = model_spec.factors[factor].transition_function
         if isinstance(spec, str):
@@ -416,10 +419,10 @@ def _build_base_transition_funcs(
                     "Custom transition_functions must have a __registered_params__ "
                     "attribute. You can set it via the register_params decorator.",
                 )
-            names: list[str] = spec.__registered_params__  # ty: ignore[invalid-assignment]
+            names: tuple[str, ...] = spec.__registered_params__  # ty: ignore[invalid-assignment]
             param_names.append(names)
             func_list.append(extract_params(spec, key=factor, names=names))
-    return func_list, param_names
+    return tuple(func_list), tuple(param_names)
 
 
 def _get_transition_info(
@@ -455,8 +458,8 @@ def _get_transition_info(
         functions[factor] = partial(_extract_factor, pos=i)
 
     if control_function is not None:
-        _inject_control_function_nodes(
-            functions=functions,
+        functions = _inject_control_function_nodes(
+            functions=frozendict(functions),
             control_function=control_function,
             all_factors=all_factors,
         )
@@ -478,11 +481,11 @@ def _get_transition_info(
 
     return TransitionInfo(
         func=transition_function,
-        param_names=MappingProxyType(
+        param_names=frozendict(
             dict(zip(latent_factors, (tuple(p) for p in param_names), strict=False))
         ),
-        individual_functions=MappingProxyType(individual_functions),
-        function_names=MappingProxyType(
+        individual_functions=frozendict(individual_functions),
+        function_names=frozendict(
             dict(zip(latent_factors, function_names, strict=False))
         ),
     )
@@ -585,7 +588,7 @@ def _resolve_control_function(model_spec: ModelSpec) -> ControlFunctionInfo | No
         state_predictors=tuple(state_predictors),
         instruments=tuple(spec.instruments),
         targets=tuple(targets),
-        kappa_terms=MappingProxyType(kappa_terms),
+        kappa_terms=frozendict(kappa_terms),
     )
 
 
@@ -610,7 +613,7 @@ def _get_endogenous_factors_info(
             _aug_periods_from_period,
             aug_periods_to_periods=labels.aug_periods_to_periods,
         ),
-        factor_info=MappingProxyType(factor_info),
+        factor_info=frozendict(factor_info),
         control_function=_resolve_control_function(model_spec),
     )
 
@@ -619,9 +622,9 @@ def _get_aug_periods_to_aug_period_meas_types(
     aug_periods: tuple[int, ...] | KeysView[int],
     *,
     has_endogenous_factors: bool,
-) -> MappingProxyType[int, MeasurementType]:
+) -> frozendict[int, MeasurementType]:
     if has_endogenous_factors:
-        return MappingProxyType(
+        return frozendict(
             {
                 aug_p: (
                     MeasurementType.STATES
@@ -631,7 +634,7 @@ def _get_aug_periods_to_aug_period_meas_types(
                 for aug_p in aug_periods
             }
         )
-    return MappingProxyType(dict.fromkeys(aug_periods, MeasurementType.STATES))
+    return frozendict(dict.fromkeys(aug_periods, MeasurementType.STATES))
 
 
 def _get_update_info(
@@ -699,7 +702,7 @@ def _get_update_info(
 
 def _process_normalizations(
     model_spec: ModelSpec, dimensions: Dimensions, labels: Labels
-) -> MappingProxyType[str, Normalizations]:
+) -> frozendict[str, Normalizations]:
     """Process the normalizations of intercepts and factor loadings.
 
     Args:
@@ -728,4 +731,4 @@ def _process_normalizations(
             parts[norm_type] = tuple(candidate)
         result[factor] = Normalizations(**parts)
 
-    return MappingProxyType(result)
+    return frozendict(result)

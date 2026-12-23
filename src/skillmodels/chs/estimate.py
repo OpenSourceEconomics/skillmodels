@@ -9,6 +9,7 @@ power-user escape hatch for callers who want to drive the optimiser themselves.
 """
 
 import dataclasses
+from collections.abc import Sequence
 
 import numpy as np
 import optimagic as om
@@ -48,7 +49,7 @@ def estimate_chs(
     options: CHSEstimationOptions | None = None,
     start_params: pd.DataFrame | None = None,
     fixed_params: pd.DataFrame | None = None,
-    constraints: list[om.constraints.Constraint] | None = None,
+    constraints: Sequence[om.constraints.Constraint] | None = None,
     lower_bounds: pd.Series | None = None,
     upper_bounds: pd.Series | None = None,
     *,
@@ -107,8 +108,10 @@ def estimate_chs(
     options = options or CHSEstimationOptions()
     _fail_if_algorithm_is_unsupported(options.optimizer_algorithm)
     if require_initial_anchors:
-        fail_if_initial_state_unanchored(model_spec, fixed_params, constraints)
-        warn_if_overrestricted(model_spec, fixed_params, constraints)
+        fail_if_initial_state_unanchored(
+            model_spec, fixed_params, tuple(constraints or ())
+        )
+        warn_if_overrestricted(model_spec, fixed_params, tuple(constraints or ()))
 
     max_inputs = get_maximization_inputs(
         model_spec=model_spec,
@@ -140,8 +143,8 @@ def estimate_chs(
         )
 
     scales = _fail_if_bounds_exclude_probit_scale(start, model_spec)
-    all_constraints = [*max_inputs["constraints"], *(constraints or [])]
-    pins = _limited_pins(start, scales, constraints or [])
+    all_constraints = (*max_inputs["constraints"], *(constraints or ()))
+    pins = _limited_pins(start, scales, tuple(constraints or ()))
     _fail_if_empty_category_is_unidentified(model_spec, data, start, all_constraints)
 
     # Write every `FixedConstraintWithValue`'s target into the start vector.
@@ -190,7 +193,7 @@ def estimate_chs(
         algorithm=options.optimizer_algorithm,
         algo_options=to_plain_dict(options.optimizer_options) or None,
         bounds=bounds,
-        constraints=all_constraints,
+        constraints=list(all_constraints),
         error_handling=options.error_handling,
         logging=estimate_ml_kwargs.pop("logging", None),
     )
@@ -244,7 +247,7 @@ def _fail_if_algorithm_is_unsupported(algorithm: str) -> None:
 
 def _reconcile_start(
     start: pd.DataFrame,
-    constraints: list[om.constraints.Constraint],
+    constraints: tuple[om.constraints.Constraint, ...],
     pins: pd.Series,
 ) -> pd.DataFrame:
     """Move the start values to a point that satisfies ties and linear constraints."""
@@ -261,7 +264,7 @@ def _reconcile_start(
 def _limited_pins(
     start: pd.DataFrame,
     scales: pd.Index,
-    constraints: list[om.constraints.Constraint],
+    constraints: tuple[om.constraints.Constraint, ...],
 ) -> pd.Series:
     """Check all explicit overrides, including selectors spanning several pins."""
     targets = pd.DataFrame({"value": np.nan}, index=start.index)
@@ -290,7 +293,7 @@ def _fail_if_empty_category_is_unidentified(
     model_spec: ModelSpec,
     data: pd.DataFrame,
     params: pd.DataFrame,
-    constraints: list[om.constraints.Constraint],
+    constraints: tuple[om.constraints.Constraint, ...],
 ) -> None:
     """Raise if the data do not determine the cutpoints of an empty category.
 
@@ -318,7 +321,7 @@ def _fail_if_empty_category_is_unidentified(
     period_of_row = panel.index.get_level_values(1)
 
     observed = {
-        (aug_period, var): set(
+        (aug_period, var): frozenset(
             panel.loc[
                 period_of_row == labels.aug_periods_to_periods[aug_period], var
             ].dropna()
@@ -327,7 +330,7 @@ def _fail_if_empty_category_is_unidentified(
         if var in ordered
     }
     empty = {
-        key: sorted(set(range(ordered[key[1]])) - codes)
+        key: sorted(frozenset(range(ordered[key[1]])) - codes)
         for key, codes in observed.items()
     }
     if not any(empty.values()):
@@ -335,7 +338,7 @@ def _fail_if_empty_category_is_unidentified(
 
     row = pd.Series(range(len(params)), index=params.index)
     positions = {
-        (aug_period, var): [
+        (aug_period, var): tuple(
             int(row[loc])
             for loc in (
                 ("controls", aug_period, var, "constant"),
@@ -344,15 +347,17 @@ def _fail_if_empty_category_is_unidentified(
                     for k in range(1, ordered[var])
                 ),
             )
-        ]
+        )
         for aug_period, var in observed
     }
-    can_move = _can_move_without_loss(params, constraints, observed, positions)
+    can_move = _can_move_without_loss(
+        params, constraints, frozendict(observed), frozendict(positions)
+    )
     problems = [
         f"  - '{var}', period {labels.aug_periods_to_periods[aug_period]}: "
         f"category {category}"
         for (aug_period, var), categories in empty.items()
-        if categories and can_move[positions[aug_period, var]].any()
+        if categories and can_move[list(positions[aug_period, var])].any()
         for category in categories
     ]
     if problems:
@@ -369,9 +374,9 @@ def _fail_if_empty_category_is_unidentified(
 
 def _can_move_without_loss(
     params: pd.DataFrame,
-    constraints: list[om.constraints.Constraint],
-    observed: dict[tuple[int, str], set[float]],
-    positions: dict[tuple[int, str], list[int]],
+    constraints: tuple[om.constraints.Constraint, ...],
+    observed: frozendict[tuple[int, str], frozenset[float]],
+    positions: frozendict[tuple[int, str], tuple[int, ...]],
 ) -> np.ndarray:
     """Return which intercepts and cutpoints can move without a loss of likelihood.
 
@@ -451,7 +456,7 @@ def _fail_if_bounds_exclude_probit_scale(
         c.loc
         for c in get_probit_scale_constraints(
             update_info=process_model(model_spec).update_info,
-            measurement_models=model_spec.measurement_models,
+            measurement_models=frozendict(model_spec.measurement_models),
         )
     ]
     bounds = start[start.index.isin(locs)]

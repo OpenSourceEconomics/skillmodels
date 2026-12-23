@@ -1,7 +1,7 @@
 """Tests for correlation heatmap."""
 
 from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -68,8 +68,8 @@ def test_get_measurement_data_with_single_period() -> None:
         data,
         update_info,
         period,
-        latent_factors=factors,
-        observed_factors=["y5"],
+        latent_factors=tuple(factors),
+        observed_factors=("y5",),
     )
     afe(result, expected)
 
@@ -123,8 +123,8 @@ def test_get_factor_scores_data_with_single_period() -> None:
         data,
         update_info,
         period,
-        latent_factors=factors,
-        observed_factors=["y4"],
+        latent_factors=tuple(factors),
+        observed_factors=("y4",),
     )
     afe(expected, result, check_dtype=False)
 
@@ -181,9 +181,9 @@ def test_get_measurement_data_with_multiple_periods() -> None:
     result = _get_measurement_data_for_multiple_periods(
         data,
         update_info,
-        period,
-        latent_factors=factors,
-        observed_factors=[],
+        tuple(period),
+        latent_factors=tuple(factors),
+        observed_factors=(),
     )
     afe(result, expected)
 
@@ -254,9 +254,9 @@ def test_get_factor_scores_data_with_multiple_period() -> None:
     result = _get_quasi_factor_scores_data_for_multiple_periods(
         data,
         update_info,
-        periods,
-        latent_factors=factors,
-        observed_factors=[],
+        tuple(periods),
+        latent_factors=tuple(factors),
+        observed_factors=(),
     )
     afe(expected, result)
 
@@ -271,22 +271,22 @@ def test_process_factors() -> None:
             stagemap=(0,),
             stages=(0,),
             aug_periods=(0,),
-            aug_periods_to_periods=MappingProxyType({0: 0}),
+            aug_periods_to_periods=frozendict({0: 0}),
             aug_stagemap=(0,),
             aug_stages=(0,),
-            aug_stages_to_stages=MappingProxyType({0: 0}),
+            aug_stages_to_stages=frozendict({0: 0}),
         ),
     )
     latent_factor = "c"
     observed_factor = "g"
     factors = ["b", "d", "g"]
     all_factors = None
-    assert tuple("abcd") == _process_factors(model, all_factors)[0]
-    assert tuple("efg") == _process_factors(model, all_factors)[1]
-    assert (latent_factor,) == _process_factors(model, latent_factor)[0]
-    assert (observed_factor,) == _process_factors(model, observed_factor)[1]
-    assert tuple(factors[:-1]) == _process_factors(model, factors)[0]
-    assert (factors[-1],) == _process_factors(model, factors)[1]
+    assert tuple("abcd") == _process_factors(model.labels, all_factors)[0]
+    assert tuple("efg") == _process_factors(model.labels, all_factors)[1]
+    assert (latent_factor,) == _process_factors(model.labels, latent_factor)[0]
+    assert (observed_factor,) == _process_factors(model.labels, observed_factor)[1]
+    assert tuple(factors[:-1]) == _process_factors(model.labels, tuple(factors))[0]
+    assert (factors[-1],) == _process_factors(model.labels, tuple(factors))[1]
 
 
 def test_get_mask_lower_triangle_only() -> None:
@@ -482,7 +482,7 @@ def test_get_measurement_data_with_single_period_lists_a_shared_measurement_once
     )
     data = pd.DataFrame({"stage": [0, 0], "y0": [1, 2], "y1": [3, 4], "y2": [5, 6]})
     result = _get_measurement_data_for_single_period(
-        data, update_info, 0, latent_factors=["f1", "f2"], observed_factors=[]
+        data, update_info, 0, latent_factors=("f1", "f2"), observed_factors=()
     )
     assert list(result.columns) == ["y0", "y1", "y2"]
 
@@ -511,7 +511,7 @@ def test_get_measurement_data_with_multiple_periods_lists_shared_measurement_onc
         index=[0, 1, 0, 1],
     )
     result = _get_measurement_data_for_multiple_periods(
-        data, update_info, [0, 1], latent_factors=["f1", "f2"], observed_factors=[]
+        data, update_info, (0, 1), latent_factors=("f1", "f2"), observed_factors=()
     )
     assert list(result.columns) == [
         "y0, 0",

@@ -3,7 +3,7 @@
 import itertools
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from typing import Any, Literal
+from typing import Literal
 
 import jax.numpy as jnp
 import numpy as np
@@ -14,6 +14,7 @@ from plotly import graph_objects as go
 from plotly.subplots import make_subplots
 
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
+from skillmodels._typing import KeywordArguments, LooseKeywordArguments
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.params_index import get_params_index
 from skillmodels.common.parse_params import create_parsing_info, parse_params
@@ -26,18 +27,18 @@ from skillmodels.common.utils_plotting import get_layout_kwargs, get_make_subplo
 
 @entry_point(DIAGNOSTICS_CONF)
 def combine_transition_plots(
-    plots_dict: dict[tuple[str, str], go.Figure],
-    column_order: list[str] | tuple[str, ...] | str | None = None,
-    row_order: list[str] | tuple[str, ...] | str | None = None,
-    factor_mapping: dict[str, str] | None = None,
-    make_subplot_kwargs: dict[str, Any] | None = None,
+    plots_dict: Mapping[tuple[str, str], go.Figure],
+    column_order: Sequence[str] | tuple[str, ...] | str | None = None,
+    row_order: Sequence[str] | tuple[str, ...] | str | None = None,
+    factor_mapping: Mapping[str, str] | None = None,
+    make_subplot_kwargs: LooseKeywordArguments | None = None,
     *,
     sharex: bool = False,
     sharey: bool = True,
     showlegend: bool = True,
-    layout_kwargs: dict[str, Any] | None = None,
-    legend_kwargs: dict[str, Any] | None = None,
-    title_kwargs: dict[str, Any] | None = None,
+    layout_kwargs: LooseKeywordArguments | None = None,
+    legend_kwargs: LooseKeywordArguments | None = None,
+    title_kwargs: LooseKeywordArguments | None = None,
 ) -> go.Figure:
     """Combine individual plots into figure with subplots.
 
@@ -82,17 +83,19 @@ def combine_transition_plots(
     plots_dict = deepcopy(plots_dict)
 
     column_order, row_order = _process_orders(
-        columns=column_order, rows=row_order, plots_dict=plots_dict
+        columns=None if column_order is None else tuple(column_order),
+        rows=None if row_order is None else tuple(row_order),
+        plots_dict=frozendict(plots_dict),
     )
     make_subplot_kwargs = get_make_subplot_kwargs(
         sharex=sharex,
         sharey=sharey,
         column_order=column_order,
         row_order=row_order,
-        make_subplot_kwargs=make_subplot_kwargs,
+        make_subplot_kwargs=frozendict(make_subplot_kwargs or {}),
     )
     factor_mapping = _process_factor_mapping_trans(
-        factor_mapper=factor_mapping,
+        factor_mapper=frozendict(factor_mapping or {}),
         output_factors=row_order,
         input_factors=column_order,
     )
@@ -130,9 +133,9 @@ def combine_transition_plots(
             )
 
     layout_kwargs = get_layout_kwargs(
-        layout_kwargs=layout_kwargs,
-        legend_kwargs=legend_kwargs,
-        title_kwargs=title_kwargs,
+        layout_kwargs=frozendict(layout_kwargs or {}),
+        legend_kwargs=frozendict(legend_kwargs or {}),
+        title_kwargs=frozendict(title_kwargs or {}),
         showlegend=showlegend,
         columns=column_order,
         rows=row_order,
@@ -150,8 +153,8 @@ def get_transition_plots(
     data: pd.DataFrame | None = None,
     period: int | None = None,
     periods: Sequence[int] | np.ndarray | None = None,
-    state_ranges: dict[str, pd.DataFrame] | None = None,
-    quantiles_of_other_factors: tuple[float, ...] | list[float] | float | None = (
+    state_ranges: Mapping[str, pd.DataFrame] | None = None,
+    quantiles_of_other_factors: tuple[float, ...] | Sequence[float] | float | None = (
         0.25,
         0.5,
         0.75,
@@ -159,11 +162,11 @@ def get_transition_plots(
     aggregation_method: Literal["quantiles", "median", "average"] = "quantiles",
     n_points: int = 50,
     n_draws: int = 50,
-    colorscale: str | list[str] = "Magenta_r",
+    colorscale: str | Sequence[str] = "Magenta_r",
     state_range_quantile_cutoff: float | None = None,
-    layout_kwargs: dict[str, Any] | None = None,
+    layout_kwargs: LooseKeywordArguments | None = None,
     include_correction_factors: bool = False,
-) -> dict[tuple[str, str], go.Figure]:
+) -> frozendict[tuple[str, str], go.Figure]:
     """Get dictionary with individual plots of transition equations for each factor.
 
     Args:
@@ -229,12 +232,14 @@ def get_transition_plots(
 
     # Convert aggregation_method to quantiles_of_other_factors format
     if aggregation_method == "median":
-        quantiles_of_other_factors = [0.5]
+        quantiles = (0.5,)
     elif aggregation_method == "average":
-        quantiles_of_other_factors = None
+        quantiles = None
     else:  # "quantiles"
-        quantiles_of_other_factors = _process_quantiles_of_other_factors(
-            quantiles_of_other_factors,
+        quantiles = _process_quantiles_of_other_factors(
+            tuple(quantiles_of_other_factors)
+            if isinstance(quantiles_of_other_factors, Sequence)
+            else quantiles_of_other_factors,
         )
 
     processed_model = process_model(model_spec)
@@ -269,16 +274,16 @@ def get_transition_plots(
         data=data,
         params=params,
         states=states,
-        state_ranges=state_ranges,
+        state_ranges=frozendict(state_ranges or {}),
         latent_factors=latent_factors,
         all_factors=all_factors,
-        quantiles_of_other_factors=quantiles_of_other_factors,
-        periods=periods_list,
+        quantiles_of_other_factors=quantiles,
+        periods=tuple(periods_list),
         n_points=n_points,
         n_draws=n_draws,
         colorscale=colorscale,
         state_range_quantile_cutoff=state_range_quantile_cutoff,
-        layout_kwargs=layout_kwargs,
+        layout_kwargs=frozendict(layout_kwargs or {}),
     )
 
 
@@ -287,19 +292,19 @@ def _get_dictionary_with_plots(
     data: pd.DataFrame | None,
     params: pd.DataFrame,
     states: pd.DataFrame,
-    state_ranges: dict[str, pd.DataFrame] | None,
+    state_ranges: frozendict[str, pd.DataFrame] | None,
     latent_factors: tuple[str, ...],
     all_factors: tuple[str, ...],
-    quantiles_of_other_factors: list[float] | None,
-    periods: list[int],
+    quantiles_of_other_factors: tuple[float, ...] | None,
+    periods: tuple[int, ...],
     n_points: int,
     n_draws: int,
-    colorscale: str | list[str],
+    colorscale: str | Sequence[str],  # noqa: IMM001 - passed on to plotly
     state_range_quantile_cutoff: float | None,
-    layout_kwargs: dict[str, Any] | None,
+    layout_kwargs: KeywordArguments | None,
     *,
     showlegend: bool = True,
-) -> dict[tuple[str, str], go.Figure]:
+) -> frozendict[tuple[str, str], go.Figure]:
     """Get plots of transition functions for each input and output combination.
 
     Return a dictionary with individual plots of transition functions for each input
@@ -415,19 +420,19 @@ def _get_dictionary_with_plots(
         subfig.update_layout(**layout_kwargs)
         plots_dict[(input_factor, output_factor)] = deepcopy(subfig)
 
-    return plots_dict
+    return frozendict(plots_dict)
 
 
 def _prepare_plot_data_for_factor_pair(
     model: ProcessedModel,
     states_data: pd.DataFrame,
-    state_ranges: dict[str, pd.DataFrame],
+    state_ranges: frozendict[str, pd.DataFrame],
     parsed_params: ParsedParams,
-    periods: list[int],
+    periods: tuple[int, ...],
     input_factor: str,
     output_factor: str,
     all_factors: tuple[str, ...],
-    quantiles_of_other_factors: list[float] | None,
+    quantiles_of_other_factors: tuple[float, ...] | None,
     n_points: int,
     n_draws: int,
 ) -> pd.DataFrame:
@@ -467,7 +472,7 @@ def _prepare_plot_data_for_factor_pair(
             n_points=n_points,
             n_draws=n_draws,
             transition_function=transition_function,
-            transition_params=transition_params,
+            transition_params=frozendict(transition_params),
         )
         plot_data["period"] = period
         period_data_frames.append(plot_data)
@@ -494,16 +499,16 @@ def _get_aug_period_for_output(
 
 def _prepare_single_period_plot_data(
     states_data: pd.DataFrame,
-    state_ranges: dict[str, pd.DataFrame],
+    state_ranges: frozendict[str, pd.DataFrame],
     aug_period: int,
     input_factor: str,
     output_factor: str,
     all_factors: tuple[str, ...],
-    quantiles_of_other_factors: list[float] | None,
+    quantiles_of_other_factors: tuple[float, ...] | None,
     n_points: int,
     n_draws: int,
     transition_function: Callable[..., Array],
-    transition_params: dict[str, Any],
+    transition_params: frozendict[str, Array],
 ) -> pd.DataFrame:
     """Prepare plot data for a single period."""
     if quantiles_of_other_factors is not None:
@@ -535,13 +540,13 @@ def _prepare_single_period_plot_data(
 
 def _determine_color_column(
     n_periods: int,
-    quantiles_of_other_factors: list[float] | None,
+    quantiles_of_other_factors: tuple[float, ...] | None,
 ) -> str | None:
     """Determine which column to use for color encoding."""
     if n_periods > 1:
         return "period"
     if (
-        isinstance(quantiles_of_other_factors, list)
+        isinstance(quantiles_of_other_factors, tuple)
         and len(quantiles_of_other_factors) > 1
     ):
         return "quantile"
@@ -549,24 +554,26 @@ def _determine_color_column(
 
 
 def _get_state_ranges(
-    state_ranges: dict[str, pd.DataFrame] | None,
+    state_ranges: frozendict[str, pd.DataFrame] | None,
     states_data: pd.DataFrame,
     all_factors: tuple[str, ...],
     quantile_cutoff: float | None = None,
-) -> dict[str, pd.DataFrame]:
+) -> frozendict[str, pd.DataFrame]:
     """Complete the given state ranges with those of the other factors in the data."""
     given = state_ranges or {}
     missing = [factor for factor in all_factors if factor not in given]
     if not missing:
-        return given
-    return {
-        **given,
-        **create_state_ranges(
-            filtered_states=states_data,
-            factors=missing,
-            quantile_cutoff=quantile_cutoff,
-        ),
-    }
+        return frozendict(given)
+    return frozendict(
+        {
+            **given,
+            **create_state_ranges(
+                filtered_states=states_data,
+                factors=missing,
+                quantile_cutoff=quantile_cutoff,
+            ),
+        }
+    )
 
 
 def _get_parsed_params(
@@ -652,7 +659,7 @@ def _get_states_data(
 
 def _normalize_states_columns(
     states: pd.DataFrame,
-    aug_periods_to_periods: Mapping[int, int] | None = None,
+    aug_periods_to_periods: frozendict[int, int] | None = None,
 ) -> pd.DataFrame:
     """Ensure `aug_period` and `id` are columns, not index levels.
 
@@ -699,14 +706,14 @@ def _normalize_states_columns(
 
 def _prepare_data_for_one_plot_fixed_quantile_2d(
     states_data: pd.DataFrame,
-    state_ranges: dict[str, pd.DataFrame],
+    state_ranges: frozendict[str, pd.DataFrame],
     aug_period: int,
     input_factor: str,
     output_factor: str,
     n_points: int,
-    quantiles_of_other_factors: list[float],
+    quantiles_of_other_factors: tuple[float, ...],
     transition_function: Callable[..., Array],
-    transition_params: dict[str, Any],
+    transition_params: frozendict[str, Array],
     all_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     period_data = states_data.query(f"aug_period == {aug_period}")[list(all_factors)]
@@ -732,26 +739,24 @@ def _prepare_data_for_one_plot_fixed_quantile_2d(
 
 
 def _process_quantiles_of_other_factors(
-    quantiles_of_other_factors: tuple[float, ...] | list[float] | float | None,
-) -> list[float] | None:
-    """Process quantiles of other factors to always have list as type."""
+    quantiles_of_other_factors: tuple[float, ...] | float | None,
+) -> tuple[float, ...] | None:
+    """Process quantiles of other factors to always have a tuple."""
     if isinstance(quantiles_of_other_factors, float | int):
-        quantiles_of_other_factors = [quantiles_of_other_factors]
-    elif isinstance(quantiles_of_other_factors, tuple | list):
-        quantiles_of_other_factors = list(quantiles_of_other_factors)
+        return (quantiles_of_other_factors,)
     return quantiles_of_other_factors
 
 
 def _prepare_data_for_one_plot_average_2d(
     states_data: pd.DataFrame,
-    state_ranges: dict[str, pd.DataFrame],
+    state_ranges: frozendict[str, pd.DataFrame],
     aug_period: int,
     input_factor: str,
     output_factor: str,
     n_points: int,
     n_draws: int,
     transition_function: Callable[..., Array],
-    transition_params: dict[str, Any],
+    transition_params: frozendict[str, Array],
     all_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     period_data = states_data.query(f"aug_period == {aug_period}")
@@ -797,25 +802,21 @@ def _prepare_data_for_one_plot_average_2d(
 
 
 def _process_factor_mapping_trans(
-    factor_mapper: dict[str, str] | None,
+    factor_mapper: frozendict[str, str] | None,
     output_factors: tuple[str, ...],
     input_factors: tuple[str, ...],
-) -> dict[str, str]:
+) -> frozendict[str, str]:
     """Process mapper to return dictionary with old and new factor names."""
     all_factors = input_factors + output_factors
-    if factor_mapper is None:
-        factor_mapper = {fac: fac for fac in all_factors}
-    else:
-        for fac in all_factors:
-            if fac not in factor_mapper:
-                factor_mapper[fac] = fac
-    return factor_mapper
+    return frozendict({fac: fac for fac in all_factors}) | (
+        factor_mapper or frozendict()
+    )
 
 
 def _process_orders(
-    columns: list[str] | tuple[str, ...] | str | None,
-    rows: list[str] | tuple[str, ...] | str | None,
-    plots_dict: dict[tuple[str, str], go.Figure],
+    columns: tuple[str, ...] | str | None,
+    rows: tuple[str, ...] | str | None,
+    plots_dict: frozendict[tuple[str, str], go.Figure],
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Process axes orders to return tuples of strings."""
     out_columns: tuple[str, ...]

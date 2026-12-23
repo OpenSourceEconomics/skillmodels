@@ -116,7 +116,7 @@ def test_normalized_variable_not_in_measurements() -> None:
         },
     )
     result = _check_normalized_variables_are_present(
-        list_of_normdicts=[{"y99": 1}],
+        list_of_normdicts=(frozendict({"y99": 1}),),
         model_spec=spec,
         factor="f1",
     )
@@ -149,7 +149,7 @@ def test_invalid_anchoring_free_loadings_type() -> None:
 
 def test_loading_normalized_to_zero() -> None:
     result = _check_loadings_are_not_normalized_to_zero(
-        list_of_normdicts=[{"y1": 0}],
+        list_of_normdicts=(frozendict({"y1": 0}),),
         factor="f1",
     )
     assert any("0" in msg for msg in result)

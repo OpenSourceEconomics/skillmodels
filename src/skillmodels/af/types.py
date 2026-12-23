@@ -19,6 +19,7 @@ from skillmodels._input_validation import (
     PositiveInt,
     translate_validation_errors,
 )
+from skillmodels._typing import ReadOnlyArray, read_only
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.exceptions import OptionsInitializationError
 
@@ -40,7 +41,7 @@ class AFEstimationOptions:
     Passed to `optimagic.minimize(algorithm=...)`.
     """
 
-    optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)
+    optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)  # noqa: PAN002 - any object of optimagic
     """Additional options passed to `optimagic.minimize(**optimizer_options)`."""
 
     _: KW_ONLY
@@ -122,10 +123,10 @@ class AFEstimationOptions:
 class MixtureComponent:
     """Single component of a Gaussian mixture distribution."""
 
-    mean: Array | np.ndarray
+    mean: Array | ReadOnlyArray
     """Mean vector, shape (n_factors,)."""
 
-    chol_cov: Array | np.ndarray
+    chol_cov: Array | ReadOnlyArray
     """Lower-triangular Cholesky factor of covariance, shape (n_factors, n_factors)."""
 
 
@@ -147,30 +148,30 @@ class ChainLink:
     transition_func: Callable
     """Combined per-factor transition function f(full_states, params)."""
 
-    transition_params: Array | np.ndarray
+    transition_params: Array | ReadOnlyArray
     """Flat transition parameter vector for this period, shape
     ``(total_n_transition_params,)``."""
 
-    shock_sds: Array | np.ndarray
+    shock_sds: Array | ReadOnlyArray
     """Production shock SDs for shock-bearing state factors, shape
     ``(n_shock_factors,)``."""
 
-    shock_factor_indices: Array | np.ndarray
+    shock_factor_indices: Array | ReadOnlyArray
     """Mapping each shock slot to its position in the state-factor
     ordering, shape ``(n_shock_factors,)`` int."""
 
-    inv_eq_params: Array | np.ndarray
+    inv_eq_params: Array | ReadOnlyArray
     """Flat investment-equation parameters, shape
     ``(n_endogenous * n_inv_eq_params_per,)``."""
 
-    inv_sds: Array | np.ndarray
+    inv_sds: Array | ReadOnlyArray
     """Investment shock SDs, shape ``(n_endogenous,)``."""
 
     n_inv_eq_params_per: int
     """Investment equation parameters per endogenous factor (1 + n_state +
     n_observed_factors when n_endogenous > 0; 0 otherwise)."""
 
-    obs_factor_values: Array | np.ndarray
+    obs_factor_values: Array | ReadOnlyArray
     """Observed factor values at this link's source period (i.e. period -
     1), shape ``(n_obs, n_observed_factors)``. Used in the chain rebuild
     for the inv equation and the transition function."""
@@ -226,7 +227,7 @@ class ConditionalDistribution:
     inside the transition likelihood (which rebuilds the chain on-demand).
     """
 
-    mixture_weights: Array | np.ndarray
+    mixture_weights: Array | ReadOnlyArray
     """Mixture weights, shape (n_components,)."""
 
     components: tuple[MixtureComponent, ...]
@@ -234,27 +235,27 @@ class ConditionalDistribution:
     importance sample. Used by `posterior_states` and `inference`; not used
     in the transition likelihood itself."""
 
-    samples_per_component: tuple[Array | np.ndarray, ...]
+    samples_per_component: tuple[Array | ReadOnlyArray, ...]
     """One importance-sample array per mixture component, each shape
     ``(n_halton, n_obs, n_state)``. Retained for posterior-state summary
     statistics; not consumed by the transition likelihood (which rebuilds
     the chain on-demand from a joint Halton). May use a smaller Halton
     count than the likelihood's `n_halton_points`."""
 
-    conditional_weights: Array | np.ndarray | None = None
+    conditional_weights: Array | ReadOnlyArray | None = None
     """Individual-specific conditional mixture weights, shape (n_obs, n_components).
 
     When not None, these override `mixture_weights` for each observation (computed
     from Bayes' rule using data from previous periods).
     """
 
-    cond_means: Array | np.ndarray | None = None
+    cond_means: Array | ReadOnlyArray | None = None
     """Per-obs Schur-conditional means of the latent state given observed
     factors at period 0, shape ``(n_components, n_obs, n_state)``. Built
     by the initial period only. None for transition-period distributions.
     """
 
-    cond_chols: Array | np.ndarray | None = None
+    cond_chols: Array | ReadOnlyArray | None = None
     """Per-component Schur-conditional Cholesky factors at period 0, shape
     ``(n_components, n_state, n_state)``. Shared across observations
     because the conditional covariance does not depend on Y_i (it's the
@@ -289,7 +290,7 @@ class AFPeriodResult:
     success: bool
     """Whether optimization converged."""
 
-    optimize_result: Any
+    optimize_result: Any  # noqa: PAN002 - any object of optimagic
     """Raw optimagic result object."""
 
 
@@ -363,10 +364,10 @@ class AFEstimationResult:
         return dataclasses.replace(self, conditional_distributions=new_cds)
 
 
-def _array_to_numpy(value: Array | np.ndarray | None) -> np.ndarray | None:
+def _array_to_numpy(value: Array | ReadOnlyArray | None) -> ReadOnlyArray | None:
     if value is None:
         return None
-    return np.asarray(jax.device_get(value))
+    return read_only(np.asarray(jax.device_get(value)))
 
 
 def _chain_link_to_numpy(link: ChainLink) -> ChainLink:

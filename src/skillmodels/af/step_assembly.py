@@ -14,12 +14,12 @@ All columns are sourced on one common individual-ID set (the intersection across
 period the step touches), so target and importance rows refer to the same individuals.
 """
 
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
+from skillmodels._typing import ReadOnlyArray, read_only
 from skillmodels.af.step_data import build_block_loading_mask
 from skillmodels.af.step_layout import (
     AFMeasurementTerm,
@@ -32,39 +32,39 @@ from skillmodels.af.step_layout import (
 class AFStepArrays:
     """Target + importance measurement arrays for one AF transition step."""
 
-    ids: np.ndarray
+    ids: ReadOnlyArray
     """The step's common individual-ID vector (sorted intersection)."""
-    target_measurements: np.ndarray
+    target_measurements: ReadOnlyArray
     """`(n_ids, n_target)` free target measurement values."""
-    target_loading_mask: np.ndarray
+    target_loading_mask: ReadOnlyArray
     """`(n_target, n_latent)` target loading mask."""
-    target_order: list[tuple[int, tuple[str, int]]]
+    target_order: tuple[tuple[int, tuple[str, int]], ...]
     """`(column, (measurement, data_period))` for each target column."""
-    importance_measurements: np.ndarray
+    importance_measurements: ReadOnlyArray
     """`(n_ids, n_importance)` fixed importance measurement values."""
-    importance_loading_mask: np.ndarray
+    importance_loading_mask: ReadOnlyArray
     """`(n_importance, n_latent)` importance loading mask."""
-    imp_order: list[tuple[int, tuple[str, int]]]
+    imp_order: tuple[tuple[int, tuple[str, int]], ...]
     """`(column, (measurement, data_period))` for each importance column."""
-    importance_loadings_flat: np.ndarray
+    importance_loadings_flat: ReadOnlyArray
     """Fixed importance loadings, packed in loading-mask order, from history."""
-    importance_control_params: np.ndarray
+    importance_control_params: ReadOnlyArray
     """`(n_importance, n_controls)` fixed importance control params, from history."""
-    importance_meas_sds: np.ndarray
+    importance_meas_sds: ReadOnlyArray
     """`(n_importance,)` fixed importance measurement SDs, from history."""
-    target_controls: np.ndarray
+    target_controls: ReadOnlyArray
     """`(n_ids, n_target, n_controls)` per-row target control data, each row sourced
     from its term's own `control_period` (the free target control coefficients are
     estimated, so only the data -- not the contribution -- can be precompiled)."""
-    importance_control_contrib: np.ndarray
+    importance_control_contrib: ReadOnlyArray
     """`(n_ids, n_importance)` fixed importance control contribution, each row's control
     data (at its `control_period`) dotted with its fixed control params from history."""
 
 
 def assemble_step_arrays(
     layout: AFStepLayout,
-    frames_by_period: Mapping[int, pd.DataFrame],
-    latent_factors: Sequence[str],
+    frames_by_period: frozendict[int, pd.DataFrame],
+    latent_factors: tuple[str, ...],
     historical: HistoricalParams,
     controls: tuple[str, ...],
 ) -> AFStepArrays:
@@ -146,42 +146,42 @@ def assemble_step_arrays(
     )
 
     return AFStepArrays(
-        ids=ids,
-        target_measurements=target_values,
-        target_loading_mask=target_mask,
-        target_order=list(enumerate(target_order)),
-        importance_measurements=imp_values,
-        importance_loading_mask=imp_mask,
-        imp_order=list(enumerate(imp_order)),
-        importance_loadings_flat=np.array(loadings_flat, dtype=np.float64),
-        importance_control_params=control_params,
-        importance_meas_sds=meas_sds,
-        target_controls=target_controls,
-        importance_control_contrib=importance_control_contrib,
+        ids=read_only(ids),
+        target_measurements=read_only(target_values),
+        target_loading_mask=read_only(target_mask),
+        target_order=tuple(enumerate(target_order)),
+        importance_measurements=read_only(imp_values),
+        importance_loading_mask=read_only(imp_mask),
+        imp_order=tuple(enumerate(imp_order)),
+        importance_loadings_flat=read_only(np.array(loadings_flat, dtype=np.float64)),
+        importance_control_params=read_only(control_params),
+        importance_meas_sds=read_only(meas_sds),
+        target_controls=read_only(target_controls),
+        importance_control_contrib=read_only(importance_control_contrib),
     )
 
 
 def _source_block(
-    terms: Sequence[AFMeasurementTerm],
-    frames_by_period: Mapping[int, pd.DataFrame],
+    terms: tuple[AFMeasurementTerm, ...],
+    frames_by_period: frozendict[int, pd.DataFrame],
     ids: np.ndarray,
-) -> tuple[list[tuple[str, int]], np.ndarray]:
+) -> tuple[tuple[tuple[str, int], ...], np.ndarray]:
     """Source a block's columns on a shared ID set, each from its term's data period."""
     order = [(term.measurement, term.data_period) for term in terms]
     if not terms:
-        return order, np.zeros((len(ids), 0), dtype=np.float64)
+        return tuple(order), np.zeros((len(ids), 0), dtype=np.float64)
     columns = [
         frames_by_period[term.data_period]
         .loc[ids, term.measurement]
         .to_numpy(dtype=np.float64)
         for term in terms
     ]
-    return order, np.column_stack(columns)
+    return tuple(order), np.column_stack(columns)
 
 
 def _source_control_tensor(
-    terms: Sequence[AFMeasurementTerm],
-    frames_by_period: Mapping[int, pd.DataFrame],
+    terms: tuple[AFMeasurementTerm, ...],
+    frames_by_period: frozendict[int, pd.DataFrame],
     ids: np.ndarray,
     controls: tuple[str, ...],
 ) -> np.ndarray:

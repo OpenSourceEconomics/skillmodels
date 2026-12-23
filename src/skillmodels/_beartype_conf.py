@@ -100,20 +100,20 @@ def entry_point[**P, R](
     return decorate
 
 
-def _members(hint: object) -> tuple[object, ...]:
+def _members(hint: object) -> tuple[object, ...]:  # noqa: PAN001 - any type hint or argument
     return get_args(hint) if get_origin(hint) in (Union, UnionType) else (hint,)
 
 
-def _numeric_types(hint: object) -> set[object]:
+def _numeric_types(hint: object) -> frozenset[object]:  # noqa: PAN001 - any type hint or argument
     """Return which of `bool`, `int` and `float` occur in a hint, at any depth."""
     if hint in (bool, int, float):
-        return {hint}
+        return frozenset({hint})
     if get_origin(hint) not in (Union, UnionType, tuple, list):
-        return set()
-    return set().union(*(_numeric_types(arg) for arg in get_args(hint)))
+        return frozenset()
+    return frozenset(set().union(*(_numeric_types(arg) for arg in get_args(hint))))
 
 
-def _convert_numbers(value: object, hints: tuple[object, ...]) -> object:
+def _convert_numbers(value: object, hints: tuple[object, ...]) -> object:  # noqa: PAN001 - any type hint or argument
     """Return `value` with each `int` stored as the numeric type of the hints."""
     if type(value) is tuple or type(value) is list:
         inner = tuple(

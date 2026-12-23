@@ -1,7 +1,6 @@
 """Functions to process and prepare data for model estimation."""
 
 import warnings
-from collections.abc import Mapping
 from typing import Any, Literal
 
 import jax.numpy as jnp
@@ -28,8 +27,8 @@ def process_data(
     update_info: pd.DataFrame,
     anchoring_info: Anchoring,
     purpose: Literal["estimation", "anything", "simulation"] = "estimation",
-    measurement_models: Mapping[str, MeasurementModel] | None = None,
-) -> dict[str, Any]:
+    measurement_models: frozendict[str, MeasurementModel] | None = None,
+) -> frozendict[str, Any]:  # noqa: PAN002 - arrays and column names
     """Process the data for estimation.
 
     Args:
@@ -88,14 +87,14 @@ def process_data(
             df=df,
             labels=labels,
             update_info=update_info,
-            interval_columns=interval_columns,
+            interval_columns=frozendict(interval_columns),
         )
     else:
         df.index = df.index.set_names(["id", "aug_period"])
 
     variables = tuple(update_info.index.get_level_values("variable"))
     families, lowers, uppers = measurement_family_arrays(
-        measurement_models or {}, variables
+        measurement_models or frozendict(), variables
     )
     n_categories = tuple(
         model.n_categories
@@ -115,7 +114,7 @@ def process_data(
         limited_measurements=frozenset(
             update_info.index.get_level_values("variable")[is_limited]
         ),
-        interval_columns=interval_columns,
+        interval_columns=frozendict(interval_columns),
     )
     n_obs = int(len(df) / len(labels.aug_periods))
     has_intervals = has_limited and bool(interval_columns)
@@ -134,7 +133,7 @@ def process_data(
                 df=df,
                 update_info=update_info,
                 n_obs=n_obs,
-                interval_columns=interval_columns,
+                interval_columns=frozendict(interval_columns),
             )
             if has_intervals
             else None,
@@ -166,7 +165,7 @@ def process_data(
         df=df,
         controls=labels.controls,
         update_info=update_info,
-        interval_columns=interval_columns,
+        interval_columns=frozendict(interval_columns),
     )
     out["controls"] = _generate_controls_array(df=df, labels=labels, n_obs=n_obs)
 
@@ -180,7 +179,7 @@ def process_data(
                     df=df,
                     update_info=update_info,
                     n_obs=n_obs,
-                    interval_columns=interval_columns,
+                    interval_columns=frozendict(interval_columns),
                 )
                 if has_intervals
                 else None
@@ -200,12 +199,12 @@ def process_data(
             out["measurements"] = jnp.asarray(measurements, dtype="float64")
         else:
             out["measurements"] = jnp.array(measurements, dtype="float32")
-    return out
+    return frozendict(out)
 
 
 def pre_process_data(
     df: pd.DataFrame,
-    periods: tuple[int, ...] | list[int],
+    periods: tuple[int, ...],
 ) -> pd.DataFrame:
     """Balance panel data in long format, drop unnecessary periods and set index.
 
@@ -244,10 +243,10 @@ def _get_period_data_for_endogenous_factors(
     df: pd.DataFrame,
     labels: Labels,
     update_info: pd.DataFrame,
-    interval_columns: Mapping[str, tuple[str, str]] | None = None,
+    interval_columns: frozendict[str, tuple[str, str]] | None = None,
 ) -> pd.DataFrame:
     meas = _get_period_measurements(update_info=update_info, aug_period=aug_period)
-    meas += [col for m in meas for col in (interval_columns or {}).get(m, ())]
+    meas = _with_interval_columns(meas, interval_columns)
     controls = labels.controls
     observed = labels.observed_factors
     # `_check_data` reports absent moment columns where they are needed.
@@ -283,7 +282,7 @@ def _augment_data_for_endogenous_factors(
     df: pd.DataFrame,
     labels: Labels,
     update_info: pd.DataFrame,
-    interval_columns: Mapping[str, tuple[str, str]] | None = None,
+    interval_columns: frozendict[str, tuple[str, str]] | None = None,
 ) -> pd.DataFrame:
     """Make room for endogenous factors by doubling up the periods.
 
@@ -334,7 +333,7 @@ def _check_data(  # noqa: C901
     labels: Labels,
     purpose: Literal["estimation", "anything", "simulation"],
     limited_measurements: frozenset[str] = frozenset(),
-    interval_columns: Mapping[str, tuple[str, str]] | None = None,
+    interval_columns: frozendict[str, tuple[str, str]] | None = None,
 ) -> None:
     """Raise if variables are missing or Gaussian measurements have no variance.
 
@@ -387,36 +386,40 @@ def _check_data(  # noqa: C901
 
 def _observed_factor_problems(
     period_data: pd.DataFrame, factor: str, moments: tuple[str, str] | None
-) -> dict[str, str]:
+) -> frozendict[str, str]:
     """Map variables to problems with an observed factor and its fill moments.
 
     Without `moments`, any missing value is a problem. With `moments`, missing
     values need a finite fill mean and a finite, non-negative fill variance.
     """
     if factor not in period_data.columns:
-        return {factor: "Variable is missing"}
+        return frozendict({factor: "Variable is missing"})
     missing = period_data[factor].isna()
     if moments is None:
-        return {factor: "Variable has missings"} if missing.any() else {}
+        return frozendict({factor: "Variable has missings"} if missing.any() else {})
     absent = [col for col in moments if col not in period_data.columns]
     if absent:
-        return dict.fromkeys(absent, "Variable is missing")
+        return frozendict(dict.fromkeys(absent, "Variable is missing"))
     mean, var = (period_data.loc[missing, col] for col in moments)
     if mean.isna().any() or var.isna().any():
-        return {factor: f"Variable has missings without fill moments {moments}"}
+        return frozendict(
+            {factor: f"Variable has missings without fill moments {moments}"}
+        )
     if not (np.isfinite(mean) & np.isfinite(var) & (var >= 0)).all():
-        return {
-            factor: f"Variable has missings with infinite fill moments {moments} "
-            "or a negative fill variance"
-        }
-    return {}
+        return frozendict(
+            {
+                factor: f"Variable has missings with infinite fill moments {moments} "
+                "or a negative fill variance"
+            }
+        )
+    return frozendict({})
 
 
 def _handle_controls_with_missings(
     df: pd.DataFrame,
     controls: tuple[str, ...],
     update_info: pd.DataFrame,
-    interval_columns: Mapping[str, tuple[str, str]] | None = None,
+    interval_columns: frozendict[str, tuple[str, str]] | None = None,
 ) -> pd.DataFrame:
     aug_periods = update_info.index.get_level_values(0).unique().tolist()
     problematic_index = df.index[:0]
@@ -424,9 +427,7 @@ def _handle_controls_with_missings(
         period_data = df.query(f"aug_period == {aug_period}")
         control_data = period_data[list(controls)]
         meas = _get_period_measurements(update_info=update_info, aug_period=aug_period)
-        meas_data = period_data[
-            meas + [col for m in meas for col in (interval_columns or {}).get(m, ())]
-        ]
+        meas_data = period_data[list(_with_interval_columns(meas, interval_columns))]
         problem = control_data.isna().any(axis=1) & meas_data.notna().any(axis=1)
         problematic_index = problematic_index.union(period_data[problem].index)
 
@@ -435,19 +436,31 @@ def _handle_controls_with_missings(
         msg = "Set measurements to NaN because there are NaNs in the controls for:\n{}"
         msg = msg.format(list(map(tuple, old_names.to_numpy().tolist())))
         warnings.warn(msg, stacklevel=2)
+        df = df.copy()
         df.loc[problematic_index] = np.nan
     return df
+
+
+def _with_interval_columns(
+    measurements: tuple[str, ...],
+    interval_columns: frozendict[str, tuple[str, str]] | None,
+) -> tuple[str, ...]:
+    intervals = interval_columns or frozendict()
+    return (
+        *measurements,
+        *(col for m in measurements for col in intervals.get(m, ())),
+    )
 
 
 def _get_period_measurements(
     update_info: pd.DataFrame,
     aug_period: int,
-) -> list[str]:
+) -> tuple[str, ...]:
     if aug_period in update_info.index:
         measurements = list(update_info.loc[aug_period].index)
     else:
         measurements = []
-    return measurements
+    return tuple(measurements)
 
 
 def _generate_measurements_array(
@@ -465,7 +478,7 @@ def _generate_interval_bounds_array(
     df: pd.DataFrame,
     update_info: pd.DataFrame,
     n_obs: int,
-    interval_columns: Mapping[str, tuple[str, str]],
+    interval_columns: frozendict[str, tuple[str, str]],
 ) -> np.ndarray:
     """Return the `(lower, upper)` interval ends of each update row and person."""
     arr = np.full((len(update_info), n_obs, 2), np.nan)

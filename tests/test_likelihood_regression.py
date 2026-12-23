@@ -53,11 +53,11 @@ def _convert_model(base_model, model_name):
         return base_model.with_stagemap((0, 0, 0, 0, 1, 1, 1))
     if model_name == "one_stage_anchoring_custom_functions":
 
-        @register_params(params=[])
+        @register_params(params=())
         def constant(fac3, params):
             return fac3
 
-        @register_params(params=["fac1", "fac2", "fac3", "constant"])
+        @register_params(params=("fac1", "fac2", "fac3", "constant"))
         def linear(fac1, fac2, fac3, params):
             p = params
             return (

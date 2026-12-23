@@ -4,7 +4,6 @@ import functools
 import warnings
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Any
 
 import jax
@@ -80,7 +79,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
     *,
     chs_options: CHSEstimationOptions,
     fixed_params: pd.DataFrame | None = None,
-) -> dict[str, Any]:
+) -> frozendict[str, Any]:  # noqa: PAN002 - values of unrelated types
     """Create inputs for optimagic's maximize function.
 
     Args:
@@ -137,7 +136,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         dimensions=processed_model.dimensions,
         transition_info=processed_model.transition_info,
         endogenous_factors_info=processed_model.endogenous_factors_info,
-        measurement_models=model_spec.measurement_models,
+        measurement_models=frozendict(model_spec.measurement_models),
     )
 
     parsing_info = create_parsing_info(
@@ -154,11 +153,11 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         update_info=processed_model.update_info,
         anchoring_info=processed_model.anchoring,
         purpose="estimation",
-        measurement_models=model_spec.measurement_models,
+        measurement_models=frozendict(model_spec.measurement_models),
     )
     limited_updates = get_limited_updates(
         update_info=processed_model.update_info,
-        measurement_models=model_spec.measurement_models,
+        measurement_models=frozendict(model_spec.measurement_models),
         params_index=p_index,
     )
     events = processed_data.get("events")
@@ -235,7 +234,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         jax.vmap(jax.grad(_person_loglike), in_axes=(None, *[1] * len(_SLICED_DATA)))
     )
 
-    def _data_slices() -> Iterator[dict[str, Array | None]]:
+    def _data_slices() -> Iterator[frozendict[str, Array | None]]:
         """Yield the per-observation data in `chs_options.split_dataset` slices."""
         data = {
             "measurements": processed_data["measurements"],
@@ -249,10 +248,12 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         step = int(n_obs / chs_options.split_dataset)
         for i in range(chs_options.split_dataset):
             stop = n_obs if i == chs_options.split_dataset - 1 else (i + 1) * step
-            yield {
-                key: None if value is None else value[:, i * step : stop]
-                for key, value in data.items()
-            }
+            yield frozendict(
+                {
+                    key: None if value is None else value[:, i * step : stop]
+                    for key, value in data.items()
+                }
+            )
 
     def loglike(params: pd.DataFrame) -> float:
         params_vec = partialed_get_jnp_params_vec(params)
@@ -260,7 +261,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
 
     def loglikeobs(params: pd.DataFrame) -> NDArray[np.floating]:
         params_vec = partialed_get_jnp_params_vec(params)
-        return _to_numpy(_jitted_loglikeobs(params_vec))
+        return np.array(_jitted_loglikeobs(params_vec))
 
     def loglike_and_gradient(
         params: pd.DataFrame,
@@ -270,7 +271,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         _grad = jnp.zeros_like(params_vec)
         for data_slice in _data_slices():
             _grad += _gradient(params_vec, **data_slice)
-        grad = _to_numpy(_grad)
+        grad = np.array(_grad)
         if not (np.isfinite(crit) and np.isfinite(grad).all()):
             # Raise rather than return, so `error_handling="continue"` can replace
             # the point by a penalty that rejects the step.
@@ -289,7 +290,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         params_vec = partialed_get_jnp_params_vec(params)
         out = np.concatenate(
             [
-                _to_numpy(
+                np.array(
                     _person_scores(
                         params_vec, *(data_slice[key] for key in _SLICED_DATA)
                     )
@@ -306,12 +307,12 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
             )
         return out
 
-    def debug_loglike(params: pd.DataFrame) -> dict[str, Any]:
+    def debug_loglike(params: pd.DataFrame) -> frozendict[str, Any]:  # noqa: PAN002 - values of unrelated types
         params_vec = partialed_get_jnp_params_vec(params)
         jax_output = partialed_loglikes["debug_ll"](params_vec)
-        tmp = _to_numpy(jax_output)
-        tmp["value"] = float(tmp["value"])
-        return process_debug_data(debug_data=tmp, model=processed_model)
+        out = {key: np.array(value) for key, value in jax_output.items()}
+        debug_data = frozendict(out | {"value": float(jax_output["value"])})
+        return process_debug_data(debug_data=debug_data, model=processed_model)
 
     constraints = get_constraints(
         dimensions=processed_model.dimensions,
@@ -325,16 +326,20 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
 
     probit_scale_constraints = get_probit_scale_constraints(
         update_info=processed_model.update_info,
-        measurement_models=model_spec.measurement_models,
+        measurement_models=frozendict(model_spec.measurement_models),
     )
     cutpoint_constraints = get_cutpoint_constraints(
         update_info=processed_model.update_info,
-        measurement_models=model_spec.measurement_models,
+        measurement_models=frozendict(model_spec.measurement_models),
         # Categories without probability have no finite gradient, so the distance
         # stays positive even with `robust_bounds=False`.
         min_distance=max(chs_options.bounds_distance, 1e-6),
     )
-    constraints = list(constraints) + probit_scale_constraints + cutpoint_constraints
+    constraints = (
+        *constraints,
+        *probit_scale_constraints,
+        *cutpoint_constraints,
+    )
 
     if fixed_params is not None:
         fixed_constraints = _build_fixed_constraints_from_params(
@@ -342,9 +347,9 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         )
         _fail_if_normalizations_are_fixed_elsewhere(
             fixed_constraints,
-            normalizations=[*probit_scale_constraints, *cutpoint_constraints],
+            normalizations=(*probit_scale_constraints, *cutpoint_constraints),
         )
-        constraints = list(constraints) + fixed_constraints
+        constraints = (*constraints, *fixed_constraints)
 
     params_template = pd.DataFrame(columns=["value"], index=p_index)
     params_template = add_bounds(
@@ -398,7 +403,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
             params_template=params_template,
             measurements=np.asarray(processed_data["measurements"], dtype=float),
             update_info=processed_model.update_info,
-            measurement_models=model_spec.measurement_models,
+            measurement_models=frozendict(model_spec.measurement_models),
             constraints=constraints,
             min_distance=chs_options.bounds_distance,
         )
@@ -407,7 +412,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         *cutpoint_constraints,
     ]
     params_template = enforce_fixed_constraints(
-        params_template=params_template, constraints=scale_constraints
+        params_template=params_template, constraints=tuple(scale_constraints)
     )
 
     params_template = project_to_probability_constraints(
@@ -416,23 +421,26 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
     if strategy in ("spearman", "amn"):
         _fail_if_start_params_incomplete(params_template)
 
-    return {
-        "loglike": loglike,
-        "loglikeobs": loglikeobs,
-        "debug_loglike": debug_loglike,
-        "loglike_and_gradient": loglike_and_gradient,
-        "scores": scores,
-        "constraints": constraints,
-        "params_template": params_template,
-    }
+    return frozendict(
+        {
+            "loglike": loglike,
+            "loglikeobs": loglikeobs,
+            "debug_loglike": debug_loglike,
+            "loglike_and_gradient": loglike_and_gradient,
+            "scores": scores,
+            # A list, because optimagic refuses a tuple of constraints.
+            "constraints": list(constraints),
+            "params_template": params_template,
+        }
+    )
 
 
 def _seed_probit_start_values(
     params_template: pd.DataFrame,
     measurements: np.ndarray,
     update_info: pd.DataFrame,
-    measurement_models: Mapping[str, MeasurementModel],
-    constraints: list[om.constraints.Constraint],
+    measurement_models: frozendict[str, MeasurementModel],
+    constraints: tuple[om.constraints.Constraint, ...],
     min_distance: float,
 ) -> pd.DataFrame:
     """Seed cutpoints and intercepts of (ordered) probit updates from category shares.
@@ -542,7 +550,7 @@ def _get_gaussian_working_model(
         if len(np.unique(values[~np.isnan(values)])) <= 1
     }
 
-    def without_constant(per_period: tuple[Mapping[str, float], ...]) -> tuple:
+    def without_constant(per_period: tuple[Mapping[str, float], ...]) -> tuple:  # noqa: IMM001 - field of a record of the user
         return tuple(
             {var: x for var, x in values.items() if (period, var) not in constant}
             for period, values in enumerate(per_period)
@@ -567,8 +575,8 @@ def _get_gaussian_working_model(
 
 
 def _fail_if_normalizations_are_fixed_elsewhere(
-    fixed_constraints: list[FixedConstraintWithValue],
-    normalizations: list[om.constraints.Constraint],
+    fixed_constraints: tuple[FixedConstraintWithValue, ...],
+    normalizations: tuple[om.constraints.Constraint, ...],
 ) -> None:
     """Raise if `fixed_params` contradicts the scale or location of a latent index."""
     normalized = {
@@ -610,7 +618,7 @@ def _estimate_amn_for_chs_seeding(
     # Cap the Stage-2 minimum-distance iterations: with the exact JAX gradient
     # each step is cheap, but a seed does not need full convergence, and the
     # cap bounds the cost on a large factor-period block.
-    seed_md_options = MappingProxyType({"stopping_maxiter": 500})
+    seed_md_options = frozendict({"stopping_maxiter": 500})
     try:
         return estimate_amn(
             model_spec=model_spec,
@@ -675,7 +683,7 @@ def _fail_if_start_params_incomplete(params_template: pd.DataFrame) -> None:
 def _build_fixed_constraints_from_params(
     fixed_params: pd.DataFrame,
     params_index: pd.MultiIndex,
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Convert a user-provided ``fixed_params`` DataFrame into constraints.
 
     Each matching row becomes a ``FixedConstraintWithValue`` so optimagic
@@ -689,15 +697,15 @@ def _build_fixed_constraints_from_params(
     the operands' level names differ, so the level names are
     normalised first via `align_index_names`.
     """
-    aligned = align_index_names(fixed_params, target_names=params_index.names)
+    aligned = align_index_names(fixed_params, target_names=tuple(params_index.names))
     common = params_index.intersection(aligned.index)
-    return [
+    return tuple(
         FixedConstraintWithValue(
             loc=idx,
             value=float(aligned.loc[idx, "value"]),
         )
         for idx in common
-    ]
+    )
 
 
 def _partial_some_log_likelihood(
@@ -815,23 +823,6 @@ def _get_iterations(
     ]
     periods, updates = np.array(iterations).T
     return periods, updates
-
-
-def _to_numpy(obj: Any) -> Any:  # noqa: ANN401
-    if isinstance(obj, dict):
-        res = {}
-        for key, value in obj.items():
-            if np.isscalar(value):
-                res[key] = value
-            else:
-                res[key] = np.array(value)
-
-    elif np.isscalar(obj):
-        res = obj
-    else:
-        res = np.array(obj)
-
-    return res
 
 
 def _get_jnp_params_vec(params: pd.DataFrame, target_index: pd.MultiIndex) -> Array:

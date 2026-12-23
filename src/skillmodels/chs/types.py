@@ -32,10 +32,10 @@ class CHSEstimationResult:
     loglikelihood: float
     """Maximised log-likelihood at the optimum."""
 
-    optimize_result: Any
+    optimize_result: Any  # noqa: PAN002 - any object of optimagic and estimagic
     """Raw optimagic `OptimizeResult` for full optimisation diagnostics."""
 
-    likelihood_result: Any = None
+    likelihood_result: Any = None  # noqa: PAN002 - any object of optimagic and estimagic
     """The estimagic `LikelihoodResult` from `estimate_ml`, exposing ML
     inference via `.se()` / `.cov()` / `.summary()` / `.p_values()`. `None`
     only for hand-constructed results (e.g. in tests)."""

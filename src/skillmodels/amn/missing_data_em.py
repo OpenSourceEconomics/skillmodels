@@ -33,18 +33,20 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from skillmodels._typing import ReadOnlyArray, read_only
+
 
 @dataclass(frozen=True)
 class MissingDataMixtureFit:
     """Fitted mixture parameters from the missing-data EM."""
 
-    weights: np.ndarray
+    weights: ReadOnlyArray
     """Mixture weights, shape `(n_components,)`."""
 
-    means: np.ndarray
+    means: ReadOnlyArray
     """Per-component means, shape `(n_components, n_dim)`."""
 
-    covariances: np.ndarray
+    covariances: ReadOnlyArray
     """Per-component covariances, shape `(n_components, n_dim, n_dim)`."""
 
     loglikelihood: float
@@ -401,9 +403,9 @@ def fit_gaussian_mixture_missing(
         )
         if best is None or loglik > best.loglikelihood:
             best = MissingDataMixtureFit(
-                weights=weights,
-                means=means,
-                covariances=covs,
+                weights=read_only(weights),
+                means=read_only(means),
+                covariances=read_only(covs),
                 loglikelihood=loglik,
                 n_iter=n_iter,
                 converged=converged,

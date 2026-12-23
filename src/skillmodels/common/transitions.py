@@ -24,8 +24,8 @@ from jax import Array
 
 def apply_anchored_transition(
     states: Array,
-    transition_func: Callable[[dict[str, Array], Array], Array],
-    trans_coeffs: dict[str, Array],
+    transition_func: Callable[[frozendict[str, Array], Array], Array],
+    trans_coeffs: frozendict[str, Array],
     anchoring_scaling_factors: Array,
     anchoring_constants: Array,
 ) -> Array:

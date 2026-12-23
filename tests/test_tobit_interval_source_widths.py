@@ -166,7 +166,7 @@ def _scan_update(row: jax.Array) -> jax.Array:
         "interval_bounds": jnp.reshape(jnp.stack([lower, upper]), (1, 2)),
     }
     mean, chol, _, loglike, _ = limited_update_from_loop_kwargs(
-        kwargs, has_intervals=True
+        frozendict(kwargs), has_intervals=True
     )
     return jnp.stack([loglike[0], mean[0, 0, 0], chol[0, 0, 0, 0] ** 2])
 

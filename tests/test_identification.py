@@ -63,7 +63,7 @@ def test_check_identification_clean_translog_returns_no_problems() -> None:
         skills_loadings=({"y1": 1},) * 2,
         skills_intercepts=({"y1": 0},) * 2,
     )
-    assert check_initial_anchors(model) == []
+    assert check_initial_anchors(model) == ()
 
 
 def test_check_identification_flags_missing_period0_loading() -> None:
@@ -108,7 +108,7 @@ def test_check_identification_equality_of_free_loadings_does_not_anchor() -> Non
     constraints: list[om.constraints.Constraint] = [
         om.EqualityConstraint(selector=functools.partial(select_by_loc, loc=group))
     ]
-    problems = check_initial_anchors(model, constraints=constraints)
+    problems = check_initial_anchors(model, constraints=tuple(constraints))
     assert any("period 0" in p and "scale" in p for p in problems)
 
 
@@ -166,7 +166,7 @@ def test_check_identification_equality_anchor_is_transitive() -> None:
         om.EqualityConstraint(selector=functools.partial(select_by_loc, loc=g1)),
         om.EqualityConstraint(selector=functools.partial(select_by_loc, loc=g2)),
     ]
-    assert check_initial_anchors(model, constraints=constraints) == []
+    assert check_initial_anchors(model, constraints=tuple(constraints)) == ()
 
 
 def test_check_identification_honours_fixed_params_anchor() -> None:
@@ -181,7 +181,7 @@ def test_check_identification_honours_fixed_params_anchor() -> None:
             names=["category", "period", "name1", "name2"],
         ),
     )
-    assert check_initial_anchors(model, fixed_params=fixed) == []
+    assert check_initial_anchors(model, fixed_params=fixed) == ()
 
 
 def test_require_initial_anchors_raises_when_location_unanchored() -> None:
@@ -230,7 +230,7 @@ def test_check_identification_accepts_fixed_initial_mean_as_location_anchor() ->
         skills_intercepts=({}, {}),
     )
     fixed = _fixed([(("initial_states", 0, "mixture_0", "skills"), 0.0)])
-    assert check_initial_anchors(model, fixed_params=fixed) == []
+    assert check_initial_anchors(model, fixed_params=fixed) == ()
 
 
 def test_check_identification_flags_factor_with_no_normalizations() -> None:
@@ -280,7 +280,7 @@ def test_check_identification_rejects_zero_loading_tied_to_intercept() -> None:
             ("loadings", 0, "y1", "skills"),
         )
     ]
-    problems = check_initial_anchors(model, constraints=constraints)
+    problems = check_initial_anchors(model, constraints=tuple(constraints))
     assert any("scale anchor" in problem for problem in problems)
 
 
@@ -307,7 +307,7 @@ def test_find_excess_initial_restrictions_clean_model_is_empty() -> None:
         skills_loadings=({"y1": 1.0}, {"y1": 1.0}),
         skills_intercepts=({"y1": 0.0}, {"y1": 0.0}),
     )
-    assert find_excess_initial_restrictions(model) == []
+    assert find_excess_initial_restrictions(model) == ()
 
 
 def test_find_excess_initial_restrictions_ignores_equality_tied_pins() -> None:
@@ -322,7 +322,7 @@ def test_find_excess_initial_restrictions_ignores_equality_tied_pins() -> None:
             ("loadings", 0, "y2", "skills"),
         )
     ]
-    excess = find_excess_initial_restrictions(model, constraints=constraints)
+    excess = find_excess_initial_restrictions(model, constraints=tuple(constraints))
     assert not any("scale" in item for item in excess)
 
 

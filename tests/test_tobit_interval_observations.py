@@ -270,7 +270,7 @@ def test_from_dict_parses_interval_columns() -> None:
             },
         },
     }
-    model = ModelSpec.from_dict(spec)
+    model = ModelSpec.from_dict(frozendict(spec))
     assert model.measurement_model("c1") == TobitMeasurement(
         lower=None, upper=27.0, interval_columns=("c1_lo", "c1_hi")
     )
@@ -596,7 +596,7 @@ def test_endogenous_factor_periods_keep_the_interval_columns() -> None:
         labels=pm.labels,
         update_info=pm.update_info,
         anchoring_info=pm.anchoring,
-        measurement_models=model.measurement_models,
+        measurement_models=frozendict(model.measurement_models),
     )
     row = list(pm.update_info.index).index((2, "c1"))
     np.testing.assert_array_equal(

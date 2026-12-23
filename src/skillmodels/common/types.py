@@ -2,10 +2,10 @@
 
 import copyreg
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum, auto
 from types import MappingProxyType
-from typing import Any, NewType, cast
+from typing import Any, NewType
 
 import pandas as pd
 from jax import Array
@@ -16,20 +16,19 @@ from skillmodels._input_validation import (
     ConfigFloat,
     FrozenMapping,
     Tuple,
-    ensure_containers_are_immutable,
     translate_validation_errors,
 )
 from skillmodels.exceptions import ModelSpecInitializationError
 
 
-def _to_plain(value: Any) -> Any:  # noqa: ANN401
+def _to_plain(value: Any) -> Any:  # noqa: ANN401, PAN002 - any nested value
     """Inverse of `_make_immutable`: recursively unwrap to mutable Python.
 
     Used at boundaries where a downstream library (e.g. optimagic's
     `om.minimize(algo_options=...)`) does a strict `isinstance(..., dict)`
-    check that rejects `MappingProxyType`.
+    check that rejects `frozendict`.
     """
-    if isinstance(value, MappingProxyType | Mapping):
+    if isinstance(value, Mapping):
         return {k: _to_plain(v) for k, v in value.items()}
     if isinstance(value, (tuple, list)):
         return [_to_plain(v) for v in value]
@@ -39,16 +38,21 @@ def _to_plain(value: Any) -> Any:  # noqa: ANN401
 
 
 def to_plain_dict[K, V](
-    mp: Mapping[K, V],
-) -> dict[K, V]:
-    """Recursively unwrap a `MappingProxyType` tree into plain `dict`."""
-    return cast("dict[K, V]", _to_plain(mp))
+    mapping: Mapping[K, V],  # noqa: IMM001 - options of a record, typed as `Mapping`
+) -> dict[K, V]:  # noqa: IMM001 - third-party functions refuse other mappings
+    """Recursively convert an immutable mapping to a plain `dict`."""
+    return {k: _to_plain(v) for k, v in mapping.items()}
 
 
-def _reduce_mapping_proxy(mp: MappingProxyType) -> tuple:
-    return ensure_containers_are_immutable, (dict(mp),)
+def _to_mapping_proxy(mapping: dict) -> MappingProxyType:  # noqa: IMM001 - for `copyreg`
+    return MappingProxyType(mapping)
 
 
+def _reduce_mapping_proxy(proxy: MappingProxyType) -> tuple[Callable, tuple[dict]]:  # noqa: IMM001 - for `copyreg`
+    return _to_mapping_proxy, (dict(proxy),)
+
+
+# Applications pickle records with fields of this type; Python cannot by itself.
 copyreg.pickle(MappingProxyType, _reduce_mapping_proxy)
 
 
@@ -115,19 +119,17 @@ class Labels:
     """Unique stage indices."""
     aug_periods: tuple[int, ...]
     """Augmented period indices (doubled when endogenous factors are present)."""
-    aug_periods_to_periods: MappingProxyType[int, int]
+    aug_periods_to_periods: frozendict[int, int]
     """Map each augmented period to its original period."""
     aug_stagemap: tuple[int, ...]
     """Stage mapping for augmented periods."""
     aug_stages: tuple[int, ...]
     """Unique augmented stage indices."""
-    aug_stages_to_stages: MappingProxyType[int, int]
+    aug_stages_to_stages: frozendict[int, int]
     """Map each augmented stage to its original stage."""
     transition_names: tuple[str, ...] = ()
     """Names of the transition functions per factor."""
-    missing_observed_factor_moments: Mapping[str, tuple[str, str]] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    missing_observed_factor_moments: frozendict[str, tuple[str, str]] = frozendict()
     """Map an observed factor that may be missing to its `(mean, variance)` data
     columns, see `ModelSpec.missing_observed_factor_moments`."""
 
@@ -143,9 +145,7 @@ class Anchoring:
 
     anchoring: bool = False
     """Whether anchoring is enabled."""
-    outcomes: MappingProxyType[str, str] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    outcomes: frozendict[str, str] = frozendict()
     """Mapping from factor names to outcome variable names."""
     factors: tuple[str, ...] = ()
     """Names of anchored factors (derived from `outcomes` keys)."""
@@ -166,7 +166,7 @@ class Anchoring:
     @classmethod
     def from_config(
         cls,
-        outcomes: dict[str, str],
+        outcomes: frozendict[str, str],
         *,
         free_controls: bool = False,
         free_constant: bool = False,
@@ -188,7 +188,7 @@ class Anchoring:
         """
         return cls(
             anchoring=True,
-            outcomes=MappingProxyType(outcomes),
+            outcomes=frozendict(outcomes),
             factors=tuple(outcomes.keys()),
             free_controls=free_controls,
             free_constant=free_constant,
@@ -203,11 +203,11 @@ class TransitionInfo:
 
     func: Callable
     """Combined transition function for all factors."""
-    param_names: MappingProxyType[str, tuple[str, ...]]
+    param_names: frozendict[str, tuple[str, ...]]
     """Mapping from factor name to its transition parameter names."""
-    individual_functions: MappingProxyType[str, Callable]
+    individual_functions: frozendict[str, Callable]
     """Mapping from factor name to its transition function."""
-    function_names: MappingProxyType[str, str]
+    function_names: frozendict[str, str]
     """Mapping from factor name to its transition function name."""
 
 
@@ -262,7 +262,7 @@ class ControlFunctionInfo:
     """Excluded observed factors entering the first stage only."""
     targets: tuple[str, ...]
     """State factors whose production equation receives the `kappa * cf` term."""
-    kappa_terms: MappingProxyType[str, tuple[str, ...]]
+    kappa_terms: frozendict[str, tuple[str, ...]]
     """Per-target `cf` regressor names (e.g. `("cf",)`)."""
 
 
@@ -272,12 +272,12 @@ class EndogenousFactorsInfo:
 
     has_endogenous_factors: bool
     """Whether the model contains any endogenous factors."""
-    aug_periods_to_aug_period_meas_types: MappingProxyType[int, MeasurementType]
+    aug_periods_to_aug_period_meas_types: frozendict[int, MeasurementType]
     """Map each augmented period to whether it measures states or endogenous
     factors."""
-    aug_periods_from_period: Callable[[int], list[int]]
+    aug_periods_from_period: Callable[[int], tuple[int, ...]]
     """Return the augmented period indices for a given original period."""
-    factor_info: MappingProxyType[str, FactorInfo]
+    factor_info: frozendict[str, FactorInfo]
     """Mapping from factor name to its `FactorInfo`."""
     control_function: ControlFunctionInfo | None = None
     """Resolved control-function configuration, or `None` if no factor declares
@@ -314,7 +314,7 @@ class ProcessedModel:
     """Transition function details."""
     update_info: pd.DataFrame
     """DataFrame describing each Kalman update step."""
-    normalizations: MappingProxyType[str, Normalizations]
+    normalizations: frozendict[str, Normalizations]
     """Per-factor identification normalizations."""
     endogenous_factors_info: EndogenousFactorsInfo
     """Endogenous factor configuration."""
@@ -355,7 +355,7 @@ class ParsingInfo:
     """Slice for shock standard deviations."""
     loadings: LoadingsParsingInfo
     """Parsing info for factor loadings."""
-    transition: MappingProxyType[str, Array | slice]
+    transition: frozendict[str, Array | slice]
     """Mapping from transition parameter name to its slice."""
     is_anchoring_loading: Array
     """Boolean array flagging anchoring loadings."""
@@ -372,9 +372,7 @@ class ParsingInfo:
     a control function is present)."""
     investment_factor: str | None = None
     """The investment factor carrying the control function, or `None`."""
-    kappa: MappingProxyType[str, Array | slice] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    kappa: frozendict[str, Array | slice] = frozendict()
     """Mapping from target factor to its control-function-loading (kappa) slice."""
 
 
@@ -390,7 +388,7 @@ class ParsedParams:
     """Measurement standard deviations."""
     shock_sds: Array
     """Shock standard deviations."""
-    transition: MappingProxyType[str, Array]
+    transition: frozendict[str, Array]
     """Mapping from transition parameter name to its array."""
     anchoring_scaling_factors: Array
     """Scaling factors for anchoring equations."""

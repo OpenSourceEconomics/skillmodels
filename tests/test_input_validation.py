@@ -2,7 +2,6 @@
 
 import copy
 import pickle
-from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -43,14 +42,14 @@ def test_records_store_one_type_per_field() -> None:
     assert spec.factors["fac"].measurements == (("y1",), ("y1",))
     assert spec.controls == ("x",)
     assert spec.stagemap == (0,)
-    assert isinstance(spec.factors, MappingProxyType)
+    assert isinstance(spec.factors, frozendict)
     norm = Normalizations(loadings=[{"y1": 1}], intercepts=[{"y1": 0}])  # ty: ignore
     assert type(norm.loadings[0]["y1"]) is float
-    assert isinstance(norm.loadings[0], MappingProxyType)
+    assert isinstance(norm.loadings[0], frozendict)
     assert type(TobitMeasurement(lower=0, upper=1).upper) is float
     options = CHSEstimationOptions(sigma_points_scale=2, optimizer_options={"a": [1]})
     assert type(options.sigma_points_scale) is float
-    assert options.optimizer_options == MappingProxyType({"a": (1,)})
+    assert options.optimizer_options == frozendict({"a": (1,)})
 
 
 @pytest.mark.parametrize(
@@ -81,7 +80,12 @@ def test_records_store_one_type_per_field() -> None:
         ),
         (
             lambda: ModelSpec.from_dict(
-                {"factors": {"f": {"measurements": [["y"]]}}, "observed_factors": "xy"}
+                frozendict(
+                    {
+                        "factors": {"f": {"measurements": [["y"]]}},
+                        "observed_factors": "xy",
+                    }
+                )
             ),
             ModelSpecInitializationError,
         ),
@@ -134,7 +138,7 @@ def test_mutable_values_in_nested_containers_are_frozen() -> None:
     options = CHSEstimationOptions(
         optimizer_options={
             "a": (inner,),
-            "b": MappingProxyType({"c": inner}),
+            "b": frozendict({"c": inner}),
             "d": other,
         }
     )
@@ -150,7 +154,7 @@ def test_model_spec_restores_pickles_of_older_releases() -> None:
     state = dict(spec.__dict__)
     state["_factors"] = state.pop("factors")
     restored = ModelSpec.__new__(ModelSpec)
-    restored.__setstate__(state)
+    restored.__setstate__(frozendict(state))
     assert restored == spec
     assert pickle.loads(pickle.dumps(AnchoringSpec())) == AnchoringSpec()  # noqa: S301
 
@@ -179,19 +183,19 @@ def test_fixed_constraint_refuses_a_bool() -> None:
     ],
 )
 def test_policies_refuse_wrong_fields(change) -> None:
-    policy = {
-        "period": np.int64(7),
-        "factor": "fac1",
-        "effect_size": np.float64(1),
-        "standard_deviation": 0,
-    }
+    policy = frozendict(
+        period=np.int64(7),
+        factor="fac1",
+        effect_size=np.float64(1),
+        standard_deviation=0,
+    )
     model = process_model(MODEL2)
     args = model.endogenous_factors_info, model.dimensions
-    converted = _convert_policy_periods([policy], *args)[0]
+    converted = _convert_policy_periods((policy,), *args)[0]
     assert type(converted["effect_size"]) is float
     assert converted["aug_period"] == 7
     with pytest.raises(SimulationCallError):
-        _convert_policy_periods([policy | change], *args)
+        _convert_policy_periods((policy | change,), *args)
 
 
 @pytest.mark.parametrize(
@@ -216,9 +220,9 @@ def test_policies_refuse_wrong_fields(change) -> None:
 )
 def test_from_dict_refuses_unknown_and_missing_nested_keys(factor, change) -> None:
     valid = {"factors": {"f": {"measurements": [["y"]]}}}
-    ModelSpec.from_dict(valid)
+    ModelSpec.from_dict(frozendict(valid))
     with pytest.raises(ModelSpecInitializationError):
-        ModelSpec.from_dict(valid | {factor: change})
+        ModelSpec.from_dict(frozendict(valid | {factor: change}))
 
 
 def test_from_dict_leaves_its_input_unchanged() -> None:
@@ -235,7 +239,7 @@ def test_from_dict_leaves_its_input_unchanged() -> None:
         "measurement_models": {"y": {"family": "tobit", "lower": 1}},
     }
     before = copy.deepcopy(d)
-    ModelSpec.from_dict(d)
+    ModelSpec.from_dict(frozendict(d))
     assert d == before
 
 

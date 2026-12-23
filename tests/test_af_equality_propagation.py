@@ -53,14 +53,14 @@ def test_extract_equality_groups_returns_only_equality_constraints() -> None:
         _equality_constraint(loc),
         om.FixedConstraint(selector=functools.partial(select_by_loc, loc=loc)),
     ]
-    groups = _extract_equality_groups(constraints)
+    groups = _extract_equality_groups(tuple(constraints))
     assert len(groups) == 1
     assert groups[0].equals(loc)
 
 
 def test_extract_equality_groups_handles_empty_input() -> None:
-    assert _extract_equality_groups(None) == []
-    assert _extract_equality_groups([]) == []
+    assert _extract_equality_groups(None) == ()
+    assert _extract_equality_groups(()) == ()
 
 
 def test_propagate_equality_groups_pins_other_periods() -> None:
@@ -86,9 +86,9 @@ def test_propagate_equality_groups_pins_other_periods() -> None:
         names=["category", "period", "name1", "name2"],
     )
     fixed_params = _propagate_equality_groups(
-        period_results=[period_0],
+        period_results=(period_0,),
         fixed_params=None,
-        equality_groups=[group],
+        equality_groups=(group,),
     )
     assert fixed_params is not None
     assert ("shock_sds", 1, "skills", "-") in fixed_params.index
@@ -123,9 +123,9 @@ def test_propagate_equality_groups_respects_existing_pins() -> None:
         names=["category", "period", "name1", "name2"],
     )
     out = _propagate_equality_groups(
-        period_results=[period_0],
+        period_results=(period_0,),
         fixed_params=fixed_params_initial,
-        equality_groups=[group],
+        equality_groups=(group,),
     )
     assert out is not None
     assert out.loc[("shock_sds", 1, "skills", "-"), "value"] == 0.99

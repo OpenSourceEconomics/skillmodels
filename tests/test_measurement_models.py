@@ -110,25 +110,27 @@ def test_tobit_rejects_inverted_bounds() -> None:
 
 def test_from_dict_parses_measurement_models() -> None:
     model = ModelSpec.from_dict(
-        {
-            "factors": {
-                "skills": {
-                    "measurements": [
-                        ["test_score", "passed_grade"],
-                        ["test_score", "passed_grade"],
-                    ],
-                    "normalizations": {
-                        "loadings": [{"test_score": 1}, {"test_score": 1}],
-                        "intercepts": [{"test_score": 0}, {"test_score": 0}],
+        frozendict(
+            {
+                "factors": {
+                    "skills": {
+                        "measurements": [
+                            ["test_score", "passed_grade"],
+                            ["test_score", "passed_grade"],
+                        ],
+                        "normalizations": {
+                            "loadings": [{"test_score": 1}, {"test_score": 1}],
+                            "intercepts": [{"test_score": 0}, {"test_score": 0}],
+                        },
+                        "transition_function": "translog",
                     },
-                    "transition_function": "translog",
                 },
-            },
-            "measurement_models": {
-                "passed_grade": {"family": "probit"},
-                "test_score": {"family": "tobit", "lower": 0.0},
-            },
-        }
+                "measurement_models": {
+                    "passed_grade": {"family": "probit"},
+                    "test_score": {"family": "tobit", "lower": 0.0},
+                },
+            }
+        )
     )
     assert model.measurement_model("passed_grade") == ProbitMeasurement()
     assert model.measurement_model("test_score") == TobitMeasurement(lower=0.0)
@@ -136,18 +138,20 @@ def test_from_dict_parses_measurement_models() -> None:
 
 def test_from_dict_without_measurement_models_is_all_gaussian() -> None:
     model = ModelSpec.from_dict(
-        {
-            "factors": {
-                "skills": {
-                    "measurements": [["test_score"], ["test_score"]],
-                    "normalizations": {
-                        "loadings": [{"test_score": 1}, {"test_score": 1}],
-                        "intercepts": [{"test_score": 0}, {"test_score": 0}],
+        frozendict(
+            {
+                "factors": {
+                    "skills": {
+                        "measurements": [["test_score"], ["test_score"]],
+                        "normalizations": {
+                            "loadings": [{"test_score": 1}, {"test_score": 1}],
+                            "intercepts": [{"test_score": 0}, {"test_score": 0}],
+                        },
+                        "transition_function": "translog",
                     },
-                    "transition_function": "translog",
                 },
-            },
-        }
+            }
+        )
     )
     assert model.measurement_model("test_score") == GaussianMeasurement()
 
@@ -158,7 +162,7 @@ def test_measurement_family_arrays_aligns_and_defaults_gaussian() -> None:
         "amount": TobitMeasurement(lower=0.0, upper=5.0),
     }
     names = ["test_score", "passed_grade", "amount"]
-    codes, lowers, uppers = measurement_family_arrays(models, names)
+    codes, lowers, uppers = measurement_family_arrays(frozendict(models), tuple(names))
     np.testing.assert_array_equal(
         codes,
         [

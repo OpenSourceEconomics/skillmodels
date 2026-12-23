@@ -55,7 +55,7 @@ def estimate_initial_period(  # noqa: PLR0915
     fixed_params: pd.DataFrame | None = None,
     observed_factors: tuple[str, ...] = (),
     observed_factor_values: Array | None = None,
-    user_constraints: list[om.constraints.Constraint] | None = None,
+    user_constraints: tuple[om.constraints.Constraint, ...] | None = None,
 ) -> tuple[AFPeriodResult, ConditionalDistribution]:
     """Estimate the initial period (Step 0) of the AF procedure.
 
@@ -119,7 +119,9 @@ def estimate_initial_period(  # noqa: PLR0915
     )
 
     # Build parameter index and template
-    measurements_p0 = get_measurements_per_factor(model_spec.factors, period=0)
+    measurements_p0 = get_measurements_per_factor(
+        frozendict(model_spec.factors), period=0
+    )
     params_index = get_initial_period_params_index(
         n_mixture_components=n_components,
         latent_factors=factors,
@@ -128,7 +130,9 @@ def estimate_initial_period(  # noqa: PLR0915
         observed_factors=observed_factors,
         reconstructed_factors=reconstructed_factors,
     )
-    normalizations = get_normalizations_for_period(model_spec.factors, period=0)
+    normalizations = get_normalizations_for_period(
+        frozendict(model_spec.factors), period=0
+    )
     params_template = create_af_params_template(
         params_index,
         normalizations,
@@ -166,12 +170,12 @@ def estimate_initial_period(  # noqa: PLR0915
 
     # Override with user-supplied starting values where available
     if start_params is not None:
-        apply_start_params(params_template, start_params)
+        params_template = apply_start_params(params_template, start_params)
 
     # Align template values with user-supplied fixes (bounds are not clamped;
     # pinning happens via FixedConstraintWithValue further below).
     if fixed_params is not None:
-        apply_fixed_params(params_template, fixed_params)
+        params_template = apply_fixed_params(params_template, fixed_params)
 
     # Period-0 measurements and loading mask cover state-latent factors only.
     # Reconstructed factors' period-0 measurements are handled in the
@@ -180,18 +184,18 @@ def estimate_initial_period(  # noqa: PLR0915
         f: m for f, m in measurements_p0.items() if f in state_latent_factors
     }
     all_measures_full = _get_ordered_measures(measurements_p0)
-    all_measures = _get_ordered_measures(measurements_p0_filtered)
+    all_measures = _get_ordered_measures(frozendict(measurements_p0_filtered))
     if len(all_measures) != len(all_measures_full):
         col_indices = jnp.array(
             [all_measures_full.index(m) for m in all_measures], dtype=jnp.int32
         )
         measurements = measurements[:, col_indices]
     loading_mask = _build_loading_mask(
-        all_measures, state_latent_factors, measurements_p0_filtered
+        all_measures, state_latent_factors, frozendict(measurements_p0_filtered)
     )
 
     families, lowers, uppers = measurement_family_arrays(
-        model_spec.measurement_models, all_measures
+        frozendict(model_spec.measurement_models), all_measures
     )
 
     # Halton quadrature nodes: dimension equals the state-latent count
@@ -253,7 +257,7 @@ def estimate_initial_period(  # noqa: PLR0915
     within_step_constraints = filter_within_step_constraints(
         user_constraints, full_params_df.index
     )
-    combined_constraints = list(fixed_constraints) + within_step_constraints
+    combined_constraints = [*fixed_constraints, *within_step_constraints]
     full_params_df = reconcile_start_to_equality(
         full_params_df, within_step_constraints
     )
@@ -301,8 +305,8 @@ def estimate_initial_period(  # noqa: PLR0915
 
 
 def _get_ordered_measures(
-    measurements_per_factor: dict[str, tuple[str, ...]],
-) -> list[str]:
+    measurements_per_factor: frozendict[str, tuple[str, ...]],
+) -> tuple[str, ...]:
     """Get all measurement variables in a deterministic order."""
     seen: set[str] = set()
     result: list[str] = []
@@ -311,13 +315,13 @@ def _get_ordered_measures(
             if m not in seen:
                 seen.add(m)
                 result.append(m)
-    return result
+    return tuple(result)
 
 
 def _build_loading_mask(
-    all_measures: list[str],
+    all_measures: tuple[str, ...],
     factors: tuple[str, ...],
-    measurements_per_factor: dict[str, tuple[str, ...]],
+    measurements_per_factor: frozendict[str, tuple[str, ...]],
 ) -> np.ndarray:
     """Build boolean mask for which (measure, factor) pairs have loadings."""
     n_measures = len(all_measures)
@@ -366,10 +370,10 @@ def _initialize_params_heuristic(
     weight_mask = params.index.get_level_values("category") == "mixture_weights"
     params.loc[weight_mask, "value"] = 1.0 / n_components
 
-    _set_initial_mixture_means(
+    params = _set_initial_mixture_means(
         params, n_components, meas_mean, meas_sd, obs_means, obs_sds
     )
-    _set_initial_cholcov_diagonals(params, meas_sd, obs_sds)
+    params = _set_initial_cholcov_diagonals(params, meas_sd, obs_sds)
 
     # Set measurement SDs to half the observed SD
     sd_mask = params.index.get_level_values("category") == "meas_sds"
@@ -400,10 +404,11 @@ def _set_initial_mixture_means(
     n_components: int,
     meas_mean: float,
     meas_sd: float,
-    obs_means: dict[str, float],
-    obs_sds: dict[str, float],
-) -> None:
-    """Set initial_states values in place: spread components around sample means."""
+    obs_means: frozendict[str, float],
+    obs_sds: frozendict[str, float],
+) -> pd.DataFrame:
+    """Return `params` with component means that spread around the sample means."""
+    params = params.copy()
     mean_mask = params.index.get_level_values("category") == "initial_states"
     mean_vals = params.loc[mean_mask, "value"].copy()
     for idx in mean_vals.index:
@@ -415,14 +420,16 @@ def _set_initial_mixture_means(
         else:
             mean_vals.loc[idx] = meas_mean + component_offset * meas_sd
     params.loc[mean_mask, "value"] = mean_vals
+    return params
 
 
 def _set_initial_cholcov_diagonals(
     params: pd.DataFrame,
     meas_sd: float,
-    obs_sds: dict[str, float],
-) -> None:
+    obs_sds: frozendict[str, float],
+) -> pd.DataFrame:
     """Set initial_cholcovs diagonals to factor sample SD, off-diags to 0."""
+    params = params.copy()
     chol_mask = params.index.get_level_values("category") == "initial_cholcovs"
     for idx in params.index[chol_mask]:
         parts = idx[3].split("-")
@@ -430,13 +437,14 @@ def _set_initial_cholcov_diagonals(
             params.loc[idx, "value"] = obs_sds.get(parts[0], meas_sd * 0.5)
         else:
             params.loc[idx, "value"] = 0.0
+    return params
 
 
 def _observed_factor_stats(
     observed_factors: tuple[str, ...],
     observed_factor_values: Array | None,
     n_rows: int,
-) -> tuple[dict[str, float], dict[str, float]]:
+) -> tuple[frozendict[str, float], frozendict[str, float]]:
     """Return per-observed-factor sample means and SDs (SDs clipped to >= 0.01)."""
     obs_vals_np = (
         np.array(observed_factor_values)
@@ -451,7 +459,7 @@ def _observed_factor_stats(
         factor: max(float(np.nanstd(obs_vals_np[:, i])), 0.01)
         for i, factor in enumerate(observed_factors)
     }
-    return obs_means, obs_sds
+    return frozendict(obs_means), frozendict(obs_sds)
 
 
 def _extract_conditional_distribution(  # noqa: PLR0915
@@ -627,9 +635,9 @@ def _assemble_joint_chol(
 def _apply_moment_based_overrides_initial(  # noqa: C901, PLR0912
     params: pd.DataFrame,
     measurements: Array,
-    measurements_per_factor: dict[str, tuple[str, ...]],
-    all_measures: list[str],
-    normalizations: dict[str, dict[tuple[str, str], float]],
+    measurements_per_factor: frozendict[str, tuple[str, ...]],
+    all_measures: tuple[str, ...],
+    normalizations: frozendict[str, frozendict[tuple[str, str], float]],
     n_components: int,
 ) -> pd.DataFrame:
     """Override static initialization with Spearman cross-cov moments.

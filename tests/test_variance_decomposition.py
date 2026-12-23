@@ -66,7 +66,7 @@ def setup_variance_decomposition():
     return {
         "filtered_states": filtered_states,
         "params": params,
-        "aug_periods_to_periods": {0: 0},
+        "aug_periods_to_periods": frozendict({0: 0}),
     }
 
 
