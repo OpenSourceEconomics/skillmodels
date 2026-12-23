@@ -14,7 +14,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from skillmodels.af.estimate import estimate_af
+from skillmodels.af.estimate import (
+    _fail_if_measurements_have_invalid_values,
+    estimate_af,
+)
 from skillmodels.common.measurement_models import (
     MeasurementFamily,
     ObservationEvent,
@@ -103,6 +106,18 @@ def test_af_rejects_tobit_values_beyond_a_bound() -> None:
     )
     with pytest.raises(ValueError, match=r"within its .* found \[3.0\]"):
         estimate_af(_model({"y2": TobitMeasurement(0.0, 2.0)}), data)
+
+
+def test_af_ignores_values_that_the_model_does_not_use() -> None:
+    model = ModelSpec(
+        factors={"f": FactorSpec(measurements=(("y1", "y2"), ("y1",)))},
+        measurement_models={"y2": TobitMeasurement(0.0, 2.0)},
+    )
+    index = pd.MultiIndex.from_product([range(2), range(3)], names=["id", "period"])
+    data = pd.DataFrame({"y2": [0.0, -1.0, 9.0, 1.0, -1.0, 9.0]}, index=index)
+    _fail_if_measurements_have_invalid_values(data, model)
+    with pytest.raises(ValueError, match="no column for the measurement 'y2'"):
+        _fail_if_measurements_have_invalid_values(data.drop(columns="y2"), model)
 
 
 def test_tobit_rejects_infinite_observations() -> None:

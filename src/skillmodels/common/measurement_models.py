@@ -221,10 +221,10 @@ class ObservationEvent(enum.IntEnum):
     - `MISSING` -- the value is NaN.
     - `DENSITY` -- a continuous value: Gaussian, or Tobit strictly inside its bounds.
     - `LOWER_TAIL` -- the latent index lies below a threshold: probit `y = 0`
-      (threshold 0), Tobit `y <= lower`, a Tobit interval `(-inf, hi]`, or
+      (threshold 0), Tobit `y = lower`, a Tobit interval `(-inf, hi]`, or
       ordered probit `y = 0` (below `c_1`).
     - `UPPER_TAIL` -- the latent index lies above a threshold: probit `y = 1`
-      (threshold 0), Tobit `y >= upper`, a Tobit interval `(lo, inf)`, or
+      (threshold 0), Tobit `y = upper`, a Tobit interval `(lo, inf)`, or
       ordered probit `y = K - 1` (above `c_{K-1}`).
     - `INTERVAL` -- the latent index lies between two finite ends: ordered
       probit `0 < y < K - 1`, or a Tobit interval `(lo, hi]`.

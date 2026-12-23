@@ -42,16 +42,16 @@ three estimators.
   free `meas_sds`. CHS start values (`"amn"`, `"spearman"`) come from a Gaussian working
   copy of the model.
 - **Size of the approximation.** The maximizer of the CHS likelihood is not a consistent
-  estimator if limited measurements carry most of the information on a factor. We
-  compared it with the exact maximum likelihood estimates (quadrature) in one design:
-  one factor, one period, 20,000 observations and loadings between 0.6 and 2.0. With six
-  probit measurements only, the estimated loadings are 3% to 7% too small, which is 1 to
-  2.3 standard errors. With four probit measurements and one Gaussian measurement with a
-  loading of 1, the differences are at most 2.5% if its error SD is 1.5, and at most
-  0.15% if it is 0.5. The likelihood also depends on the order in which the factors list
-  the limited measurements. The default standard errors use the outer product of the
-  gradients, which assumes a correct likelihood. For sandwich standard errors, estimate
-  the Hessian (`estimate_ml_options={"hessian": None}`) and use
+  estimator if limited measurements carry most of the information on a factor, and it
+  depends on the order in which the factors list the limited measurements. In
+  simulations of one factor with six probit measurements and no other information, we
+  compared it with the exact maximum likelihood estimates (quadrature). The loadings
+  differed by up to 7% if the measurements were listed with increasing loadings. With
+  decreasing loadings, the loading of the first measurement was 16% too large and the
+  others were up to 10% too small. The differences are small if Gaussian measurements
+  carry much of the information. The default standard errors use the outer product of
+  the gradients, which assumes a correct likelihood. For sandwich standard errors,
+  estimate the Hessian (`estimate_ml_options={"hessian": None}`) and use
   `likelihood_result.se(method="robust")`.
 - **Tobit with intervals** (`TobitMeasurement(interval_columns=(lo, hi))`): an
   observation without a value can have an interval of the latent response, read from two
@@ -64,14 +64,14 @@ three estimators.
   between two cutpoints. Its `meas_sds` is fixed to 1; the cutpoints are parameters
   `("cutpoints", period, measure, "cutpoint_k")`, `k = 1..K-1`, with `cutpoint_1` fixed
   to 0 and neighbouring cutpoints of a period at least
-  `CHSEstimationOptions.bounds_distance` apart. Tie cutpoints across periods with
-  equality constraints. If you tie a cutpoint, tie all lower cutpoints of the same
-  periods, too, because optimagic limits the number of linear constraints.
-  `estimate_chs` raises an error if a category has no observations in a period and its
-  cutpoints are neither fixed nor tied to a period in which the category is observed.
-  The same holds for the intercept of a probit that is constant in a period and of a
-  Tobit with all observations at the same bound. AF and AMN estimation reject ordered
-  measures.
+  `CHSEstimationOptions.bounds_distance` (or 1e-6, if larger) apart. Tie cutpoints
+  across periods with equality constraints. If you tie a cutpoint, tie all lower
+  cutpoints of the same periods, too, because optimagic limits the number of linear
+  constraints. `estimate_chs` raises an error if a category has no observations in a
+  period and its cutpoints are neither fixed nor tied to a period in which the category
+  is observed. The same holds for the intercept of a probit that is constant in a period
+  and of a Tobit with all observations at the same bound. AF and AMN estimation reject
+  ordered measures.
 - **Endogeneity corrections** flow through `FactorSpec.correction` (a `CorrectionSpec`).
   CHS reads the full polynomial `kappa` basis; AMN keeps only the linear term; AF
   rejects the correction entirely (its endogenous-investment handling is the

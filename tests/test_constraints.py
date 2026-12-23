@@ -10,6 +10,8 @@ import pytest
 from pandas.testing import assert_frame_equal
 
 import skillmodels.common.transition_functions as t_f_module
+from skillmodels.af.estimate import _extract_equality_groups
+from skillmodels.amn.start_values import pool_equality_groups
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.common.constraints import (
@@ -33,7 +35,12 @@ from skillmodels.common.measurement_models import (
     ProbitMeasurement,
     TobitMeasurement,
 )
-from skillmodels.common.model_spec import CorrectionSpec, FactorSpec, ModelSpec
+from skillmodels.common.model_spec import (
+    AnchoringSpec,
+    CorrectionSpec,
+    FactorSpec,
+    ModelSpec,
+)
 from skillmodels.common.process_model import process_model
 from skillmodels.common.selector import select_by_loc
 from skillmodels.common.types import (
@@ -84,10 +91,46 @@ def test_equality_constraint_applies_for_every_container_of_names(container) -> 
         selector=functools.partial(select_by_loc, loc=container(keys))
     )
 
-    out = reconcile_start_to_equality(params, (constraint,))
-
     assert filter_within_step_constraints((constraint,), index) == (constraint,)
-    np.testing.assert_allclose(out["value"], 2.0)
+    assert [len(group) for group in _extract_equality_groups((constraint,))] == [3]
+    for pool in (reconcile_start_to_equality, pool_equality_groups):
+        np.testing.assert_allclose(pool(params, (constraint,))["value"], 2.0)
+    result = om.minimize(
+        fun=lambda x: ((x["value"] - params["value"]) ** 2).sum(),
+        params=params * 0,
+        algorithm="scipy_lbfgsb",
+        constraints=constraint,
+    )
+    np.testing.assert_allclose(result.params["value"], 2.0, atol=1e-4)
+
+
+@pytest.mark.parametrize("n_periods", [2, 3, 4, 5])
+def test_fixed_anchoring_parameters_are_selected_for_any_number_of_periods(
+    n_periods,
+) -> None:
+    """The constraints list the parameters of all periods in a tuple of tuples."""
+    model = ModelSpec(
+        factors={
+            "f": FactorSpec(
+                measurements=(("y",),) * n_periods, transition_function="linear"
+            )
+        },
+        anchoring=AnchoringSpec(outcomes={"f": "z"}),
+    )
+    rng = np.random.default_rng(0)
+    index = pd.MultiIndex.from_product(
+        [range(9), range(n_periods)], names=["id", "period"]
+    )
+    data = pd.DataFrame(rng.normal(size=(len(index), 2)), index, ["y", "z"])
+    inputs = get_maximization_inputs(
+        model, data, chs_options=CHSEstimationOptions(start_params_strategy="none")
+    )
+    params = inputs["params_template"]
+    loadings = params.query("category == 'loadings' and name1 == 'z_f'")["value"]
+    assert loadings.tolist() == [1.0] * n_periods
+    for constraint in inputs["constraints"]:
+        if isinstance(constraint, FixedConstraintWithValue):
+            assert (constraint.selector(params) == constraint.value).all()
 
 
 def test_reconcile_start_to_equality_propagates_fixed_member_value():

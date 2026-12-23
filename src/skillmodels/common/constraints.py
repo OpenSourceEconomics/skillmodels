@@ -23,6 +23,7 @@ from skillmodels.common.measurement_models import (
 from skillmodels.common.params_index import get_investment_eq_index_tuples
 from skillmodels.common.selector import (
     align_index_names,
+    as_multi_index,
     as_row_keys,
     select_by_loc,
 )
@@ -62,17 +63,7 @@ def _equality_constraint_loc(c: om.constraints.Constraint) -> pd.MultiIndex | No
     keywords = getattr(c.selector, "keywords", None)
     if not keywords:
         return None
-    return _as_multi_index(keywords.get("loc"))
-
-
-def _as_multi_index(loc: object) -> pd.MultiIndex | None:  # noqa: PAN001 - loc of a selector of the user
-    """Return a `loc` that lists full parameter names as a `MultiIndex`."""
-    if isinstance(loc, pd.MultiIndex):
-        return loc
-    loc = as_row_keys(loc)
-    if isinstance(loc, list) and loc and all(isinstance(tup, tuple) for tup in loc):
-        return pd.MultiIndex.from_tuples(loc)
-    return None
+    return as_multi_index(keywords.get("loc"))
 
 
 def _pairwise_equality_locs(
@@ -92,7 +83,7 @@ def _pairwise_equality_locs(
     locs: list[pd.MultiIndex] = []
     for sel in selectors:
         keywords = getattr(sel, "keywords", None)
-        loc = _as_multi_index(keywords.get("loc") if keywords else None)
+        loc = as_multi_index(keywords.get("loc") if keywords else None)
         if loc is None:
             return None
         locs.append(loc)

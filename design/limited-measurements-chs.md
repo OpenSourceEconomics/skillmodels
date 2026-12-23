@@ -1,15 +1,7 @@
 # Probit and Tobit measurements in the CHS estimator — design brief
 
 Status: implemented on branch `limited-measurements` (PR #105); §5 adds ordered probit
-to the scope. The text up to §4 is the original design request. Base: branch
-`probit-measurements` (probit and Tobit) on top of the open PR chain
-
-- `main` ← #103 `missing-observed-factors` (integrate out missing observed factors)
-- ← #102 `asymmetric-translog`
-- ← #104 `frozen-after-last-observation` (head `ccbf9b5`; states are not predicted after
-  a person's last observed measurement).
-
-The new work is one more PR (or a short chain) on top of #104.
+to the scope. The text up to §4 is the original design request.
 
 ## 1. Why
 

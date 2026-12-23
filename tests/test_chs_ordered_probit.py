@@ -472,6 +472,26 @@ def test_estimate_chs_accepts_an_empty_last_category_with_a_bounded_cutpoint(
     assert start[_cutpoint_locs(2)[0]] <= 3.0
 
 
+def test_an_inequality_between_periods_bounds_the_cutpoint_of_an_empty_category(
+    monkeypatch,
+) -> None:
+    """It has the form of the smallest distance between cutpoints of one period."""
+    locs = _cutpoint_locs(2, periods=(0, 1))
+    start = _start_of_estimation(
+        monkeypatch,
+        3,
+        _data_with_codes((_LOW, _FULL, _FULL)),
+        [
+            om.LinearConstraint(
+                selector=functools.partial(select_by_loc, loc=locs),
+                weights=np.array([-1.0, 1.0]),
+                lower_bound=0.0,
+            )
+        ],
+    )
+    assert start[locs[0]] <= start[locs[1]]
+
+
 _BALANCED = (0, 1, 2, 3)
 _SKEWED = (0, *(1,) * 17, 2, 3)
 

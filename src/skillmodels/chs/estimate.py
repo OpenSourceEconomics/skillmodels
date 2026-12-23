@@ -11,6 +11,7 @@ power-user escape hatch for callers who want to drive the optimiser themselves.
 import contextlib
 import dataclasses
 from collections.abc import Generator, Sequence
+from typing import Any
 
 import numpy as np
 import optimagic as om
@@ -185,7 +186,7 @@ def estimate_chs(
     # models. The OPG uses the AD scores, which cost about one gradient; a
     # numerical Jacobian costs about n_params likelihood evaluations. Both are
     # overridable via `options.estimate_ml_options`.
-    estimate_ml_kwargs = {
+    estimate_ml_kwargs: dict[str, Any] = {  # noqa: PAN002 - options of estimagic
         "hessian": False,
         "jacobian": max_inputs["scores"],
         **to_plain_dict(options.estimate_ml_options),
@@ -208,6 +209,7 @@ def estimate_chs(
             constraints=list(all_constraints),
             error_handling=options.error_handling,
             logging=estimate_ml_kwargs.pop("logging", None),
+            log_options=estimate_ml_kwargs.pop("log_options", None),
         )
     res = estimate_ml(
         loglike=max_inputs["loglikeobs"],
@@ -463,8 +465,8 @@ def _can_move_without_loss(
     `positions` has the rows of the intercept `a` and of the cutpoints `c_1, c_2, ...`
     of each measurement. Category `k` has the latent interval `(c_k - a, c_{k+1} - a]`.
     A direction is free of loss if the interval of no observed category gets smaller at
-    either end. The smallest distance of the cutpoints does not count as a restriction:
-    it only stops the collapse of an empty category.
+    either end. The smallest distance of the cutpoints of a measurement in a period does
+    not count as a restriction: it only stops the collapse of an empty category.
     """
     columns = np.array(sorted({i for rows in positions.values() for i in rows}))
     column = {position: j for j, position in enumerate(columns)}
@@ -483,7 +485,10 @@ def _can_move_without_loss(
             lower.append(0.0 if k in codes else -np.inf)
             upper.append(0.0 if k + 1 in codes else np.inf)
     for r in get_linear_restrictions(params, constraints):
-        if r.is_cutpoint_distance or not np.isin(r.positions, columns).any():
+        is_within_measurement = r.is_cutpoint_distance and any(
+            np.isin(r.positions, own).all() for own in positions.values()
+        )
+        if is_within_measurement or not np.isin(r.positions, columns).any():
             continue
         row = np.zeros(len(params))
         np.add.at(row, r.positions, r.weights)
