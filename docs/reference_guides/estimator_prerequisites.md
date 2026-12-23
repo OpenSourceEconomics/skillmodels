@@ -48,7 +48,9 @@ three estimators.
   `("cutpoints", period, measure, "cutpoint_k")`, `k = 1..K-1`, with `cutpoint_1` fixed
   to 0 and neighbouring cutpoints of a period at least
   `CHSEstimationOptions.bounds_distance` apart. Tie cutpoints across periods with
-  equality constraints. AF and AMN estimation reject ordered measures.
+  equality constraints. `estimate_chs` raises an error if a category has no observations
+  in a period and its cutpoints are neither fixed nor tied to a period in which the
+  category is observed. AF and AMN estimation reject ordered measures.
 - **Endogeneity corrections** flow through `FactorSpec.correction` (a `CorrectionSpec`).
   CHS reads the full polynomial `kappa` basis; AMN keeps only the linear term; AF
   rejects the correction entirely (its endogenous-investment handling is the

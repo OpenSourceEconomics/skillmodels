@@ -399,6 +399,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
             update_info=processed_model.update_info,
             measurement_models=model_spec.measurement_models,
             constraints=constraints,
+            min_distance=chs_options.bounds_distance,
         )
     scale_constraints: list[om.constraints.Constraint] = [
         *probit_scale_constraints,
@@ -431,6 +432,7 @@ def _seed_probit_start_values(
     update_info: pd.DataFrame,
     measurement_models: Mapping[str, MeasurementModel],
     constraints: list[om.constraints.Constraint],
+    min_distance: float,
 ) -> pd.DataFrame:
     """Seed cutpoints and intercepts of (ordered) probit updates from category shares.
 
@@ -457,8 +459,9 @@ def _seed_probit_start_values(
         shares = np.array([np.mean(values <= j) for j in range(n_cat - 1)])
         quantiles = ndtri(np.clip(shares, half_obs, 1 - half_obs))
         cutpoints = quantiles - quantiles[0]
+        min_gap = max(0.05, 2 * min_distance)
         for k in range(1, n_cat - 1):
-            cutpoints[k] = max(cutpoints[k], cutpoints[k - 1] + 0.05)
+            cutpoints[k] = max(cutpoints[k], cutpoints[k - 1] + min_gap)
         if isinstance(model, OrderedProbitMeasurement):
             locs = [
                 ("cutpoints", aug_period, var, f"cutpoint_{k}") for k in range(1, n_cat)

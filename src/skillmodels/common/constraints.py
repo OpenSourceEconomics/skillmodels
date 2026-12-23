@@ -313,6 +313,27 @@ def _tied_positions(
     return []
 
 
+def get_fixed_and_tied_positions(
+    params: pd.DataFrame, constraints: Iterable[om.constraints.Constraint]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return which rows of `params` are fixed, and the group of tied rows of each.
+
+    Rows with the same group number are linked by equality constraints or by linear
+    constraints with a `value`.
+    """
+    is_fixed = np.zeros(len(params), dtype=bool)
+    group = np.arange(len(params))
+    for c in constraints:
+        if isinstance(c, om.FixedConstraint):
+            is_fixed[_selected_positions(c.selector, params)] = True
+        ties = _tied_positions(c, params)
+        if isinstance(c, om.LinearConstraint) and c.value is not None:
+            ties = [tuple(_selected_positions(c.selector, params).tolist())]
+        for tie in ties:
+            group[np.isin(group, group[list(tie)])] = group[tie[0]]
+    return is_fixed, group
+
+
 def collect_fixed_locs(
     constraints: Iterable[om.constraints.Constraint],
 ) -> set[tuple[Any, ...]]:
