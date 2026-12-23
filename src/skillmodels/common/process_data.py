@@ -418,11 +418,11 @@ def _generate_measurements_array(
 def _fail_if_uncensored_values_are_constant(
     measurements: np.ndarray, events: np.ndarray, update_info: pd.DataFrame
 ) -> None:
-    """Raise if a Tobit measurement has only one value and no censoring in a period."""
+    """Raise if a Tobit measurement has one repeated value, uncensored, in a period."""
     for row, codes, key in zip(measurements, events, update_info.index, strict=True):
         observed = codes != ObservationEvent.MISSING
         is_uncensored = (codes[observed] == ObservationEvent.DENSITY).all()
-        if is_uncensored and len(np.unique(row[observed])) == 1:
+        if is_uncensored and observed.sum() > 1 and np.ptp(row[observed]) == 0:
             msg = f"The uncensored measurement {key} has no variance."
             raise ValueError(msg)
 
