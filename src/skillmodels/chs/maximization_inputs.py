@@ -493,6 +493,7 @@ def _partial_some_log_likelihood(
             kalman_predict,
             model.transition_info.func,
             missing_observed_indices=missing_observed_indices,
+            local_kappa=chs_options.sigma_points_scale,
         )
 
     return functools.partial(

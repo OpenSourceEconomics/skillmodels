@@ -151,16 +151,18 @@ def reset_negligible_mixture_components(
     upper_chols: Array,
     log_mixture_weights: Array,
 ) -> tuple[Array, Array]:
-    """Give components whose weight underflows the dominant component's state.
+    """Give irrelevant components that explode the dominant component's state.
 
     A component whose weight is below the smallest normal float adds nothing to the
     current likelihood contribution, but its state is still propagated. Under a
     nonlinear (e.g. translog) transition it can then explode to inf over later periods,
     and the gradient through its zero weight becomes 0 * inf = NaN for every parameter.
     Overwriting its state and covariance with the dominant component's keeps all values
-    finite. The weights themselves are left untouched. The likelihood changes only if
-    later measurements would have raised the component's weight again, by hundreds of
-    log points relative to the dominant component.
+    finite. The weights themselves are left untouched.
+
+    A small weight alone is not enough: later measurements can raise it again. Only
+    components with zero weight, or with a negligible weight and a state so large that
+    no measurement can bring them back, are replaced.
 
     Args:
         states: Array of shape (n_obs, n_mixtures, n_states).
@@ -172,7 +174,17 @@ def reset_negligible_mixture_components(
 
     """
     log_weights = jax.lax.stop_gradient(log_mixture_weights)
-    negligible = log_weights < jnp.log(jnp.finfo(log_weights.dtype).tiny)
+    info = jnp.finfo(log_weights.dtype)
+    # Small enough that a quadratic transition and the squared residual after it
+    # stay finite.
+    limit = info.max ** (1 / 6)
+    size = jnp.maximum(
+        jnp.abs(states).max(axis=-1), jnp.abs(upper_chols).max(axis=(-2, -1))
+    )
+    is_bounded = jax.lax.stop_gradient(size) < limit  # False for nan
+    negligible = jnp.isneginf(log_weights) | (
+        (log_weights < jnp.log(info.tiny)) & ~is_bounded
+    )
     dominant = jnp.argmax(log_weights, axis=1)
     dominant_states = jnp.take_along_axis(states, dominant[:, None, None], axis=1)
     dominant_chols = jnp.take_along_axis(
@@ -223,6 +235,7 @@ def kalman_predict(
     observed_factor_vars: Array | None = None,
     *,
     missing_observed_indices: tuple[int, ...] = (),
+    local_kappa: float | None = None,
 ) -> tuple[Array, Array]:
     """Make a unscented Kalman predict.
 
@@ -230,8 +243,8 @@ def kalman_predict(
     the sigma-point input as extra Gaussian dimensions, independent of the latent
     states, with mean `observed_factors` (the fill mean where missing) and
     variance `observed_factor_vars` (0 where observed, so observed values pass
-    through unchanged). The number of sigma points, and hence `sigma_weights`,
-    is based on `n_latent + len(missing_observed_indices)` for every observation.
+    through unchanged). The allocated points use the same shape for everyone.
+    With local_kappa, only stochastic input axes count toward the Julier rule.
 
     Args:
         transition_func: The transition function.
@@ -261,13 +274,31 @@ def kalman_predict(
             possibly-missing observed factor (0 where it is observed).
         missing_observed_indices: Positions (among the observed factors) of the
             observed factors that may be missing.
+        local_kappa: For augmented CHS predictions, compute the radius and
+            weights per person from this spread. None uses the supplied rule.
 
     Returns:
         jax.numpy.array: Predicted states, same shape as states.
         jax.numpy.array: Predicted upper_chols, same shape as upper_chols.
 
     """
+    local_weights = None
     if missing_observed_indices:
+        if local_kappa is not None:
+            if observed_factor_vars is None:
+                raise ValueError("Missing variances for the local Julier rule.")
+            # Keep the fixed (center, plus, minus) layout of _calculate_sigma_points.
+            # Inactive input rows have zero width and carry zero probability.
+            active = observed_factor_vars > 0
+            axes = jnp.concatenate(
+                [jnp.ones((states.shape[0], states.shape[-1]), dtype=bool), active],
+                axis=1,
+            )
+            denom = axes.sum(axis=1, keepdims=True).astype(states.dtype) + local_kappa
+            sigma_scaling_factor = jnp.sqrt(denom)[:, None, None, :]
+            side = axes.astype(states.dtype) * 0.5 / denom
+            weights = jnp.concatenate([local_kappa / denom, side, side], axis=1)
+            local_weights = weights[:, None, :, None]
         states, upper_chols = _augment_by_missing_observed_factors(
             states=states,
             upper_chols=upper_chols,
@@ -293,11 +324,15 @@ def kalman_predict(
     # do not use sigma_points.shape because sigma_points contain observed factors
     n_obs, n_mixtures, n_sigma, n_fac = transformed.shape
 
-    predicted_states = jnp.dot(sigma_weights, transformed)
+    if local_weights is None:
+        predicted_states = jnp.dot(sigma_weights, transformed)
+        qr_weights = jnp.sqrt(sigma_weights).reshape(n_sigma, 1)
+    else:
+        predicted_states = (local_weights * transformed).sum(axis=2)
+        qr_weights = jnp.sqrt(local_weights)
 
     devs = transformed - predicted_states.reshape(n_obs, n_mixtures, 1, n_fac)
 
-    qr_weights = jnp.sqrt(sigma_weights).reshape(n_sigma, 1)
     qr_points = jnp.zeros((n_obs, n_mixtures, n_sigma + n_fac, n_fac))
     qr_points = qr_points.at[:, :, 0:n_sigma].set(devs * qr_weights)
     qr_points = qr_points.at[:, :, n_sigma:].set(jnp.diag(shock_sds))
