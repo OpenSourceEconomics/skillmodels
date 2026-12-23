@@ -53,7 +53,11 @@ def test_public_model_uses_asymmetric_law(model_and_processed) -> None:
 def test_amn_resolver_returns_the_asymmetric_law(model_and_processed) -> None:
     model, processed = model_and_processed
     func, names = _resolve_transition_callable(
-        "asymmetric_translog", "skill", processed, model
+        "asymmetric_translog",
+        "skill",
+        processed,
+        model,
+        list(processed.labels.all_factors),
     )
     assert func is tf.asymmetric_translog
     assert names == NAMES

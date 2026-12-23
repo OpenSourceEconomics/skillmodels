@@ -82,7 +82,8 @@ class TobitMeasurement:
     interval_columns: tuple[str, str] | None = None
     """Names of the data columns with the lower and the upper end of the latent
     interval of each observation whose value is missing, or `None`. Both ends are
-    NaN where no interval is observed; `-inf` / `inf` mark an open end."""
+    NaN where no interval is observed; `-inf` / `inf` mark an open end. `lower` keeps
+    its default of 0; pass `lower=None` for a response without a lower bound."""
 
     def __post_init__(self) -> None:  # noqa: D105
         if self.interval_columns is not None:
@@ -307,12 +308,19 @@ def classify_observations(
     events = np.where(lower_tail, ObservationEvent.LOWER_TAIL, events)
     events = np.where(upper_tail, ObservationEvent.UPPER_TAIL, events)
     if interval_bounds is not None:
-        events = _with_interval_events(events, missing, interval_bounds)
+        events = _with_interval_events(
+            events, missing, interval_bounds, lower=lower, upper=upper
+        )
     return events.astype(np.int8)
 
 
 def _with_interval_events(
-    events: np.ndarray, missing: np.ndarray, interval_bounds: np.ndarray
+    events: np.ndarray,
+    missing: np.ndarray,
+    interval_bounds: np.ndarray,
+    *,
+    lower: float,
+    upper: float,
 ) -> np.ndarray:
     """Set the events of observations known only by an interval."""
     lows = np.asarray(interval_bounds[:, 0], dtype=np.float64)
@@ -333,6 +341,13 @@ def _with_interval_events(
         raise ValueError(msg)
     if (np.isinf(lo) & np.isinf(hi)).any():
         msg = "A Tobit interval needs at least one finite end."
+        raise ValueError(msg)
+    ends = np.concatenate([lo, hi])
+    if (np.isfinite(ends) & ((ends < lower) | (ends > upper))).any():
+        msg = (
+            f"A finite end of a Tobit interval lies outside the censoring bounds "
+            f"({lower}, {upper}). Mark an end at or beyond a bound by -inf or inf."
+        )
         raise ValueError(msg)
     interval_events = np.where(
         np.isneginf(lows),
@@ -388,23 +403,6 @@ def measurement_loglik(
             tobit,
             jnp.where(is_ordered, ordered, gaussian),
         ),
-    )
-
-
-def ordered_interval_ends(
-    y: Array, family: Array, lower: Array, upper: Array, cut_table: Array
-) -> tuple[Array, Array]:
-    """Return the `(lower, upper)` arguments of `measurement_loglik` for code `y`.
-
-    For an ordered-probit measurement the ends are `cut_table[y]` and
-    `cut_table[y + 1]` of its table `[-inf, c_1, ..., c_{K-1}, +inf, ...]`; other
-    families keep their bounds. A missing `y` reads category 0.
-    """
-    is_ordered = family == int(MeasurementFamily.ORDERED_PROBIT)
-    code = jnp.where(is_ordered & jnp.isfinite(y), y, 0.0).astype(jnp.int32)
-    return (
-        jnp.where(is_ordered, cut_table[code], lower),
-        jnp.where(is_ordered, cut_table[code + 1], upper),
     )
 
 

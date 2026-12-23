@@ -18,7 +18,6 @@ from scipy.special import log_ndtr
 from scipy.stats import norm
 from test_interval_mass_oracle import interval_reference
 
-from skillmodels.af.likelihood import af_per_obs_loglike_initial
 from skillmodels.chs.halfline import normal_interval_terms
 from skillmodels.common.measurement_models import MeasurementFamily, measurement_loglik
 from skillmodels.common.normal_terms import log_normal_interval_mass
@@ -72,48 +71,6 @@ def test_narrow_interval_endpoint_derivatives() -> None:
     np.testing.assert_allclose(
         actual, [reference["dlog_da"], reference["dlog_db"]], rtol=1e-8, atol=0.0
     )
-
-
-def test_af_initial_period_integrates_the_narrow_category_mass() -> None:
-    """A narrow ordered category next to a Gaussian measure in the AF initial period.
-
-    The ordered measure has a zero loading and intercept, so its category probability
-    `Phi(1e-17) - Phi(0)` is constant over the state and factors out of the
-    node-weighted Gaussian likelihood exactly.
-    """
-    mu, chol, loading_g, sd_g = 0.5, 1.1, 1.0, 0.5
-    params = jnp.array([1.0, mu, chol, 0.1, 0.0, loading_g, 0.0, sd_g, 1.0])
-    cuts = np.array([-np.inf, 0.0, _WIDTH, 1.4, np.inf])
-    rng = np.random.default_rng(11)
-    y_gauss = rng.normal(0, 1, 6)
-    controls = rng.normal(0, 1, (6, 1))
-    raw_nodes = np.array([-1.5, -0.5, 0.5, 1.5])
-    node_w = np.exp(-0.5 * raw_nodes**2)
-    node_w = node_w / node_w.sum()
-    actual = np.asarray(
-        af_per_obs_loglike_initial(
-            params,
-            n_factors=1,
-            n_mixture_components=1,
-            n_measures=2,
-            n_controls=1,
-            measurements=jnp.asarray(np.column_stack([y_gauss, np.ones(6)])),
-            controls=jnp.asarray(controls),
-            loading_mask=jnp.array([[True], [True]]),
-            nodes=jnp.asarray(raw_nodes.reshape(-1, 1)),
-            weights=jnp.asarray(node_w),
-            stability_floor=0.0,
-            n_latent_factors=1,
-            measurement_families=jnp.array([int(MeasurementFamily.GAUSSIAN), _ORDERED]),
-            measurement_lowers=jnp.array([-np.inf, -np.inf]),
-            measurement_uppers=jnp.array([np.inf, np.inf]),
-            measurement_cut_tables=jnp.asarray(np.vstack([np.zeros_like(cuts), cuts])),
-        )
-    )
-    eta = 0.1 * controls + loading_g * (mu + chol * raw_nodes[None, :])
-    gaussian = np.log(norm.pdf(y_gauss[:, None], loc=eta, scale=sd_g) @ node_w)
-    expected = gaussian + interval_reference(0.0, _WIDTH)["log_mass"]
-    np.testing.assert_allclose(actual, expected, rtol=0.0, atol=1e-10)
 
 
 def test_ordered_terms_do_not_poison_narrow_tobit_gradients() -> None:

@@ -7,7 +7,6 @@ import numpy as np
 import optimagic as om
 import pandas as pd
 import pytest
-from optimagic.typing import AggregationLevel
 
 from skillmodels.chs.estimate import estimate_chs
 from skillmodels.chs.options import CHSEstimationOptions
@@ -110,7 +109,7 @@ def test_estimate_chs_enforces_user_fixed_constraint_value(
     User `constraints=` are merged after `get_maximization_inputs` (which only
     enforces the internal fixed constraints), so without an explicit enforce the
     parameter was silently fixed at the seeded start value, not the requested
-    value. Regression for audit finding F9.
+    value.
 
     MODEL2 is intentionally location-under-identified (free initial mean,
     CHS convention), so the identification gate is disabled here.
@@ -155,33 +154,27 @@ def test_estimate_chs_forwards_error_handling(
     assert captured["error_handling"] == "continue"
 
 
-def test_estimate_chs_gives_a_likelihood_optimizer_the_scores(
-    model2_data, anchoring_start_params, monkeypatch
+@pytest.mark.parametrize(
+    ("algorithm", "match"),
+    [
+        ("bhhh", "scalar functions"),
+        ("scipy_ls_lm", "scalar functions"),
+        ("x", "has no"),
+    ],
+)
+def test_estimate_chs_rejects_unsupported_algorithms(
+    model2_data, anchoring_start_params, algorithm, match
 ):
-    """BHHH-type optimizers get the per-observation scores as their Jacobian."""
-    captured = {}
-
-    def fake_estimate_ml(**kwargs):
-        captured.update(kwargs)
-        raise StopIteration
-
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
-    with pytest.raises(StopIteration):
+    with pytest.raises(ValueError, match=match):
         estimate_chs(
             MODEL2,
             model2_data,
             CHSEstimationOptions(
-                start_params_strategy="none", optimizer_algorithm="bhhh"
+                start_params_strategy="none", optimizer_algorithm=algorithm
             ),
             start_params=anchoring_start_params,
             require_initial_anchors=False,
         )
-    options = captured["optimize_options"]
-    assert "fun_and_jac" not in options
-    params = captured["params"]
-    assert options["jac"]._problem_type == AggregationLevel.LIKELIHOOD  # noqa: SLF001
-    scores = options["jac"](params)
-    assert scores.shape == (len(model2_data.index.unique("caseid")), len(params))
 
 
 @pytest.mark.parametrize(
@@ -246,6 +239,26 @@ def test_estimate_chs_applies_lower_bounds_and_clips_start(
     assert captured["params"].loc[loc, "value"].tolist() == [0.1]
     other = captured["bounds"].lower.drop(loc)
     assert other[np.isfinite(other)].max() < 0.1
+
+
+@pytest.mark.parametrize("argument", ["lower_bounds", "upper_bounds"])
+def test_estimate_chs_rejects_bounds_of_unknown_parameters(
+    argument, model2_data, anchoring_start_params
+):
+    index = pd.MultiIndex.from_tuples(
+        [("meas_sds", 0, "misspelt", "-")], names=anchoring_start_params.index.names
+    )
+    bounds = pd.Series(0.1, index=index)
+    with pytest.raises(KeyError, match="misspelt"):
+        estimate_chs(
+            MODEL2,
+            model2_data,
+            CHSEstimationOptions(start_params_strategy="none"),
+            start_params=anchoring_start_params,
+            require_initial_anchors=False,
+            lower_bounds=bounds if argument == "lower_bounds" else None,
+            upper_bounds=bounds if argument == "upper_bounds" else None,
+        )
 
 
 def test_estimate_chs_lower_bounds_can_remove_a_bound(

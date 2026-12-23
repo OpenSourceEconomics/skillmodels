@@ -169,7 +169,7 @@ def _scalar_adf_reference(data: pd.DataFrame):
                 "c1": (_C1_TRUE["const"][t], _C1_TRUE["loading"][t], _C1_TRUE["sd"]),
                 "g2": (_TRUE["g2_const"], _TRUE["g2_loading"], _TRUE["g2_sd"]),
             }
-            for name in _MEASURES:
+            for name in ("g1", "g2", "c1"):  # Gaussian measurements first
                 y = row[name]
                 const, loading, sd = specs[name]
                 mu = const + loading * mean
@@ -229,6 +229,24 @@ def test_tobit_with_interval_columns_needs_no_fixed_bound() -> None:
 def test_interval_columns_must_name_two_distinct_columns() -> None:
     with pytest.raises(ValueError, match="two distinct"):
         TobitMeasurement(interval_columns=("lo", "lo"))
+
+
+@pytest.mark.parametrize("strategy", ["spearman", "amn"])
+def test_start_values_exist_for_a_period_with_intervals_only(strategy) -> None:
+    data = _data(n_obs=200)
+    first = data.index.get_level_values("period") == 0
+    exact = first & data["c1"].notna()
+    data.loc[exact, "c1_lo"] = np.where(data.loc[exact, "c1"] <= 0.6, -np.inf, 0.6)
+    data.loc[exact, "c1_hi"] = np.where(data.loc[exact, "c1"] <= 0.6, 0.6, np.inf)
+    data.loc[first, "c1"] = np.nan
+    inputs = get_maximization_inputs(
+        model_spec=_model(),
+        data=data,
+        chs_options=CHSEstimationOptions(start_params_strategy=strategy),
+    )
+    value, gradient = inputs["loglike_and_gradient"](inputs["params_template"])
+    assert np.isfinite(value)
+    assert np.isfinite(gradient).all()
 
 
 def test_from_dict_parses_interval_columns() -> None:
@@ -294,6 +312,7 @@ def test_interval_observations_are_half_lines_or_intervals() -> None:
         (np.nan, 0.4, 0.4, "below its upper end"),
         (np.nan, 0.5, 0.4, "below its upper end"),
         (np.nan, -_INF, _INF, "at least one finite end"),
+        (np.nan, 0.5, _UPPER + 0.1, "outside the censoring bounds"),
     ],
 )
 def test_invalid_interval_observations_raise(value, low, high, match) -> None:
@@ -318,13 +337,13 @@ def test_process_data_returns_the_interval_bounds_of_each_update() -> None:
     out = _process(_model(), data)
     bounds = np.asarray(out["interval_bounds"])
     assert bounds.shape == (3 * _N_PERIODS, 6, 2)
-    # Update rows per period: g1, c1, g2.
+    # Update rows per period: g1, g2, c1.
     np.testing.assert_array_equal(
-        bounds[1], data.xs(0, level="period")[list(_COLUMNS)].to_numpy()
+        bounds[2], data.xs(0, level="period")[list(_COLUMNS)].to_numpy()
     )
-    assert np.isnan(bounds[[0, 2]]).all()
+    assert np.isnan(bounds[[0, 1]]).all()
     events = np.asarray(out["events"])
-    assert events[1].tolist() == [E.INTERVAL, *events[1, 1:].tolist()]
+    assert events[2].tolist() == [E.INTERVAL, *events[2, 1:].tolist()]
 
 
 def test_process_data_reports_a_missing_interval_column() -> None:
@@ -405,6 +424,23 @@ def test_split_dataset_gradient_equals_unsplit_gradient(interval_inputs) -> None
         inputs["loglike_and_gradient"](params)[1],
         rtol=1e-11,
         atol=1e-11,
+    )
+
+
+def test_scores_equal_finite_differences(interval_inputs) -> None:
+    """The standard errors use the scores, so check every entry of them."""
+    _, inputs, params = interval_inputs
+    step = 1e-5
+    numerical = [
+        inputs["loglikeobs"](_shifted(params, loc, step))
+        - inputs["loglikeobs"](_shifted(params, loc, -step))
+        for loc in params.index
+    ]
+    np.testing.assert_allclose(
+        inputs["scores"](params),
+        np.column_stack(numerical) / (2 * step),
+        rtol=1e-6,
+        atol=1e-6,
     )
 
 

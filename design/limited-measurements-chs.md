@@ -164,8 +164,10 @@ and the AF initial-period likelihood with supplied cut tables.
 ## 7. Tobit measurements with observation-specific intervals
 
 Motivation (health-cognition, HRS): self-respondents report a 27-point cognition score;
-proxy respondents report only the Langa–Weir class (dementia / CIND / normal), which is
-an interval of the same score. A shared intercept, loadings and error SD for both kinds
+proxy respondents are only assigned a Langa–Weir class (dementia / CIND / normal). The
+application treats that class as an interval of the self-respondents' score. This is a
+modelling assumption: the proxy classification uses other items, so nothing in the data
+puts it on the score's scale. Under the assumption, a shared intercept, loadings and error SD for both kinds
 of report put them on one scale.
 
 ### API
@@ -195,101 +197,13 @@ predicted state `N(m, P)`, with `μ = a + λ'm`, `s² = σ² + λ'Pλ`:
   `P − Pλλ'P (1 − Var[z])/s²` with the moments of `z ~ N(0,1)` truncated to `(α, β]`
   (`normal_interval_terms`, narrow-safe);
 - `lo = −∞` / `hi = ∞`: the half-line update of §3 with threshold `hi` / `lo`.
-- The interval is evaluated from its source geometry (`source_interval_terms`), not
-  from `α` and `β` as two separately rounded floats. Standardizing the ends one by
-  one loses information in four ways, each reachable from accepted finite data:
-  rounding collapses or distorts a narrow interval (`(0, 1e-17]` with `μ = s = 1`
-  gives `α = β = −1` while `ℓ = −40.5629`); the standardized width or its half
-  underflows (`(0, 2^-600]` with `μ = s = 2^500` has width `2^-1100`,
-  `ℓ = −763.8808`); the difference `lo − μ` overflows although the standardized
-  interval is moderate (`(−2^1023, −2^1022]` with `μ = s = 2^1023` is `(−2, −1.5]`,
-  `ℓ = −3.1223`, while `lo − μ` rounds to `−∞`); and two ends that round to the same
-  float enclose a mass that is not a narrow-density integral (`(0, 2^-30]` with
-  `μ = 2^30`, `s = 1`: both ends round to `−2^30`, the density changes by the
-  factor `e` across the interval, `ℓ = −2^59`, and a difference of endpoint
-  log-CDFs gives `log 0`).
-- The representation is the triple `(α, β, log w)` with `w = (hi − lo)/s`, each
-  element formed from the source values with one rounding per operation and no
-  intermediate that can overflow or underflow: `α = (lo − μ)/s` and `β` halve both
-  operands of the subtraction (exactly) when one of them has magnitude `≥ 2^1023`
-  and double the quotient; `log w = log(hi − lo) − log s` with the same halving of
-  the span, and the standardized width itself is never formed. The centre
-  `c = (α + β)/2` and half-width `h = w/2` select the branch (`h max(1, |c|) ≤ 1/4`):
-  the narrow Hermite series around `c` uses `log w` in `ℓ`; the wide branch
-  evaluates `ℓ = log Φ(β) + log(1 − q)` with `log q = log Φ(α) − log Φ(β)` written
-  as `c w + log r(β) − log r(α)`, `r` the Mills ratio. The leading term
-  `(β² − α²)/2 = c w` comes from the centre and the log width, and `log r` varies
-  slowly in its argument (`d log r / dx = −(x + r)`, of order `1/|x|` in the tail),
-  so `log q` keeps the span of the source interval when the two rounded ends
-  coincide; a difference of their log-CDFs would be 0 there. Both branches derive
-  from the same triple, and agree to rounding at their boundary.
-- Why this closes the class on the public finite domain (finite `lo < hi`, finite
-  `μ`, finite `s > 0`): every intermediate is either a correctly rounded function
-  of the source values (the triple), or a slowly varying function of a rounded
-  standardized end (`log Φ`, `r`, `V`), or formed from `c` and `w` without
-  cancellation (`c w`, `−c²/2`, the Hermite series). The remaining errors are the
-  relative rounding of `α`, `β`, `c` (`2^-53`, which enters `ℓ` as `2^-53 c²`, the
-  spacing of the leading term `−c²/2`, hence "a few ulps" where `|ℓ|` is huge and
-  below `1e-15` where it is moderate), and the absolute rounding of `log w` (at most
-  about `1500 · 2^-53 ≈ 2e-13`, entering `ℓ` directly in the narrow branch and
-  through `q/(1 − q) · |c w| · 2e-13 ≲ 1e-13` in the wide branch, since the wide
-  branch needs `|c w| ≥ 1/2` or `w ≥ 1/2` and `q ≤ e^{-1/2}`). No tolerance, cap or
-  `nextafter` is used. Where the correctly rounded `ℓ` itself is not a finite float
-  (`|c| ≳ 2^512`, `ℓ < −2^1023`), `ℓ` is `−∞`, as for a Gaussian density with such
-  an innovation. Rows without an interval get constant finite placeholder
-  arguments before any arithmetic, so their discarded values and derivatives are
-  finite. Models without interval columns keep the difference of the standardized
-  cutpoints (`normal_interval_terms`), literally unchanged.
-- Standardized intermediates beyond the float range with a finite `ℓ`: `α` or `β`
-  beyond `2^1023` (e.g. `lo = −10^300`, `s = 10^-10`), `w` beyond `e^709` (a span of
-  the whole float range), or `c w` beyond the largest float. The division that
-  would overflow is not performed: the end is replaced by the infinity of its sign
-  before the division (`_scaled_difference`), which also keeps the derivative of
-  the division finite. The branch is then
-  chosen from `log(w·max(1,|c|))`, which is finite or `+∞`: at most `log(1/2)` the
-  narrow series; above `log 760` — or with an infinite end — `q = Φ(α)/Φ(β)` is 0
-  in float64 (if `|c| ≥ 1`, `c w < −760`; else `α < −380`), and the interval is
-  evaluated as the half-line below `β`: `log q = −∞` exactly, and the arguments of
-  the tilt, the exponential of the log width and the lower-end tail terms are
-  replaced by finite placeholders before those operations, so that neither a value
-  nor the derivative of a discarded branch contains `0·∞`. The far branch changes
-  no value: on its rows the moderate formula gives `q = 0` as well. Where the
-  nearer end `β` is itself `−∞` (both ends beyond `2^1023` on one side) the
-  interval holds no representable mass: `ℓ = −∞`, `E[z] = β`, `Var[z] = 0`, and
-  the tail terms receive a placeholder argument.
-- Intermediates of the narrow series and of the derivatives beyond the float
-  range with a finite result: the Hermite series around `c` multiplies `He_n(c)`,
-  which overflows for `|c| ≳ 10^20` at `n = 16`, by `h^n`, which underflows for
-  tiny `h`, although their product is bounded by `(h max(1,|c|))^n ≤ 4^-n`. The
-  recursion carries the product `t_n = He_n(c) h^n / n!` as one quantity
-  (`t_n = (c h) t_{n−1}/n − h² t_{n−2}/n`), so no term leaves the float range; and
-  `−c²/2` is formed as `(−c/2)·c`, which overflows only where `ℓ` is not a finite
-  float. The derivative in the scale is routed through `log s`: `kalman_update_limited`
-  passes `log s` beside `s`, and the only operation in which `s` enters, the
-  division `(lo − μ)/s`, has the custom rule `d(num/s) = d num / s − (num/s)·d log s`
-  with the tangent of `s` itself ignored (`s` and `log s` are one quantity). The
-  derivative of `ℓ` in `log s` is about `c²`, twice the log mass, and is therefore
-  a finite float whenever `ℓ` is, except where `ℓ < −2^1022`; the derivative in `s`
-  itself, `c²/s`, and the default rule's `s^-2` are not. Values and derivatives are
-  therefore finite floats wherever `ℓ` and the true derivatives are, and `ℓ = −∞`
-  exactly where the correctly rounded log mass is not a finite float (checked on a
-  seeded log-uniform sample of the public domain against an exact classification
-  of each row); the one remaining non-finite derivative in the *update* is shared
-  by every measurement family: `w = v/s` in `kalman_update_limited` differentiates
-  in `s` through `s^-2`, which overflows for `s < 10^-154`.
-- Supported domain for the accuracy of the posterior moments: prior state SD,
-  loading and measurement SD within `[2^-10, 2^10]` in absolute value, and
-  standardized ends within `2^10` of the predicted mean. Values, derivatives and
-  finiteness as above hold on the whole public domain. Outside the supported domain
-  `E[z]` and `Var[z]` may lose the source width: where the two standardized ends
-  round to the same float but the wide branch applies (a tail distance near
-  `2^30`, as in the reviewer's witness with prior SD `2^40`), `Var[z]` is the
-  half-line value. Inside it, 2,000 seeded log-uniform cases against an
-  independent 800-digit integral of the source interval give errors of the
-  posterior covariance and mean, divided by the prior SD, of at most `2.4e-11` and
-  `2.5e-13`, and of `log Z` of at most `1.2e-10` (4 ulps of `|log Z| ≈ 1.5e5`).
-  Applications use a few predictive SDs (health-cognition: a 0–27 score with
-  class cuts at 6.5 and 11.5).
+- The width of `(α, β]` is `(hi − lo)/s`, passed to `normal_interval_terms` next to
+  `α` and `β`, because rounding `α` and `β` separately can collapse or distort a
+  narrow interval: `(0, 1e-17]` with `μ = 1`, `s = 1` gives `α = β = −1` in float64
+  while `ℓ = −40.5629`. The narrow series takes the width from `(hi − lo)/s`; wide
+  intervals (span above `s`) keep the endpoint formula, whose rounding error is of
+  the order of the formula's own error at the rounded ends. Models without interval
+  columns keep the difference of the standardized cutpoints.
 
 This is the ordered-probit interval update of §5 with a free `σ` in `s` and the ends
 taken from the data instead of the cutpoint parameters; the square-root update
@@ -316,8 +230,8 @@ given the Gaussian predicted state; the filtered state is the moment-matched Gau
   measurements hold NaN. A compact per-measurement table with a row map is the upgrade
   if memory ever binds.
 - AF rejects interval columns (`NotImplementedError`); AMN rejects all non-Gaussian
-  measurements; the Gaussian twin used for start values ignores the interval columns
-  (interval-only persons count as missing there); `simulate_dataset` draws the censored
+  measurements; the Gaussian twin used for start values replaces an interval by the
+  mean of its finite ends; `simulate_dataset` draws the censored
   value of every observation.
 
 ### Alternatives considered and rejected

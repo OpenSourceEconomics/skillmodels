@@ -102,6 +102,7 @@ def estimate_chs(
 
     """
     options = options or CHSEstimationOptions()
+    _fail_if_algorithm_is_unsupported(options.optimizer_algorithm)
     if require_initial_anchors:
         fail_if_initial_state_unanchored(model_spec, fixed_params, constraints)
         warn_if_overrestricted(model_spec, fixed_params, constraints)
@@ -118,6 +119,7 @@ def estimate_chs(
         overlay = start_params["value"].reindex(start.index)
         start.loc[overlay.notna(), "value"] = overlay[overlay.notna()]
 
+    _fail_if_unknown_parameters(start.index, lower_bounds, upper_bounds)
     if lower_bounds is not None:
         replacement = lower_bounds.reindex(start.index)
         locs = replacement.dropna().index
@@ -157,14 +159,9 @@ def estimate_chs(
     optimize_options = {
         "algorithm": options.optimizer_algorithm,
         "algo_options": to_plain_dict(options.optimizer_options) or None,
+        "fun_and_jac": max_inputs["loglike_and_gradient"],
         "error_handling": options.error_handling,
     }
-    solver_type = ALL_ALGORITHMS[options.optimizer_algorithm].algo_info.solver_type
-    if solver_type == AggregationLevel.LIKELIHOOD:
-        # BHHH-type optimizers need the derivatives of the contributions.
-        optimize_options["jac"] = om.mark.likelihood(max_inputs["scores"])
-    else:
-        optimize_options["fun_and_jac"] = max_inputs["loglike_and_gradient"]
 
     # Default to OPG/jacobian-based inference (`hessian=False`): the numerical
     # Hessian costs O(n_params**2) Kalman passes and is prohibitive on real
@@ -176,6 +173,10 @@ def estimate_chs(
         "jacobian": max_inputs["scores"],
         **to_plain_dict(options.estimate_ml_options),
     }
+    if estimate_ml_kwargs["jacobian"] is max_inputs["scores"]:
+        # The scores need more memory than the gradient. Compute them once here, so
+        # that a lack of memory shows before the optimization and not after it.
+        max_inputs["scores"](start)
 
     res = estimate_ml(
         loglike=max_inputs["loglikeobs"],
@@ -198,6 +199,20 @@ def estimate_chs(
     )
 
 
+def _fail_if_algorithm_is_unsupported(algorithm: str) -> None:
+    """Raise unless `algorithm` is an optimagic algorithm for scalar functions."""
+    if algorithm not in ALL_ALGORITHMS:
+        msg = f"optimagic has no algorithm '{algorithm}'."
+        raise ValueError(msg)
+    if ALL_ALGORITHMS[algorithm].algo_info.solver_type != AggregationLevel.SCALAR:
+        msg = (
+            f"The algorithm '{algorithm}' exploits a least-squares or likelihood "
+            "structure, which `estimate_chs` does not provide. Use an algorithm for "
+            "scalar functions, such as 'scipy_lbfgsb' or 'fides'."
+        )
+        raise ValueError(msg)
+
+
 def _fail_if_bounds_exclude_probit_scale(
     start: pd.DataFrame, model_spec: ModelSpec
 ) -> None:
@@ -209,7 +224,7 @@ def _fail_if_bounds_exclude_probit_scale(
             measurement_models=model_spec.measurement_models,
         )
     ]
-    bounds = start.loc[locs, ["lower_bound", "upper_bound"]]
+    bounds = start[start.index.isin(locs)]
     bad = bounds[(bounds["lower_bound"] > 1.0) | (bounds["upper_bound"] < 1.0)]
     if len(bad) > 0:
         msg = (
@@ -217,3 +232,16 @@ def _fail_if_bounds_exclude_probit_scale(
             f"bounds exclude 1 for {list(bad.index)}."
         )
         raise ValueError(msg)
+
+
+def _fail_if_unknown_parameters(
+    params_index: pd.Index,
+    lower_bounds: pd.Series | None,
+    upper_bounds: pd.Series | None,
+) -> None:
+    """Raise if bounds are given for parameters that the model does not have."""
+    for name, bounds in (("lower", lower_bounds), ("upper", upper_bounds)):
+        if bounds is not None and not bounds.index.isin(params_index).all():
+            unknown = list(bounds.index[~bounds.index.isin(params_index)])
+            msg = f"`{name}_bounds` contains parameters not in the model: {unknown}"
+            raise KeyError(msg)
