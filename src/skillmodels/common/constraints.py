@@ -662,9 +662,9 @@ def _get_anchoring_constraints(  # noqa: C901
 def _get_instrument_exclusion_constraints(
     labels: Labels,
     control_function: ControlFunctionInfo,
-    aug_period_meas_types: Mapping[int, MeasurementType],
+    endogenous_factors_info: EndogenousFactorsInfo,
 ) -> list[FixedConstraintWithValue]:
-    """Pin built-in production coefficients on first-stage-only instruments to 0.
+    """Pin the instruments' coefficients in the production of all states to 0.
 
     A built-in transition enumerates a free coefficient for every observed factor
     (incl. the excluded instruments), which would leak the instrument into
@@ -675,12 +675,17 @@ def _get_instrument_exclusion_constraints(
     constraints: list[FixedConstraintWithValue] = []
     production_aug_periods = [
         k
-        for k, v in aug_period_meas_types.items()
+        for k, v in (
+            endogenous_factors_info.aug_periods_to_aug_period_meas_types.items()
+        )
         if v == MeasurementType.ENDOGENOUS_FACTORS
     ][:-1]
     instruments = set(control_function.instruments)
-    for target in control_function.targets:
-        tname = labels.transition_names[labels.latent_factors.index(target)]
+    for factor, tname in zip(
+        labels.latent_factors, labels.transition_names, strict=True
+    ):
+        if endogenous_factors_info.factor_info[factor].is_endogenous:
+            continue
         if not isinstance(tname, str) or tname == "constant":
             continue
         params_enumerator = getattr(t_f_module, f"params_{tname}", None)
@@ -702,7 +707,7 @@ def _get_instrument_exclusion_constraints(
         ]
         constraints.extend(
             FixedConstraintWithValue(
-                loc=("transition", aug_period, target, name2),
+                loc=("transition", aug_period, factor, name2),
                 value=0.0,
             )
             for aug_period in production_aug_periods
@@ -805,7 +810,7 @@ def _get_constraints_for_augmented_periods(
             _get_instrument_exclusion_constraints(
                 labels=labels,
                 control_function=control_function,
-                aug_period_meas_types=aug_period_meas_types,
+                endogenous_factors_info=endogenous_factors_info,
             )
         )
 
