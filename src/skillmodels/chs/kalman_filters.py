@@ -160,13 +160,14 @@ def reset_negligible_mixture_components(
 ) -> tuple[Array, Array]:
     """Give components whose weight underflows the dominant component's state.
 
-    A component whose weight is below the smallest normal float contributes exactly
-    nothing to the likelihood, but its state is still propagated. Under a nonlinear
-    (e.g. translog) transition it can then explode to inf over later periods, and
-    the gradient through its zero weight becomes 0 * inf = NaN for every parameter.
-    Overwriting its state and covariance with the dominant component's keeps all
-    values finite; the likelihood is unchanged and the gradient is exact up to the
-    underflowed weight. The weights themselves are left untouched.
+    A component whose weight is below the smallest normal float adds nothing to the
+    current likelihood contribution, but its state is still propagated. Under a
+    nonlinear (e.g. translog) transition it can then explode to inf over later periods,
+    and the gradient through its zero weight becomes 0 * inf = NaN for every parameter.
+    Overwriting its state and covariance with the dominant component's keeps all values
+    finite. The weights themselves are left untouched. The likelihood changes only if
+    later measurements would have raised the component's weight again, by hundreds of
+    log points relative to the dominant component.
 
     Args:
         states: Array of shape (n_obs, n_mixtures, n_states).

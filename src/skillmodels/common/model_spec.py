@@ -17,6 +17,7 @@ from skillmodels._input_validation import (
     ExactInt,
     FrozenMapping,
     Pair,
+    PositiveInt,
     Tuple,
     translate_validation_errors,
 )
@@ -199,7 +200,7 @@ class FactorSpec:
 class AnchoringSpec:
     """Specification for anchoring latent factors to outcomes."""
 
-    outcomes: FrozenMapping[str, str] = field(default_factory=dict)
+    outcomes: FrozenMapping[str, str] = field(default_factory=frozendict)
     """Mapping from factor names to outcome variable names."""
     free_controls: bool = False
     """Whether control coefficients are free in anchoring equations."""
@@ -229,30 +230,31 @@ class ModelSpec:
     """Stage mapping for transition functions."""
     anchoring: AnchoringSpec | None = None
     """Anchoring specification."""
-    n_mixtures: ExactInt = 1
+    n_mixtures: PositiveInt = 1
     """Number of Gaussian-mixture components in the latent-factor distribution."""
     measurement_models: FrozenMapping[str, MeasurementModel] = field(
-        default_factory=dict
+        default_factory=frozendict
     )
     """Per-variable observation model (probit / Tobit / Gaussian). A measurement
     omitted from this mapping is Gaussian, so existing specs are unchanged."""
     missing_observed_factor_moments: FrozenMapping[str, Pair[str]] = field(
-        default_factory=dict
+        default_factory=frozendict
     )
     """Map an observed factor that may be missing to its `(mean, variance)` columns.
 
     Where the factor is missing for a person-period, the CHS filter treats it as
-    `N(mean, variance)`, independent of the latent states, with both moments read
-    from that person-period's row of the data, and integrates it out in the
-    predict step. Where the factor is observed, the moment columns are ignored.
-    An observed factor not listed here must never be missing. Only the CHS
-    likelihood (and the filtered states built on it) integrates missing values
-    out; simulation and transition plots still require complete observed
-    factors. In CHS models with endogenous factors, positive-variance missing
-    inputs in a physical period with an outgoing transition are not yet
-    supported: both half-steps would need to carry the same missing input's
-    joint posterior. Such inputs raise `NotImplementedError`; zero-variance
-    fills, complete inputs, and terminal-only missing inputs remain supported.
+    `N(mean, variance)`, independent of the latent states, with both moments read from
+    that person-period's row of the data, and integrates it out in the predict step.
+    Where the factor is observed, the moment columns are ignored. An observed factor not
+    listed here must never be missing. Only the CHS likelihood (and the filtered states
+    built on it) integrates missing values out. Transition plots use the person-periods
+    with all factors observed, and simulation requires complete observed factors. Fills
+    are independent across periods, also those of a persistent factor. In CHS models
+    with endogenous factors, positive-variance missing inputs in a physical period with
+    an outgoing transition are not yet supported: both half-steps would need to carry
+    the same missing input's joint posterior. Such inputs raise `NotImplementedError`;
+    zero-variance fills, complete inputs, and terminal-only missing inputs remain
+    supported.
     """
 
     def __post_init__(self) -> None:  # noqa: D105
@@ -275,6 +277,11 @@ class ModelSpec:
                 f"an observed factor. Observed factors: {list(self.observed_factors)}."
             )
             raise ValueError(msg)
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore a pickle, also of releases that stored `factors` as `_factors`."""
+        state = {("factors" if k == "_factors" else k): v for k, v in state.items()}
+        self.__dict__.update(state)
 
     def _measurement_names(self) -> set[str]:
         """Return every measurement-variable name across all factors and periods."""
@@ -328,11 +335,9 @@ class ModelSpec:
             normalizations = None
             if "normalizations" in spec:
                 nd = spec["normalizations"]
-                if "intercepts" not in nd:
-                    n_periods = len(nd.get("loadings", []))
-                    nd["intercepts"] = [{} for _ in range(n_periods)]
                 normalizations = Normalizations(
-                    loadings=nd["loadings"], intercepts=nd["intercepts"]
+                    loadings=nd["loadings"],
+                    intercepts=nd.get("intercepts", [{} for _ in nd["loadings"]]),
                 )
             factors[name] = FactorSpec(
                 measurements=spec["measurements"],
@@ -350,8 +355,10 @@ class ModelSpec:
             anchoring = AnchoringSpec(**d["anchoring"])
 
         # Auto-register control-function instruments as observed factors (deduped).
-        observed = tuple(d.get("observed_factors", []))
-        observed += tuple(i for i in auto_instruments if i not in observed)
+        observed = d.get("observed_factors", ())
+        if isinstance(observed, (list, tuple)):
+            new = [i for i in auto_instruments if i not in observed]
+            observed = (*observed, *new)
 
         measurement_models = _parse_measurement_models(d.get("measurement_models"))
         return cls(

@@ -33,11 +33,9 @@ from skillmodels.exceptions import (
 def _conf(exc: type[Exception]) -> BeartypeConf:
     """Build a `BeartypeConf` that raises `exc` on parameter-type violations.
 
-    `On` strategy: full O(n) container validation so every bad entry in
-    a mapping/sequence is reported, not just one sampled element. The
-    decorated entry points are called rarely (construction, estimate,
-    simulate, plot), so per-call cost is invisible compared to the
-    JIT-compiled hot path each one kicks off.
+    `On` strategy: the request to check all entries of a container. Current beartype
+    releases treat it like the default and check one random entry, so a wrong entry
+    of a long list can pass.
 
     `is_pep484_tower=True`: respect the PEP-484 numeric tower so `int`
     satisfies `float`-typed parameters (matches the implicit numeric
@@ -68,31 +66,33 @@ DIAGNOSTICS_CONF = _conf(DiagnosticsCallError)
 def entry_point[**P, R](
     conf: BeartypeConf,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """Check a public function's arguments with `conf`, then convert them.
+    """Convert the numbers among a public function's arguments, then check them.
 
-    A builtin `int` passed to a parameter whose annotation admits `float` but not
-    `int` reaches the function as a `float`, so internal code receives the one
-    type it is annotated with.
+    A builtin `int` where the annotation admits `float` but not `int` reaches the
+    function as a `float`, also inside a tuple or list, so internal code receives the
+    one type it is annotated with. A `bool` is not a number here: it is refused unless
+    the annotation admits `bool`.
     """
 
     def decorate(func: Callable[P, R]) -> Callable[P, R]:
         checked = beartype(conf=conf)(func)
-        float_params = frozenset(
-            name
-            for name, hint in get_type_hints(func).items()
-            if name != "return" and _admits_float_not_int(hint)
-        )
-        if not float_params:
+        hints = {k: v for k, v in get_type_hints(func).items() if k != "return"}
+        numeric = {k: v for k, v in hints.items() if _numeric_types(v)}
+        if not numeric:
             return checked
         signature = inspect.signature(func)
 
         @functools.wraps(func, assigned=WRAPPER_ASSIGNMENTS_WITHOUT_ANNOTATIONS)
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             bound = signature.bind(*args, **kwargs)
-            bound.apply_defaults()
-            for name in float_params:
-                if type(bound.arguments[name]) is int:
-                    bound.arguments[name] = float(bound.arguments[name])
+            for name in numeric.keys() & bound.arguments.keys():
+                try:
+                    bound.arguments[name] = _convert_numbers(
+                        bound.arguments[name], _members(numeric[name])
+                    )
+                except TypeError as error:
+                    msg = f"Parameter {name}: {error}"
+                    raise conf.violation_param_type(msg) from error
             return checked(*bound.args, **bound.kwargs)
 
         return wrapper
@@ -100,6 +100,34 @@ def entry_point[**P, R](
     return decorate
 
 
-def _admits_float_not_int(hint: object) -> bool:
-    members = get_args(hint) if get_origin(hint) in (Union, UnionType) else (hint,)
-    return float in members and int not in members
+def _members(hint: object) -> tuple[object, ...]:
+    return get_args(hint) if get_origin(hint) in (Union, UnionType) else (hint,)
+
+
+def _numeric_types(hint: object) -> set[object]:
+    """Return which of `bool`, `int` and `float` occur in a hint, at any depth."""
+    if hint in (bool, int, float):
+        return {hint}
+    if get_origin(hint) not in (Union, UnionType, tuple, list):
+        return set()
+    return set().union(*(_numeric_types(arg) for arg in get_args(hint)))
+
+
+def _convert_numbers(value: object, hints: tuple[object, ...]) -> object:
+    """Return `value` with each `int` stored as the numeric type of the hints."""
+    if type(value) is tuple or type(value) is list:
+        inner = tuple(
+            member
+            for hint in hints
+            if get_origin(hint) is type(value)
+            for arg in get_args(hint)
+            for member in _members(arg)
+        )
+        converted = [_convert_numbers(entry, inner) for entry in value]
+        return tuple(converted) if type(value) is tuple else converted
+    if type(value) is bool and bool not in hints and {int, float} & {*hints}:
+        msg = f"{value} is a bool, not a number."
+        raise TypeError(msg)
+    if type(value) is int and float in hints and int not in hints:
+        return float(value)
+    return value

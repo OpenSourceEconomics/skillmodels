@@ -71,7 +71,7 @@ def plot_correlation_heatmap(
         The following arguments are processed into dictionaries or special plotly
         objects and passed to layout_kwargs. Defining them as additional arguments
         allows the user to pass values of desired properties without having to know
-        how exactly plotly needs them to be passed as (e.g. as a nested dicitonary in
+        how exactly plotly needs them to be passed as (e.g. as a nested dictionary in
         casevof axes tick relevant arguments or as Annotation object in case of
         annotations).
 
@@ -320,7 +320,7 @@ def _get_update_info_for_periods(model: ProcessedModel) -> pd.DataFrame:
     period_values = update_info.index.get_level_values("aug_period").map(
         model.labels.aug_periods_to_periods
     )
-    update_info.index = update_info.index.set_codes(period_values, level="aug_period")  # ty: ignore[unresolved-attribute]
+    update_info.index = update_info.index.set_codes(period_values, level="aug_period")  # ty: ignore[missing-attribute]
     update_info.index = update_info.index.set_names(["period", "variable"])
 
     # Group by period and variable, apply OR logic for boolean columns
@@ -729,7 +729,7 @@ def _get_factor_scores_data_for_single_model_period(
         params.loc["controls"].query("name2 == 'constant'").droplevel("name2")["value"]
     )
     loadings_count = loadings.astype(bool).groupby("name1").sum()
-    leave_out_meas = loadings_count[loadings_count > 1].index.to_list()  # ty: ignore[unsupported-operator]
+    leave_out_meas = loadings_count[loadings_count > 1].index.to_list()
     to_concat = []
     for factor in latent_factors:
         period_factor_measurements = period_info.query(
@@ -897,7 +897,7 @@ def _get_axes_ticks_kwargs(
     axes_tick_label_angle: tuple[float, float] | dict[str, float],
     axes_tick_label_color: tuple[str, str] | dict[str, str],
 ) -> dict[str, Any]:
-    """Get kwargs for axes ticks label formating."""
+    """Get kwargs for axes ticks label formatting."""
     axes_tick_fontsize = _process_axes_tick_args(axes_tick_fontsize)
     axes_tick_label_angle = _process_axes_tick_args(axes_tick_label_angle)
     axes_tick_label_color = _process_axes_tick_args(axes_tick_label_color)

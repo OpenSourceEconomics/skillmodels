@@ -3,6 +3,7 @@
 import functools
 import warnings
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from types import MappingProxyType
 from typing import Any
 
@@ -48,8 +49,10 @@ from skillmodels.common.measurement_models import (
     GaussianMeasurement,
     MeasurementModel,
     OrderedProbitMeasurement,
+    ProbitMeasurement,
+    TobitMeasurement,
 )
-from skillmodels.common.model_spec import ModelSpec
+from skillmodels.common.model_spec import ModelSpec, Normalizations
 from skillmodels.common.params_index import get_params_index
 from skillmodels.common.parse_params import create_parsing_info
 from skillmodels.common.process_data import process_data
@@ -112,7 +115,10 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         loglike_and_gradient: Combination of loglike and
             loglike_gradient that is faster than calling the two functions separately.
         scores: The derivatives of the per-observation log likelihoods, an array
-            with one row per observation and one column per parameter.
+            with one row per observation and one column per parameter. The rows are
+            in the order of ``loglikeobs``, the columns in that of
+            ``params_template``, whatever the order of the parameters passed in.
+            Warns if entries are not finite.
         constraints: List of optimagic constraints that are implied by the
             model specification, extended by any user-supplied ``fixed_params``.
         params_template: Parameter DataFrame with correct index and
@@ -277,11 +283,10 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
     def scores(params: pd.DataFrame) -> NDArray[np.floating]:
         """Return the derivatives of the per-observation log-likelihoods.
 
-        Rows are observations, columns the parameters of `params`.
-
+        Rows are observations, columns the parameters in the order of `p_index`.
         """
         params_vec = partialed_get_jnp_params_vec(params)
-        return np.concatenate(
+        out = np.concatenate(
             [
                 _to_numpy(
                     _person_scores(
@@ -291,6 +296,14 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
                 for data_slice in _data_slices()
             ]
         )
+        n_bad = int((~np.isfinite(out).all(axis=1)).sum())
+        if n_bad:
+            warnings.warn(
+                f"The scores of {n_bad} observations are not finite.",
+                UserWarning,
+                stacklevel=2,
+            )
+        return out
 
     def debug_loglike(params: pd.DataFrame) -> dict[str, Any]:
         params_vec = partialed_get_jnp_params_vec(params)
@@ -316,6 +329,9 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
     cutpoint_constraints = get_cutpoint_constraints(
         update_info=processed_model.update_info,
         measurement_models=model_spec.measurement_models,
+        # Categories without probability have no finite gradient, so the distance
+        # stays positive even with `robust_bounds=False`.
+        min_distance=max(chs_options.bounds_distance, 1e-6),
     )
     constraints = list(constraints) + probit_scale_constraints + cutpoint_constraints
 
@@ -323,8 +339,9 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         fixed_constraints = _build_fixed_constraints_from_params(
             fixed_params, params_index=p_index
         )
-        _fail_if_probit_scale_is_fixed_elsewhere(
-            fixed_constraints, probit_scale_constraints
+        _fail_if_normalizations_are_fixed_elsewhere(
+            fixed_constraints,
+            normalizations=[*probit_scale_constraints, *cutpoint_constraints],
         )
         constraints = list(constraints) + fixed_constraints
 
@@ -341,32 +358,42 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         raise ValueError("params_template index is not equal to p_index")
     # The generic SD lower bound does not apply to the fixed probit scale.
     probit_locs = [c.loc for c in probit_scale_constraints]
-    params_template.loc[probit_locs, "lower_bound"] = -np.inf
+    params_template.loc[
+        params_template.index.isin(probit_locs), "lower_bound"
+    ] = -np.inf
 
     # The seeding heuristics are Gaussian; they see a working model in which the
     # limited measurements are Gaussian. Their values are start values only.
-    seed_spec = (
-        model_spec
+    seed_spec, seed_data = (
+        (model_spec, data)
         if limited_updates is None
-        else model_spec._replace(measurement_models={})
+        else _get_gaussian_working_model(
+            model_spec=model_spec,
+            processed_model=processed_model,
+            data=data,
+            measurements=np.asarray(processed_data["measurements"], dtype=float),
+            interval_bounds=None
+            if interval_bounds is None
+            else np.asarray(interval_bounds),
+        )
     )
     strategy = chs_options.start_params_strategy
     if strategy == "spearman":
         params_template = get_spearman_start_params(
             model_spec=seed_spec,
-            data=data,
+            data=seed_data,
             params_template=params_template,
         )
     elif strategy == "amn":
-        amn_result = _estimate_amn_for_chs_seeding(model_spec=seed_spec, data=data)
+        amn_result = _estimate_amn_for_chs_seeding(model_spec=seed_spec, data=seed_data)
         params_template = get_amn_start_params(
             model_spec=seed_spec,
-            data=data,
+            data=seed_data,
             params_template=params_template,
             amn_params=amn_result.params,
         )
     if strategy in ("spearman", "amn"):
-        params_template = _seed_ordered_probit_start_values(
+        params_template = _seed_probit_start_values(
             params_template=params_template,
             measurements=np.asarray(processed_data["measurements"], dtype=float),
             update_info=processed_model.update_info,
@@ -398,14 +425,14 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
     }
 
 
-def _seed_ordered_probit_start_values(
+def _seed_probit_start_values(
     params_template: pd.DataFrame,
     measurements: np.ndarray,
     update_info: pd.DataFrame,
     measurement_models: Mapping[str, MeasurementModel],
     constraints: list[om.constraints.Constraint],
 ) -> pd.DataFrame:
-    """Seed cutpoints and intercepts of ordered-probit updates from category shares.
+    """Seed cutpoints and intercepts of (ordered) probit updates from category shares.
 
     With a unit-variance latent index around the intercept `mu` and `c_1 = 0`,
     `P(y <= k - 1) = Phi(c_k - mu)` gives `mu = -Phi^{-1}(F_0)` and
@@ -415,26 +442,30 @@ def _seed_ordered_probit_start_values(
     parameters, such as a normalized intercept, keep their fixed values.
     """
     out = params_template.copy()
-    has_ordered = False
+    has_probit = False
     for row, (aug_period, var) in enumerate(update_info.index):
         model = measurement_models.get(var)
-        if not isinstance(model, OrderedProbitMeasurement):
+        if isinstance(model, OrderedProbitMeasurement):
+            n_cat = model.n_categories
+        elif isinstance(model, ProbitMeasurement):
+            n_cat = 2
+        else:
             continue
-        has_ordered = True
+        has_probit = True
         values = measurements[row][~np.isnan(measurements[row])]
-        n_cat = model.n_categories
         half_obs = 0.5 / max(len(values), 1)
         shares = np.array([np.mean(values <= j) for j in range(n_cat - 1)])
         quantiles = ndtri(np.clip(shares, half_obs, 1 - half_obs))
         cutpoints = quantiles - quantiles[0]
         for k in range(1, n_cat - 1):
             cutpoints[k] = max(cutpoints[k], cutpoints[k - 1] + 0.05)
-        locs = [
-            ("cutpoints", aug_period, var, f"cutpoint_{k}") for k in range(1, n_cat)
-        ]
-        out.loc[locs, "value"] = cutpoints
+        if isinstance(model, OrderedProbitMeasurement):
+            locs = [
+                ("cutpoints", aug_period, var, f"cutpoint_{k}") for k in range(1, n_cat)
+            ]
+            out["value"] = out["value"].fillna(pd.Series(cutpoints, index=locs))
         out.loc[("controls", aug_period, var, "constant"), "value"] = -quantiles[0]
-    if not has_ordered:
+    if not has_probit:
         return params_template
     return enforce_fixed_constraints(params_template=out, constraints=constraints)
 
@@ -464,21 +495,88 @@ def _fail_if_unsupported_measurements(model_spec: ModelSpec) -> None:
         raise NotImplementedError(msg)
 
 
-def _fail_if_probit_scale_is_fixed_elsewhere(
+def _get_gaussian_working_model(
+    model_spec: ModelSpec,
+    processed_model: ProcessedModel,
+    data: pd.DataFrame,
+    measurements: np.ndarray,
+    interval_bounds: np.ndarray | None,
+) -> tuple[ModelSpec, pd.DataFrame]:
+    """Return the Gaussian model and the data that seed a limited model.
+
+    An observation known only by an interval takes the mean of its finite ends.
+
+    A limited measurement with the same value for all persons in a period is valid,
+    but has no moments that could seed its parameters. The working model leaves it out
+    in that period, so its parameters get the neutral start values.
+    """
+    if interval_bounds is not None:
+        finite = np.isfinite(interval_bounds)
+        n_finite = finite.sum(axis=2)
+        totals = np.where(finite, interval_bounds, 0.0).sum(axis=2)
+        measurements = np.where(
+            n_finite > 0, totals / np.maximum(n_finite, 1), measurements
+        )
+        data = data.copy()
+        for name, model in model_spec.measurement_models.items():
+            if isinstance(model, TobitMeasurement) and model.interval_columns:
+                ends = data[list(model.interval_columns)]
+                centres = ends.where(np.isfinite(ends)).mean(axis=1)
+                data[name] = data[name].fillna(centres)
+
+    periods = processed_model.labels.aug_periods_to_periods
+    constant = {
+        (periods[aug_period], var)
+        for (aug_period, var), values in zip(
+            processed_model.update_info.index, measurements, strict=True
+        )
+        if len(np.unique(values[~np.isnan(values)])) <= 1
+    }
+
+    def without_constant(per_period: tuple[Mapping[str, float], ...]) -> tuple:
+        return tuple(
+            {var: x for var, x in values.items() if (period, var) not in constant}
+            for period, values in enumerate(per_period)
+        )
+
+    factors = {}
+    for name, factor in model_spec.factors.items():
+        norms = factor.normalizations
+        factors[name] = replace(
+            factor,
+            measurements=tuple(
+                tuple(var for var in variables if (period, var) not in constant)
+                for period, variables in enumerate(factor.measurements)
+            ),
+            normalizations=norms
+            and Normalizations(
+                loadings=without_constant(norms.loadings),
+                intercepts=without_constant(norms.intercepts),
+            ),
+        )
+    return model_spec._replace(factors=factors, measurement_models={}), data
+
+
+def _fail_if_normalizations_are_fixed_elsewhere(
     fixed_constraints: list[FixedConstraintWithValue],
-    probit_scale_constraints: list[FixedConstraintWithValue],
+    normalizations: list[om.constraints.Constraint],
 ) -> None:
-    """Raise if `fixed_params` pins a unit-scale error SD to a value != 1."""
-    probit_locs = {c.loc for c in probit_scale_constraints}
+    """Raise if `fixed_params` contradicts the scale or location of a latent index."""
+    normalized = {
+        c.loc: c.value
+        for c in normalizations
+        if isinstance(c, FixedConstraintWithValue)
+    }
     conflicts = [
         (c.loc, c.value)
         for c in fixed_constraints
-        if c.loc in probit_locs and c.value != 1.0
+        if c.loc in normalized and c.value != normalized[c.loc]
     ]
     if conflicts:
         msg = (
             "The measurement-error SD of a probit or ordered-probit measurement is "
-            f"fixed to 1, but fixed_params pins {conflicts}."
+            "fixed to 1 and its first cutpoint to 0, but fixed_params pins "
+            f"{conflicts}."
         )
         raise ValueError(msg)
 
@@ -715,4 +813,4 @@ def _get_jnp_params_vec(params: pd.DataFrame, target_index: pd.MultiIndex) -> Ar
             msg += f"Your params have missing entries: {missing_entries}. "
         raise ValueError(msg)
 
-    return jnp.array(params.reindex(target_index)["value"].to_numpy())
+    return jnp.array(params.reindex(target_index)["value"].to_numpy(dtype=float))

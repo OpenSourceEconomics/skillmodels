@@ -61,6 +61,7 @@ def get_individual_states(
         * AF and AMN return `"unanchored_states"` only — neither anchors.
 
         Each present key maps to `{"states": DataFrame, "state_ranges": ...}`.
+        CHS states are missing in the periods after a person's last observation.
 
     """
     if isinstance(result, AFEstimationResult):

@@ -15,8 +15,8 @@ from pydantic.dataclasses import dataclass as pydantic_dataclass
 from skillmodels._input_validation import (
     STRICT_CONFIG,
     ConfigFloat,
-    ExactInt,
     FrozenMapping,
+    PositiveInt,
     translate_validation_errors,
 )
 from skillmodels.common.model_spec import ModelSpec
@@ -28,10 +28,10 @@ from skillmodels.exceptions import OptionsInitializationError
 class AFEstimationOptions:
     """Configuration options for the AF estimator."""
 
-    n_halton_points: ExactInt = 50
+    n_halton_points: PositiveInt = 50
     """Halton quadrature nodes per dimension."""
 
-    n_halton_points_shock: ExactInt = 30
+    n_halton_points_shock: PositiveInt = 30
     """Quadrature nodes for production shock integration."""
 
     optimizer_algorithm: str = "fides"
@@ -40,7 +40,7 @@ class AFEstimationOptions:
     Passed to `optimagic.minimize(algorithm=...)`.
     """
 
-    optimizer_options: FrozenMapping[str, Any] = field(default_factory=dict)
+    optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)
     """Additional options passed to `optimagic.minimize(**optimizer_options)`."""
 
     _: KW_ONLY
@@ -54,7 +54,7 @@ class AFEstimationOptions:
     stability_floor: ConfigFloat = 1e-217
     """Floor added to likelihood for numerical stability."""
 
-    n_obs_per_batch: ExactInt | None = None
+    n_obs_per_batch: PositiveInt | None = None
     """Observations per reverse-mode autodiff chunk.
 
     When `None` (default), an auto-detected value is derived from the
@@ -75,7 +75,7 @@ class AFEstimationOptions:
     moments per period (factor-analysis identification) to seed
     loadings, sigma_meas, sigma_shock, and sigma_inv. `"constant"`
     reproduces the legacy 0.5 / 0.5*obs_sd defaults; provided for
-    regression testing and pre-fix reproducibility. `"none"` is accepted
+    regression testing and reproducing earlier results. `"none"` is accepted
     for cross-estimator symmetry and behaves identically to `"constant"`
     (AF always needs concrete per-period starts, so there is no NaN-leave
     mode; the static defaults stand and the caller's `start_params`
@@ -91,7 +91,7 @@ class AFEstimationOptions:
     after the per-period optimiser has finished.
     """
 
-    n_halton_points_posterior_summary: ExactInt = 256
+    n_halton_points_posterior_summary: PositiveInt = 256
     """Halton draws kept per period for `samples_per_component`, the
     posterior-state summary tensor.
 
@@ -116,14 +116,6 @@ class AFEstimationOptions:
     uses 0.01; raising it stops a weakly-identified SD (e.g. the investment
     shock SD) from collapsing onto the floor as far.
     """
-
-    def __post_init__(self) -> None:  # noqa: D105
-        if self.n_halton_points_posterior_summary < 1:
-            msg = (
-                "n_halton_points_posterior_summary must be >= 1, "
-                f"got {self.n_halton_points_posterior_summary}."
-            )
-            raise ValueError(msg)
 
 
 @dataclass(frozen=True)

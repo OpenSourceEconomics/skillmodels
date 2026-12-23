@@ -317,9 +317,10 @@ def test_missing_factor_without_moments_raises(bad_col) -> None:
     assert "1" in str(excinfo.value)
 
 
-def test_negative_fill_variance_raises() -> None:
+@pytest.mark.parametrize("variance", [-0.5, np.inf])
+def test_invalid_fill_variance_raises(variance) -> None:
     data = _data()
-    data.loc[(1, 1), "ob1_var"] = -0.5
+    data.loc[(1, 1), "ob1_var"] = variance
     with pytest.raises(ValueError, match=r"ob1[\s\S]*negative fill variance"):
         get_maximization_inputs(_model(1, moments=MOMENTS), data, chs_options=OPTIONS)
 

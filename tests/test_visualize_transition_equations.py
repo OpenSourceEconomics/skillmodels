@@ -10,8 +10,10 @@ from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.common.config import TEST_DATA_DIR
 from skillmodels.common.individual_states import get_individual_states_from_params
+from skillmodels.common.process_model import process_model
 from skillmodels.common.visualize_transition_equations import (
     _get_state_ranges,
+    _get_states_data,
     _prepare_data_for_one_plot_average_2d,
     combine_transition_plots,
     get_transition_plots,
@@ -199,3 +201,30 @@ def test_average_over_draws_skips_persons_with_a_missing_factor() -> None:
         all_factors=("fac1", "obs"),
     )
     assert out["output_fac1"].tolist() == [1.0, 1.5, 2.0]
+
+
+def test_states_data_keep_missing_observed_factors_missing() -> None:
+    # Fill means are not draws from the distribution of the observed factor.
+    model = ModelSpec(
+        factors={
+            "fac1": FactorSpec(
+                measurements=(("m1", "m2"),) * 2, transition_function="linear"
+            )
+        },
+        observed_factors=("obs",),
+        missing_observed_factor_moments={"obs": ("obs_mean", "obs_var")},
+    )
+    index = pd.MultiIndex.from_product([[7, 8], [2010, 2012]], names=["id", "year"])
+    data = pd.DataFrame(
+        {"m1": 0.0, "m2": 0.0, "obs_mean": 9.0, "obs_var": 1.0}, index=index
+    )
+    data["obs"] = [np.nan, 1.0, 2.0, 3.0]
+    states = pd.DataFrame({"id": [0, 0, 1, 1], "aug_period": [0, 1, 0, 1], "fac1": 0.5})
+    merged = _get_states_data(
+        model=process_model(model),
+        period=0,
+        data=data,
+        states=states[states["aug_period"] == 0],
+        observed_factors=("obs",),
+    )
+    np.testing.assert_array_equal(merged["obs"], [np.nan, 2.0])

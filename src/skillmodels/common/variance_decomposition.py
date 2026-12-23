@@ -31,8 +31,8 @@ def decompose_measurement_variance(
     For each measurement y with loading L on factor F and measurement error sd:
         Var(y) = L^2 * Var(F) + sd^2
 
-    Probit and Tobit measurements are left out, with a warning: the variance of a
-    binary or censored observation does not decompose this way.
+    Probit, ordered-probit and Tobit measurements are left out, with a warning: the
+    variance of a categorical or censored observation does not decompose this way.
 
     This function computes:
         - fraction_signal = L^2 * Var(F) / Var(y)
@@ -78,7 +78,7 @@ def decompose_measurement_variance(
     )
     if limited:
         warnings.warn(
-            f"The variance decomposition leaves out the probit/Tobit measurements "
+            f"The variance decomposition leaves out the non-Gaussian measurements "
             f"{limited}: their observed variance is not L^2 * Var(F) + sd^2.",
             UserWarning,
             stacklevel=2,

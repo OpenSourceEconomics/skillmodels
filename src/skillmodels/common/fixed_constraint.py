@@ -9,8 +9,10 @@ time.
 """
 
 import functools
+import numbers
 from dataclasses import dataclass
 
+import numpy as np
 import optimagic as om
 import pandas as pd
 
@@ -28,8 +30,8 @@ class FixedConstraintWithValue(om.FixedConstraint):
 
     loc: pd.MultiIndex | tuple | str | None = None
     """Parameter location in the params DataFrame."""
-    value: float | None = None
-    """Value to enforce on the parameter."""
+    value: float | int | np.number | None = None
+    """Value to enforce on the parameter, stored as a `float`."""
 
     def __post_init__(self) -> None:
         """Validate that `loc` and `value` are not None and derive `selector`."""
@@ -39,6 +41,10 @@ class FixedConstraintWithValue(om.FixedConstraint):
         if self.value is None:
             msg = "value must not be None"
             raise TypeError(msg)
+        if isinstance(self.value, bool) or not isinstance(self.value, numbers.Real):
+            msg = f"value must be a number, got {self.value!r}"
+            raise TypeError(msg)
+        object.__setattr__(self, "value", float(self.value))
         object.__setattr__(
             self,
             "selector",

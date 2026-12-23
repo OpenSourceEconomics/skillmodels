@@ -25,6 +25,7 @@ import numpy as np
 import optimagic as om
 import pandas as pd
 
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.amn.moments import (
     SpearmanResult,
     seed_beta_from_ols,
@@ -36,6 +37,7 @@ from skillmodels.common.process_model import process_model
 from skillmodels.common.types import Normalizations, ProcessedModel
 
 
+@entry_point(ESTIMATION_CONF)
 def get_spearman_start_params(
     model_spec: ModelSpec,
     data: pd.DataFrame,
@@ -258,6 +260,7 @@ def get_amn_start_params(
     return out
 
 
+@entry_point(ESTIMATION_CONF)
 def pool_equality_groups(  # noqa: C901
     params: pd.DataFrame,
     constraints: list[om.constraints.Constraint],
@@ -498,15 +501,10 @@ def _single_factor_measurements(
     """Return measurements at `aug_period` that load only on `factor`."""
     period_rows = update_info.xs(aug_period, level="aug_period")
     measurement_rows = period_rows.loc[period_rows["purpose"] == "measurement"]
-    out: list[str] = []
     factors = list(all_factors)
-    for meas, row in measurement_rows.iterrows():
-        if not bool(row[factor]):
-            continue
-        if any(bool(row[f]) for f in factors if f != factor):
-            continue
-        out.append(str(meas))
-    return tuple(out)
+    loads_on = measurement_rows[factors].to_numpy(dtype=bool)
+    dedicated = loads_on[:, factors.index(factor)] & (loads_on.sum(axis=1) == 1)
+    return tuple(str(meas) for meas in measurement_rows.index[dedicated])
 
 
 def _collect_loading_norms(

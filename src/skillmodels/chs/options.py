@@ -8,8 +8,8 @@ from pydantic.dataclasses import dataclass
 from skillmodels._input_validation import (
     STRICT_CONFIG,
     ConfigFloat,
-    ExactInt,
     FrozenMapping,
+    PositiveInt,
     translate_validation_errors,
 )
 from skillmodels.exceptions import OptionsInitializationError
@@ -26,10 +26,11 @@ class CHSEstimationOptions:
     """Distance for bounds. Zeroed out if `robust_bounds` is False."""
     sigma_points_scale: ConfigFloat = 2.0
     """Scaling factor for sigma points in unscented transform."""
-    split_dataset: ExactInt = 1
-    """Number of slices of the individuals over which the gradient is accumulated.
+    split_dataset: PositiveInt = 1
+    """Number of slices of the individuals for the gradient and the scores.
 
-    More slices lower the peak memory of the gradient; the result is the same."""
+    More slices lower the peak memory; the result is the same. The scores that give
+    the standard errors need about 1.4 times the memory of the gradient."""
     clipping_lower_bound: ConfigFloat = -1e30
     """Lower bound for soft clipping."""
     clipping_upper_bound: ConfigFloat | None = None
@@ -59,9 +60,11 @@ class CHSEstimationOptions:
     """`optimagic` algorithm name for the maximisation.
 
     `estimate_chs` forwards it as `estimate_ml`'s
-    `optimize_options["algorithm"]` (e.g. `"scipy_lbfgsb"`, `"fides"`)."""
+    `optimize_options["algorithm"]` (e.g. `"scipy_lbfgsb"`, `"fides"`). Algorithms
+    that need a least-squares or likelihood structure, such as `"bhhh"`, are
+    rejected."""
 
-    optimizer_options: FrozenMapping[str, Any] = field(default_factory=dict)
+    optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)
     """Algorithm-specific options (`optimize_options["algo_options"]`).
 
     Forwarded by `estimate_chs` to `estimate_ml` (e.g. convergence
@@ -75,7 +78,7 @@ class CHSEstimationOptions:
     point by a penalty worse than the start value, so a trust-region step into
     a numerically explosive region is rejected and the radius shrinks."""
 
-    estimate_ml_options: FrozenMapping[str, Any] = field(default_factory=dict)
+    estimate_ml_options: FrozenMapping[str, Any] = field(default_factory=frozendict)
     """Extra keyword arguments forwarded verbatim to `estimagic.estimate_ml`.
 
     The generic estimagic pass-through for everything beyond the optimiser
@@ -83,8 +86,10 @@ class CHSEstimationOptions:
     `hessian`, `jacobian`, `design_info`. `estimate_chs` defaults
     `hessian=False` (OPG/jacobian-based standard errors, since the numerical
     Hessian is prohibitively expensive); override it here for the sandwich
-    covariance. `estimate_chs` manages `loglike`, `params`, `bounds`,
-    `constraints`, and `optimize_options` itself, so do not set those here."""
+    covariance. The Jacobian is the exact `scores`, so `jacobian_numdiff_options`
+    has no effect unless `jacobian=None` asks for a numerical one. `estimate_chs`
+    manages `loglike`, `params`, `bounds`, `constraints`, and `optimize_options`
+    itself, so do not set those here."""
 
     def __post_init__(self) -> None:  # noqa: D105
         if not self.robust_bounds:

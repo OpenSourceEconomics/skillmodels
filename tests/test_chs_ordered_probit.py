@@ -27,7 +27,8 @@ from skillmodels.common.measurement_models import (
 from skillmodels.common.model_spec import FactorSpec, ModelSpec, Normalizations
 
 _MEASURES = ("g1", "o1", "g2")
-_CUTS = (0.0, 0.6, 1.5)
+# Cutpoints of `o1` in each period.
+_CUTS = ((0.0, 0.6, 1.5), (0.0, 0.4, 1.1), (0.0, 0.9, 1.7))
 
 
 def _model(measurement_models) -> ModelSpec:
@@ -46,7 +47,7 @@ def _model(measurement_models) -> ModelSpec:
     )
 
 
-_ORDERED = {"o1": OrderedProbitMeasurement(n_categories=len(_CUTS) + 1)}
+_ORDERED = {"o1": OrderedProbitMeasurement(n_categories=len(_CUTS[0]) + 1)}
 
 
 def _data(cuts=_CUTS, n_obs=40, seed=1) -> pd.DataFrame:
@@ -63,7 +64,7 @@ def _data(cuts=_CUTS, n_obs=40, seed=1) -> pd.DataFrame:
             )
         g1 = theta + _TRUE["g1_sd"] * rng.normal(size=n_obs)
         index = _TRUE["p1_const"][t] + _TRUE["p1_loading"][t] * theta
-        o1 = np.searchsorted(np.array(cuts), index + rng.normal(size=n_obs))
+        o1 = np.searchsorted(np.array(cuts[t]), index + rng.normal(size=n_obs))
         g2 = (
             _TRUE["g2_const"]
             + _TRUE["g2_loading"] * theta
@@ -96,7 +97,7 @@ def _params(template: pd.DataFrame, cuts=_CUTS) -> pd.DataFrame:
         put(("meas_sds", t, "g1", "-"), _TRUE["g1_sd"])
         put(("meas_sds", t, "o1", "-"), 1.0)
         put(("meas_sds", t, "g2", "-"), _TRUE["g2_sd"])
-        for k, cut in enumerate(cuts, start=1):
+        for k, cut in enumerate(cuts[t], start=1):
             if ("cutpoints", t, "o1", f"cutpoint_{k}") in params.index:
                 put(("cutpoints", t, "o1", f"cutpoint_{k}"), cut)
     for t in range(_N_PERIODS - 1):
@@ -126,7 +127,6 @@ def _truncated_normal(alpha: float, beta: float) -> tuple[float, float, float]:
 
 def _scalar_adf_reference(data: pd.DataFrame, cuts=_CUTS):
     """Return per-person log likelihoods and filtered means after each period."""
-    table = (-math.inf, *cuts, math.inf)
     loglikes, filtered = [], []
     for _, person in data.groupby(level="caseid"):
         mean, var = _TRUE["initial_mean"], _TRUE["initial_sd"] ** 2
@@ -135,13 +135,14 @@ def _scalar_adf_reference(data: pd.DataFrame, cuts=_CUTS):
             if t > 0:
                 mean = _TRUE["rho"][t - 1] * mean + _TRUE["trans_const"][t - 1]
                 var = _TRUE["rho"][t - 1] ** 2 * var + _TRUE["shock_sd"][t - 1] ** 2
+            table = (-math.inf, *cuts[t], math.inf)
             row = person.iloc[t]
             specs = {
                 "g1": (0.0, 1.0, _TRUE["g1_sd"]),
                 "o1": (_TRUE["p1_const"][t], _TRUE["p1_loading"][t], 1.0),
                 "g2": (_TRUE["g2_const"], _TRUE["g2_loading"], _TRUE["g2_sd"]),
             }
-            for name in _MEASURES:
+            for name in ("g1", "g2", "o1"):  # Gaussian measurements first
                 y = row[name]
                 if np.isnan(y):
                     continue
@@ -236,7 +237,7 @@ def test_gradient_matches_step_swept_finite_differences(ordered_inputs) -> None:
 
 
 def test_two_categories_reproduce_the_probit_model_exactly() -> None:
-    data = _data(cuts=(0.0,))
+    data = _data(cuts=((0.0,),) * _N_PERIODS)
     options = CHSEstimationOptions(start_params_strategy="none")
     ordered = get_maximization_inputs(
         model_spec=_model({"o1": OrderedProbitMeasurement(n_categories=2)}),
@@ -248,8 +249,8 @@ def test_two_categories_reproduce_the_probit_model_exactly() -> None:
         data=data,
         chs_options=options,
     )
-    ordered_params = _params(ordered["params_template"], cuts=(0.0,))
-    probit_params = _params(probit["params_template"], cuts=(0.0,))
+    ordered_params = _params(ordered["params_template"], cuts=((0.0,),) * _N_PERIODS)
+    probit_params = _params(probit["params_template"], cuts=((0.0,),) * _N_PERIODS)
     np.testing.assert_array_equal(
         ordered["loglikeobs"](ordered_params), probit["loglikeobs"](probit_params)
     )

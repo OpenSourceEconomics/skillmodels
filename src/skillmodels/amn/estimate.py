@@ -100,19 +100,15 @@ def _measurement_params_dataframe(
 ) -> pd.DataFrame:
     """Translate Stage 2 outputs into rows of the standard params DataFrame."""
     rows: list[tuple[str, int, str, str, float]] = []
-    for idx, row in structural.loadings.iterrows():
+    for idx, loading in structural.loadings["loading"].items():
         period, meas, factor = idx  # ty: ignore[not-iterable]
-        rows.append(
-            ("loadings", int(period), str(meas), str(factor), float(row["loading"]))
-        )
-    for idx, row in structural.measurement_intercepts.iterrows():
+        rows.append(("loadings", int(period), str(meas), str(factor), float(loading)))
+    for idx, intercept in structural.measurement_intercepts["intercept"].items():
         period, meas = idx  # ty: ignore[not-iterable]
-        rows.append(
-            ("controls", int(period), str(meas), "constant", float(row["intercept"]))
-        )
-    for idx, row in structural.measurement_sds.iterrows():
+        rows.append(("controls", int(period), str(meas), "constant", float(intercept)))
+    for idx, sd in structural.measurement_sds["sd"].items():
         period, meas = idx  # ty: ignore[not-iterable]
-        rows.append(("meas_sds", int(period), str(meas), "-", float(row["sd"])))
+        rows.append(("meas_sds", int(period), str(meas), "-", float(sd)))
     if not rows:
         return pd.DataFrame(
             {"value": []},

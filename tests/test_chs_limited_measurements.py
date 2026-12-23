@@ -136,7 +136,7 @@ def _scalar_adf_reference(data: pd.DataFrame, families: dict[str, tuple]):
     """Return per-person log likelihoods and filtered means after each period.
 
     `families` maps a measurement to `("probit",)` or `("tobit", lower, upper)`;
-    others are Gaussian.
+    others are Gaussian and come first within a period.
     """
     loglikes, filtered = [], []
     for _, person in data.groupby(level="caseid"):
@@ -152,7 +152,7 @@ def _scalar_adf_reference(data: pd.DataFrame, families: dict[str, tuple]):
                 "p1": (_TRUE["p1_const"][t], _TRUE["p1_loading"][t], 1.0),
                 "g2": (_TRUE["g2_const"], _TRUE["g2_loading"], _TRUE["g2_sd"]),
             }
-            for name in _MEASURES:
+            for name in sorted(_MEASURES, key=lambda m: m in families):
                 y = row[name]
                 if np.isnan(y):
                     continue
@@ -326,6 +326,23 @@ def test_gaussian_seeding_keeps_the_probit_model(strategy) -> None:
     np.testing.assert_allclose(
         inputs["loglikeobs"](_params(template)), expected, atol=1e-10
     )
+
+
+@pytest.mark.parametrize(
+    "strategy", ["spearman", pytest.param("amn", marks=pytest.mark.long_running)]
+)
+@pytest.mark.parametrize("model", [_PROBIT, {"p1": TobitMeasurement(lower=0.0)}])
+def test_constant_limited_sample_has_start_values(strategy, model) -> None:
+    data = _data(n_obs=200)
+    data.loc[pd.IndexSlice[:, 0], "p1"] = 0.0
+    inputs = get_maximization_inputs(
+        model_spec=_model(model),
+        data=data,
+        chs_options=CHSEstimationOptions(start_params_strategy=strategy),
+    )
+    value, gradient = inputs["loglike_and_gradient"](inputs["params_template"])
+    assert np.isfinite(value)
+    assert np.isfinite(gradient).all()
 
 
 def test_fixed_params_contradicting_the_probit_scale_raise() -> None:

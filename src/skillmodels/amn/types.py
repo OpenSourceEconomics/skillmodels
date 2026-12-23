@@ -19,6 +19,7 @@ from skillmodels._input_validation import (
     ConfigFloat,
     ExactInt,
     FrozenMapping,
+    PositiveInt,
     translate_validation_errors,
 )
 from skillmodels.common.model_spec import ModelSpec
@@ -30,19 +31,19 @@ from skillmodels.exceptions import OptionsInitializationError
 class AMNEstimationOptions:
     """Configuration options for the AMN estimator."""
 
-    em_max_iter: ExactInt = 500
+    em_max_iter: PositiveInt = 500
     """Maximum EM iterations in Stage 1."""
 
     em_tol: ConfigFloat = 1e-6
     """Log-likelihood tolerance for EM convergence."""
 
-    em_n_init: ExactInt = 5
+    em_n_init: PositiveInt = 5
     """Number of EM restarts; keep the highest-likelihood fit."""
 
     em_reg_covar: ConfigFloat = 1e-6
     """Diagonal ridge added to each EM covariance for numerical stability."""
 
-    n_simulation_draws: ExactInt = 100_000
+    n_simulation_draws: PositiveInt = 100_000
     """Synthetic latent-factor panel size for Stage 3."""
 
     minimum_distance_weighting: Literal["identity", "optimal"] = "identity"
@@ -55,7 +56,7 @@ class AMNEstimationOptions:
     optimizer_algorithm: str = "scipy_lbfgsb"
     """optimagic algorithm name for Stage 2 minimum-distance optimization."""
 
-    optimizer_options: FrozenMapping[str, Any] = field(default_factory=dict)
+    optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)
     """Additional kwargs forwarded to optimagic in Stage 2."""
 
     _: KW_ONLY
@@ -83,7 +84,7 @@ class AMNEstimationOptions:
     the option values differ (seeding picks the method and a row cap explicitly,
     rather than the estimator switching silently)."""
 
-    mixture_em_max_rows: ExactInt | None = None
+    mixture_em_max_rows: PositiveInt | None = None
     """Optional cap on the number of rows used to fit the Stage-1 mixture. `None`
     (default) uses every row. When set, rows are subsampled with `seed` before
     fitting. CHS seeding sets a modest cap so the per-restart cost of the

@@ -6,9 +6,10 @@ constructed, and store each value in the one type the internal code is annotated
 with:
 
 - `ConfigFloat` admits a builtin `int` or `float` and stores a Python `float`.
-  Booleans, strings, NumPy scalars and other objects with `__float__` are refused.
-- `ExactInt` admits a builtin `int` only. Booleans, floats and NumPy integers are
+  Booleans, NaN, strings, NumPy scalars and other objects with `__float__` are
   refused.
+- `ExactInt` admits a builtin `int` only. Booleans, floats and NumPy integers are
+  refused. `PositiveInt` also refuses zero and negative numbers.
 - `Tuple[T]` and `Pair[T]` admit a `tuple` or a `list` and store a `tuple`.
 - `FrozenMapping[K, V]` admits any `Mapping` and stores a `MappingProxyType` whose
   nested dicts, lists and sets are frozen too (`ensure_containers_are_immutable`).
@@ -19,13 +20,15 @@ requirement. A domain check in a record's `__post_init__` keeps raising its own
 `ValueError`.
 """
 
+import contextlib
 import functools
 import inspect
+import math
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
-from pydantic import AfterValidator, BeforeValidator, ConfigDict, ValidationError
+from pydantic import AfterValidator, BeforeValidator, ConfigDict, Field, ValidationError
 from pydantic_core import PydanticCustomError
 
 # No lax coercion, defaults are validated like supplied values, unknown keywords
@@ -40,9 +43,13 @@ STRICT_CONFIG = ConfigDict(
 
 def _admit_builtin_real(value: object) -> float:
     if type(value) is int or type(value) is float:
-        return float(value)
+        with contextlib.suppress(OverflowError):
+            number = float(value)
+            if not math.isnan(number):
+                return number
     raise PydanticCustomError(
-        "builtin_real_type", "Input should be a Python int or float"
+        "builtin_real_type",
+        "Input should be a Python int or float, in the range of a float and not NaN",
     )
 
 
@@ -62,13 +69,11 @@ def _mapping_to_dict(value: object) -> object:
 
 def _make_immutable(value: Any) -> Any:  # noqa: ANN401
     """Recursively convert a value to its immutable equivalent."""
-    if isinstance(value, (MappingProxyType, tuple, frozenset)):
-        return value
     if isinstance(value, Mapping):
         return MappingProxyType({k: _make_immutable(v) for k, v in value.items()})
     if isinstance(value, set):
         return frozenset(_make_immutable(v) for v in value)
-    if isinstance(value, list):
+    if type(value) in (list, tuple):
         return tuple(_make_immutable(v) for v in value)
     return value
 
@@ -83,8 +88,7 @@ def ensure_containers_are_immutable[K, V](
         - list -> tuple
         - set -> frozenset
 
-    Values that are already immutable (MappingProxyType, tuple, frozenset) are
-    returned as-is.
+    Containers inside tuples and MappingProxyTypes are converted too.
 
     Args:
         value: Any Mapping to convert.
@@ -100,12 +104,14 @@ def ensure_containers_are_immutable[K, V](
 if TYPE_CHECKING:
     type ConfigFloat = float
     type ExactInt = int
+    type PositiveInt = int
     type Tuple[T] = tuple[T, ...]
     type Pair[T] = tuple[T, T]
     type FrozenMapping[K, V] = Mapping[K, V]
 else:
     type ConfigFloat = Annotated[float, BeforeValidator(_admit_builtin_real)]
     type ExactInt = Annotated[int, BeforeValidator(_admit_exact_int)]
+    type PositiveInt = Annotated[int, BeforeValidator(_admit_exact_int), Field(gt=0)]
     type Tuple[T] = Annotated[tuple[T, ...], BeforeValidator(_list_to_tuple)]
     type Pair[T] = Annotated[tuple[T, T], BeforeValidator(_list_to_tuple)]
     type FrozenMapping[K, V] = Annotated[
@@ -156,7 +162,7 @@ def translate_validation_errors[T](
                 raise _translate(cls.__name__, error, error_type) from error
 
         cls.__init__ = __init__  # ty: ignore[invalid-assignment]
-        cls.__signature__ = signature  # ty: ignore[unresolved-attribute]
+        cls.__signature__ = signature  # ty: ignore[missing-attribute]
         return cls
 
     return decorate
@@ -171,7 +177,8 @@ def _translate(
         return domain[0]["ctx"]["error"]
     lines = [f"Invalid {class_name}:"]
     for detail in details:
-        path = ".".join(str(step) for step in detail["loc"])
+        # Pydantic adds a label with brackets for each member of a union.
+        path = ".".join(str(step) for step in detail["loc"] if "[" not in str(step))
         lines.append(
             f"  {class_name}.{path}: {detail['msg']} (got {detail['input']!r})"
         )

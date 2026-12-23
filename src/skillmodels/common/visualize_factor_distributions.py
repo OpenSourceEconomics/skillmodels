@@ -8,11 +8,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import plotly.express as px
-import plotly.figure_factory as ff
 import plotly.graph_objects as go
 from numpy.typing import NDArray
 from plotly.subplots import make_subplots
-from scipy.stats import gaussian_kde
+from scipy.stats import gaussian_kde, norm
 
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
 from skillmodels.common.model_spec import ModelSpec
@@ -81,7 +80,7 @@ def combine_distribution_plots(
 
     Returns:
         fig: Plotly figure with subplots that combines pairwise
-            distrubtion plots.
+            distribution plots.
 
     """
     kde_plots = deepcopy(kde_plots)
@@ -204,8 +203,8 @@ def univariate_densities(
         colorscale: The color palette used when plotting multiple data. Must be
             a valid attribute of px.colors.qualitative.
         bin_size: Size of the histogram bins.
-        distplot_kwargs: Additional keyword arguments passed to
-            ff.create_distplot().
+        distplot_kwargs: Overrides of the options above, plus `histnorm`,
+            `colors` and `group_labels`.
         layout_kwargs: Keyword arguments to update layout of the plot figures.
             Some essential layout kwargs are:
             - xaxis_title: label of x axis
@@ -249,9 +248,10 @@ def univariate_densities(
     plots_dict = {}
     layout_kwargs = get_layout_kwargs(layout_kwargs)
     for fac in factors:
-        hist_data = [df[fac][df["scenario"] == s] for s in scenarios]
+        # Filtered states are missing after a person's last observation.
+        hist_data = [df[fac][df["scenario"] == s].dropna() for s in scenarios]
         try:
-            fig = ff.create_distplot(hist_data, **distplot_kwargs)
+            fig = _create_distplot(hist_data, **distplot_kwargs)
         except Exception as e:  # noqa: BLE001
             warnings.warn(
                 f"""Plotting univariate density failed for {fac} in
@@ -600,12 +600,79 @@ def _process_distplot_kwargs(
     return default_kwargs
 
 
+def _create_distplot(
+    hist_data: list[pd.Series],
+    *,
+    group_labels: NDArray[Any] | pd.api.extensions.ExtensionArray | list[str],
+    colors: list[str],
+    show_hist: bool,
+    show_curve: bool,
+    show_rug: bool,
+    curve_type: str,
+    bin_size: float,
+    histnorm: str = "probability density",
+) -> go.Figure:
+    """Overlay histogram, density curve and rug of several samples.
+
+    Plotly 7 removed `plotly.figure_factory.create_distplot`; this covers the options
+    `univariate_densities` offers.
+    """
+    if curve_type not in ("kde", "normal"):
+        msg = f"curve_type must be 'kde' or 'normal', not {curve_type!r}"
+        raise ValueError(msg)
+    fig = go.Figure()
+    for i, (sample, label) in enumerate(zip(hist_data, group_labels, strict=True)):
+        values = sample.to_numpy()
+        style = {
+            "name": str(label),
+            "legendgroup": str(label),
+            "marker_color": colors[i % len(colors)],
+        }
+        if show_hist:
+            fig.add_histogram(
+                x=values,
+                histnorm=histnorm,
+                xbins={"start": values.min(), "end": values.max(), "size": bin_size},
+                opacity=0.7,
+                **style,
+            )
+        if show_curve:
+            grid = np.linspace(values.min(), values.max(), 500)
+            if curve_type == "kde":
+                density = gaussian_kde(values)(grid)
+            else:
+                density = norm.pdf(grid, *norm.fit(values))
+            if histnorm == "probability":
+                density = density * bin_size
+            fig.add_scatter(
+                x=grid, y=density, mode="lines", showlegend=not show_hist, **style
+            )
+        if show_rug:
+            fig.add_scatter(
+                x=values,
+                y=[str(label)] * len(values),
+                mode="markers",
+                marker_symbol="line-ns-open",
+                yaxis="y2",
+                showlegend=False,
+                **style,
+            )
+    fig.update_layout(barmode="overlay", hovermode="closest")
+    if show_rug:
+        fig.update_layout(
+            yaxis_domain=[0.35, 1],
+            yaxis2={"domain": [0, 0.25], "anchor": "x", "showticklabels": False},
+        )
+    return fig
+
+
 def _calculate_kde_for_3d(
     data: pd.DataFrame,
     factors: tuple[str, str],
     n_points: int,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """Create grid mesh and calculate Gaussian kernel over the grid."""
+    data = data[list(factors)].dropna()
     x = data[factors[0]]
     y = data[factors[1]]
     lbx = x.min()
@@ -715,7 +782,7 @@ def _get_factors(
     observed_factors: bool,
     model: ProcessedModel,
 ) -> tuple[str, ...]:
-    """Proccess factor names to return tuple of strings."""
+    """Process factor names to return tuple of strings."""
     if factors is None:
         if observed_factors:
             return model.labels.all_factors

@@ -1,8 +1,9 @@
 """Constraint objects for a model specification."""
 
 import functools
+import itertools
 import warnings
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import numpy as np
@@ -53,8 +54,16 @@ def _equality_constraint_loc(c: om.constraints.Constraint) -> pd.MultiIndex | No
     keywords = getattr(c.selector, "keywords", None)
     if not keywords:
         return None
-    loc = keywords.get("loc")
-    return loc if isinstance(loc, pd.MultiIndex) else None
+    return _as_multi_index(keywords.get("loc"))
+
+
+def _as_multi_index(loc: object) -> pd.MultiIndex | None:
+    """Return a `loc` that lists full parameter names as a `MultiIndex`."""
+    if isinstance(loc, pd.MultiIndex):
+        return loc
+    if isinstance(loc, list) and loc and all(isinstance(tup, tuple) for tup in loc):
+        return pd.MultiIndex.from_tuples(loc)
+    return None
 
 
 def _pairwise_equality_locs(
@@ -74,8 +83,8 @@ def _pairwise_equality_locs(
     locs: list[pd.MultiIndex] = []
     for sel in selectors:
         keywords = getattr(sel, "keywords", None)
-        loc = keywords.get("loc") if keywords else None
-        if not isinstance(loc, pd.MultiIndex):
+        loc = _as_multi_index(keywords.get("loc") if keywords else None)
+        if loc is None:
             return None
         locs.append(loc)
     if len({len(loc) for loc in locs}) != 1:
@@ -208,34 +217,100 @@ def project_start_to_linear_equalities(
     """Move the start point onto every linear equality constraint.
 
     `om.minimize` raises `InvalidParamsError` when a constraint is violated at the
-    starting point. All `om.LinearConstraint`s with a `value` are stacked into one
-    system `A x = b` over the parameters they involve, and those parameters' `value`
-    is replaced by its orthogonal projection onto the solution set (e.g. the
-    least-squares line for second-difference constraints). Other parameters are
-    untouched. Returns a copy; `params` is not modified.
+    starting point. Free parameters take the smallest change (in least squares) that
+    satisfies all `om.LinearConstraint`s with a `value` (e.g. the least-squares line
+    for second-difference constraints). Fixed parameters stay where they are, and
+    equality groups stay tied.
+
+    Args:
+        params: Start values that satisfy the fixed and equality constraints.
+        constraints: All constraints of the optimization problem.
+
+    Returns:
+        Copy of `params` with the new values.
+
+    Raises:
+        ValueError: If the linear constraints contradict the fixed or tied
+            parameters, or if the new start point violates the bounds.
+
     """
-    rows = []
+    constraints = list(constraints)
+    x = params["value"].to_numpy(dtype=float)
+    rows: list[np.ndarray] = []
+    targets: list[float] = []
     for c in constraints:
         if isinstance(c, om.LinearConstraint) and c.value is not None:
-            selected = pd.Series(c.selector(params)).index
-            weights = np.broadcast_to(
-                np.asarray(c.weights, dtype=float), (len(selected),)
-            )
-            rows.append((selected, weights, float(c.value)))
-    if not rows:
+            row = np.zeros(len(x))
+            row[_selected_positions(c.selector, params)] = c.weights
+            rows.append(row)
+            targets.append(float(c.value))
+    tolerance = 1e-10
+    if not rows or np.allclose(np.array(rows) @ x, targets, rtol=0, atol=tolerance):
         return params
-    involved = pd.Index(
-        sorted({tup for idx, _, _ in rows for tup in idx}), tupleize_cols=False
-    )
-    a = np.zeros((len(rows), len(involved)))
-    b = np.array([value for _, _, value in rows])
-    for i, (idx, weights, _) in enumerate(rows):
-        a[i, involved.get_indexer(idx)] = weights
-    x = params.loc[list(involved), "value"].to_numpy(dtype=float)
-    projected = x - np.linalg.pinv(a) @ (a @ x - b)
-    out = params.copy()
-    out.loc[list(involved), "value"] = projected
+
+    is_free = np.ones(len(x), dtype=bool)
+    for c in constraints:
+        if isinstance(c, om.FixedConstraint):
+            is_free[_selected_positions(c.selector, params)] = False
+        for group in _tied_positions(c, params):
+            for first, second in itertools.pairwise(group):
+                row = np.zeros(len(x))
+                row[first], row[second] = 1.0, -1.0
+                rows.append(row)
+                targets.append(0.0)
+    a, b = np.array(rows), np.array(targets)
+
+    change = np.zeros(len(x))
+    change[is_free] = np.linalg.lstsq(a[:, is_free], b - a @ x, rcond=None)[0]
+    new = np.where(np.abs(change) > tolerance, x + change, x)
+    if not np.allclose(a @ new, b, rtol=0, atol=1e-8):
+        msg = (
+            "No start point satisfies the linear constraints together with the "
+            "fixed and equality constraints."
+        )
+        raise ValueError(msg)
+
+    out = params.assign(value=new)
+    _fail_if_outside_bounds(out[new != x])
     return out
+
+
+def _fail_if_outside_bounds(moved: pd.DataFrame) -> None:
+    """Raise if start values that were moved violate their bounds."""
+    if not {"lower_bound", "upper_bound"} <= set(moved.columns):
+        return
+    inside = moved["value"].between(moved["lower_bound"], moved["upper_bound"])
+    if not inside.all():
+        msg = (
+            "The start values closest to the given ones that satisfy the linear "
+            f"constraints violate the bounds of {list(moved.index[~inside])}. Pass "
+            "`start_params` that satisfy the linear constraints."
+        )
+        raise ValueError(msg)
+
+
+def _selected_positions(
+    selector: Callable[[pd.DataFrame], Any], params: pd.DataFrame
+) -> np.ndarray:
+    """Return the row positions in `params` that an optimagic selector picks."""
+    positions = pd.DataFrame(
+        {"value": np.arange(len(params), dtype=float)}, index=params.index
+    )
+    return np.asarray(selector(positions), dtype=float).ravel().astype(int)
+
+
+def _tied_positions(
+    constraint: om.constraints.Constraint, params: pd.DataFrame
+) -> list[tuple[int, ...]]:
+    """Return the groups of row positions that `constraint` holds equal."""
+    if isinstance(constraint, om.EqualityConstraint):
+        return [tuple(_selected_positions(constraint.selector, params).tolist())]
+    if isinstance(constraint, om.PairwiseEqualityConstraint):
+        members = [
+            _selected_positions(s, params).tolist() for s in constraint.selectors
+        ]
+        return list(zip(*members, strict=True))
+    return []
 
 
 def collect_fixed_locs(
@@ -418,6 +493,7 @@ def get_probit_scale_constraints(
 def get_cutpoint_constraints(
     update_info: pd.DataFrame,
     measurement_models: Mapping[str, MeasurementModel],
+    min_distance: float,
 ) -> list[om.constraints.Constraint]:
     """Fix the first cutpoint of every ordered-probit update to 0 and order the rest.
 
@@ -425,9 +501,10 @@ def get_cutpoint_constraints(
 
     - `("cutpoints", aug_period, var, "cutpoint_1")` is fixed to 0, which
       normalizes the location of the latent index against the free intercept;
-    - for `K >= 3`, the cutpoints `cutpoint_1, ..., cutpoint_{K-1}` are weakly
-      increasing. Equal neighbours give an empty category, whose observations have
-      zero likelihood, so an interior optimum is strictly increasing.
+    - for `K >= 3`, the cutpoints `cutpoint_1, ..., cutpoint_{K-1}` increase
+      by at least `min_distance`. Equal neighbours give a category without
+      probability: the likelihood of its observations is zero and the gradient is not
+      finite.
 
     Ties across periods are not imposed; add them as equality constraints.
 
@@ -435,9 +512,10 @@ def get_cutpoint_constraints(
         update_info: DataFrame with one row per Kalman update, indexed by
             `(aug_period, variable)`.
         measurement_models: Per-variable observation models.
+        min_distance: Smallest distance between neighbouring cutpoints.
 
     Return:
-        The fixed and increasing constraints of all ordered-probit update rows.
+        The fixed and linear constraints of all ordered-probit update rows.
 
     """
     constraints: list[om.constraints.Constraint] = []
@@ -450,12 +528,14 @@ def get_cutpoint_constraints(
             for k in range(1, model.n_categories)
         ]
         constraints.append(FixedConstraintWithValue(loc=locs[0], value=0.0))
-        if len(locs) > 1:
-            constraints.append(
-                om.IncreasingConstraint(
-                    selector=functools.partial(select_by_loc, loc=locs)
-                )
+        constraints.extend(
+            om.LinearConstraint(
+                selector=functools.partial(select_by_loc, loc=list(pair)),
+                weights=np.array([-1.0, 1.0]),
+                lower_bound=min_distance,
             )
+            for pair in itertools.pairwise(locs)
+        )
     return constraints
 
 
@@ -681,7 +761,7 @@ def _get_transition_constraints(
             funcname = f"constraints_{tname}"
             if func := getattr(t_f_module, funcname, False):
                 constraints.append(
-                    func(  # ty: ignore[call-non-callable]
+                    func(  # ty: ignore[not-callable]
                         factor=factor,
                         factors=labels.all_factors,
                         aug_period=aug_period,
@@ -750,15 +830,6 @@ def _get_anchoring_constraints(  # noqa: C901
     return constraints
 
 
-def _factors_in_param_name(name: str) -> set[str]:
-    """Return the factor tokens referenced by a built-in transition param name.
-
-    `"inv_z"` -> `{"inv_z"}`, `"inv_z ** 2"` -> `{"inv_z"}`,
-    `"fac1 * inv_z"` -> `{"fac1", "inv_z"}`, `"constant"` -> `{"constant"}`.
-    """
-    return {part.strip() for part in name.replace(" ** 2", "").split(" * ")}
-
-
 def _get_instrument_exclusion_constraints(
     labels: Labels,
     control_function: ControlFunctionInfo,
@@ -790,10 +861,15 @@ def _get_instrument_exclusion_constraints(
             # leakage through custom production is validated separately by
             # `check_model`, which raises on it.
             continue
+        # Compare enumerations instead of parsing names, whose syntax differs by
+        # transition function.
+        production_names = params_enumerator(
+            tuple(f for f in labels.all_factors if f not in instruments)
+        )
         leak_names = [
             name
             for name in params_enumerator(labels.all_factors)
-            if instruments & _factors_in_param_name(name)
+            if name not in production_names
         ]
         constraints.extend(
             FixedConstraintWithValue(
@@ -862,7 +938,7 @@ def _get_constraints_for_augmented_periods(
         # — keep them symmetric.
         for aug_period in aug_periods_to_constrain[:-1]:
             if func := getattr(t_f_module, f"identity_constraints_{tname}", False):
-                constraints += func(  # ty: ignore[call-non-callable]
+                constraints += func(  # ty: ignore[not-callable]
                     factor=factor,
                     aug_period=aug_period,
                     all_factors=labels.all_factors,
@@ -935,7 +1011,10 @@ def enforce_fixed_constraints(
         )
         for constraint in constraints:
             if isinstance(constraint, FixedConstraintWithValue):
-                params.loc[constraint.loc, "value"] = constraint.value
+                # `__post_init__` refuses None, which is only the default because the
+                # base class has fields with defaults.
+                value = float(constraint.value)  # ty: ignore[invalid-argument-type]
+                params.loc[constraint.loc, "value"] = value
 
     # Setting via loc may expand the index, so reduce to the original index
     return params.loc[params_template.index].astype(float)

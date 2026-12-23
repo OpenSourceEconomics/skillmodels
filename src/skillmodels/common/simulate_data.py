@@ -2,14 +2,22 @@
 
 import warnings
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 from jax import Array
 from numpy.typing import NDArray
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from skillmodels._beartype_conf import SIMULATION_CONF, entry_point
+from skillmodels._input_validation import (
+    STRICT_CONFIG,
+    ConfigFloat,
+    ExactInt,
+    translate_validation_errors,
+)
 from skillmodels.common.anchoring import anchor_states_df
 from skillmodels.common.measurement_models import (
     MeasurementFamily,
@@ -30,6 +38,7 @@ from skillmodels.common.types import (
     ParsedParams,
     TransitionInfo,
 )
+from skillmodels.exceptions import SimulationCallError
 
 
 @entry_point(SIMULATION_CONF)
@@ -129,7 +138,7 @@ def simulate_dataset(
     if n_obs is None:
         raise ValueError("n_obs must be set by either data or argument")
     states, covs, log_weights, parsed_params = parse_params(
-        params=jnp.array(params["value"].to_numpy()),
+        params=jnp.array(params["value"].to_numpy(dtype=float)),
         parsing_info=parsing_info,
         dimensions=processed_model.dimensions,
         labels=processed_model.labels,
@@ -266,18 +275,18 @@ def _simulate_dataset(
 
     weights = np.exp(log_weights)[0]
     loadings_df = pd.DataFrame(
-        data=parsed_params.loadings,
+        data=np.asarray(parsed_params.loadings),
         index=update_info.index,
         columns=labels.latent_factors,
     )
 
     control_params_df = pd.DataFrame(
-        data=parsed_params.controls,
+        data=np.asarray(parsed_params.controls),
         index=update_info.index,
         columns=labels.controls,
     )
     meas_sds = pd.DataFrame(
-        data=parsed_params.meas_sds.reshape(-1, 1),
+        data=np.asarray(parsed_params.meas_sds).reshape(-1, 1),
         index=update_info.index,
     )
 
@@ -355,17 +364,21 @@ def _simulate_dataset(
             measure_names, measurement_families
         )
         meas = pd.DataFrame(
-            data=measurements_from_states(
-                rng=rng,
-                states=latent_states[t],
-                controls=control_data[t],
-                loadings=loadings_df.loc[t].to_numpy(),
-                control_params=control_params_df.loc[t].to_numpy(),
-                sds=meas_sds.loc[t].to_numpy().flatten(),
-                families=families,
-                lowers=lowers,
-                uppers=uppers,
-                cutpoints=[(cutpoints or {}).get((t, name)) for name in measure_names],
+            data=np.asarray(
+                measurements_from_states(
+                    rng=rng,
+                    states=latent_states[t],
+                    controls=control_data[t],
+                    loadings=loadings_df.loc[t].to_numpy(),
+                    control_params=control_params_df.loc[t].to_numpy(),
+                    sds=meas_sds.loc[t].to_numpy().flatten(),
+                    families=families,
+                    lowers=lowers,
+                    uppers=uppers,
+                    cutpoints=[
+                        (cutpoints or {}).get((t, name)) for name in measure_names
+                    ],
+                )
             ),
             columns=loadings_df.loc[t].index,
         )
@@ -378,7 +391,9 @@ def _simulate_dataset(
 
     latent_data_by_period = []
     for t in range(n_aug_periods):
-        lat = pd.DataFrame(data=latent_states[t], columns=labels.latent_factors)
+        lat = pd.DataFrame(
+            data=np.asarray(latent_states[t]), columns=labels.latent_factors
+        )
         lat["aug_period"] = t
         latent_data_by_period.append(lat)
 
@@ -432,6 +447,18 @@ def _collapse_aug_periods_to_periods(
     )
 
 
+@translate_validation_errors(SimulationCallError)
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG)
+class _Policy:
+    """One entry of the `policies` argument."""
+
+    factor: str
+    effect_size: ConfigFloat
+    standard_deviation: ConfigFloat
+    period: ExactInt | None = None
+    aug_period: ExactInt | None = None
+
+
 def _convert_policy_periods(
     policies: list[dict],
     endogenous_factors_info: EndogenousFactorsInfo,
@@ -439,20 +466,17 @@ def _convert_policy_periods(
     """Convert ``"period"`` keys in policy dicts to ``"aug_period"``.
 
     Policies may specify either ``"period"`` (public API) or ``"aug_period"``
-    (legacy/internal). This normalises to ``"aug_period"`` for the simulation loop
-    and stores `effect_size` and `standard_deviation` as floats.
+    (legacy/internal). This normalises to ``"aug_period"`` for the simulation loop.
     """
     converted = []
     for policy in policies:
-        p = dict(policy)
-        if "aug_period" not in p:
-            if "period" not in p:
+        p = asdict(_Policy(**policy))
+        period = p.pop("period")
+        if p["aug_period"] is None:
+            if period is None:
                 raise ValueError("Each policy dict must contain a 'period' key.")
-            period = p.pop("period")
             # Use the first aug_period for the given period
             p["aug_period"] = endogenous_factors_info.aug_periods_from_period(period)[0]
-        p["effect_size"] = float(p["effect_size"])
-        p["standard_deviation"] = float(p["standard_deviation"])
         converted.append(p)
     return converted
 
@@ -640,7 +664,7 @@ def _draw_by_family(
             out[:, j] = np.clip(latent, lower, upper)
         elif family == int(MeasurementFamily.ORDERED_PROBIT):
             cuts = None if cutpoints is None else cutpoints[j]
-            if cuts is None:
+            if cuts is None or np.isnan(cuts).any():
                 msg = "Simulating an ordered-probit measure needs its cutpoints."
                 raise ValueError(msg)
             latent = eta[:, j] + rng.standard_normal(n_obs)

@@ -123,7 +123,7 @@ def process_data(
         # Validate the support of every submitted value, including rows that are
         # set to missing below because of missing controls.
         _generate_events_array(
-            measurements=_generate_measurements_array_np(
+            measurements=_generate_measurements_array(
                 df=df, update_info=update_info, n_obs=n_obs
             ),
             families=families,
@@ -165,7 +165,7 @@ def process_data(
     )
 
     if purpose == "estimation":
-        measurements = _generate_measurements_array_np(
+        measurements = _generate_measurements_array(
             df=df, update_info=update_info, n_obs=n_obs
         )
         if has_limited:
@@ -222,7 +222,7 @@ def pre_process_data(
     df.index.names = ["id", "period"]
     for level in [0, 1]:
         # df.index is a MultiIndex but typed as Index
-        df.index = df.index.set_levels(range(len(df.index.levels[level])), level=level)  # ty: ignore[unresolved-attribute]
+        df.index = df.index.set_levels(range(len(df.index.levels[level])), level=level)  # ty: ignore[missing-attribute]
 
     # create new index
     ids = sorted(df.index.get_level_values("id").unique())
@@ -244,8 +244,12 @@ def _get_period_data_for_endogenous_factors(
     meas += [col for m in meas for col in (interval_columns or {}).get(m, ())]
     controls = labels.controls
     observed = labels.observed_factors
+    # `_check_data` reports absent moment columns where they are needed.
     moment_cols = [
-        col for cols in labels.missing_observed_factor_moments.values() for col in cols
+        col
+        for cols in labels.missing_observed_factor_moments.values()
+        for col in cols
+        if col in df.columns
     ]
 
     # Several factor mappings may share a physical moment column, or reuse a
@@ -283,7 +287,7 @@ def _augment_data_for_endogenous_factors(
 
     """
     df = df.reset_index()
-    # Make sure datset is balanced
+    # Make sure dataset is balanced
     n_ids = df["id"].nunique()
     n_periods = df["period"].nunique()
     if n_ids * n_periods != df.shape[0]:
@@ -381,7 +385,7 @@ def _observed_factor_problems(
     """Map variables to problems with an observed factor and its fill moments.
 
     Without `moments`, any missing value is a problem. With `moments`, missing
-    values need a non-missing fill mean and a non-negative fill variance.
+    values need a finite fill mean and a finite, non-negative fill variance.
     """
     if factor not in period_data.columns:
         return {factor: "Variable is missing"}
@@ -394,9 +398,10 @@ def _observed_factor_problems(
     mean, var = (period_data.loc[missing, col] for col in moments)
     if mean.isna().any() or var.isna().any():
         return {factor: f"Variable has missings without fill moments {moments}"}
-    if (var < 0).any():
+    if not (np.isfinite(mean) & np.isfinite(var) & (var >= 0)).all():
         return {
-            factor: f"Variable has missings with negative fill variance in {moments[1]}"
+            factor: f"Variable has missings with infinite fill moments {moments} "
+            "or a negative fill variance"
         }
     return {}
 
@@ -440,17 +445,6 @@ def _get_period_measurements(
 
 
 def _generate_measurements_array(
-    df: pd.DataFrame,
-    update_info: pd.DataFrame,
-    n_obs: int,
-) -> Array:
-    return jnp.array(
-        _generate_measurements_array_np(df=df, update_info=update_info, n_obs=n_obs),
-        dtype="float32",
-    )
-
-
-def _generate_measurements_array_np(
     df: pd.DataFrame,
     update_info: pd.DataFrame,
     n_obs: int,

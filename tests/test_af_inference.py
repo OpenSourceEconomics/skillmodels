@@ -12,28 +12,101 @@ variance ignores estimation error in earlier-period nuisance parameters
 and is therefore incorrect for any t >= 1.
 """
 
+from collections.abc import Callable
+from typing import Any, NamedTuple
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
+from jax import Array
 
 from skillmodels.af.estimate import _extract_period_data, estimate_af
 from skillmodels.af.inference import (
     AFInferenceResult,
     _build_period_metas,
-    _compute_block_diagonal_sandwich,
     _free_positions_for_period,
     _period_t_per_obs_loglike_full,
+    _PeriodMeta,
     compute_af_standard_errors,
 )
-from skillmodels.af.types import AFEstimationOptions
+from skillmodels.af.likelihood import (
+    af_per_obs_loglike_initial,
+    af_per_obs_loglike_transition,
+)
+from skillmodels.af.types import AFEstimationOptions, AFEstimationResult
 from skillmodels.common.model_spec import (
     FactorSpec,
     ModelSpec,
     Normalizations,
 )
 from skillmodels.common.process_model import process_model
+
+
+class _PeriodScoreInfo(NamedTuple):
+    """Per-period score and information matrices at the optimum."""
+
+    period: int
+    free_param_locs: tuple[tuple[Any, ...], ...]
+    score_matrix: Array
+    information_matrix: Array
+
+
+def _compute_block_diagonal_sandwich(
+    _result: AFEstimationResult,
+    metas: tuple[_PeriodMeta, ...],
+) -> list[_PeriodScoreInfo]:
+    """Compute per-period score and information matrices for the bootstrap."""
+    results: list[_PeriodScoreInfo] = []
+    for meta in metas:
+        per_obs_fn = (
+            af_per_obs_loglike_initial
+            if meta.is_initial
+            else af_per_obs_loglike_transition
+        )
+        info = _block_diagonal_sandwich_single(
+            meta=meta,
+            per_obs_loglike_fn=per_obs_fn,
+        )
+        results.append(info)
+    return results
+
+
+def _block_diagonal_sandwich_single(
+    *,
+    meta: _PeriodMeta,
+    per_obs_loglike_fn: Callable[..., Array],
+) -> _PeriodScoreInfo:
+    """Compute the per-period score matrix and information matrix at theta_hat.
+
+    These feed the score bootstrap. The information matrix is the
+    Hessian of the scalar negative-mean log-likelihood; the score
+    matrix has one row per caseid and one column per free parameter.
+    """
+    positions, locs = _free_positions_for_period(meta.params_df)
+    free_positions_array = jnp.array(positions, dtype=jnp.int32)
+    flat_values = jnp.array(meta.params_df["value"].to_numpy())
+    kwargs = dict(meta.loglike_kwargs)
+
+    def per_obs_loglike_full(flat_params: Array) -> Array:
+        return per_obs_loglike_fn(flat_params, **kwargs)
+
+    def neg_mean_loglike_full(flat_params: Array) -> Array:
+        return -jnp.mean(per_obs_loglike_full(flat_params))
+
+    jac_full = jax.jacfwd(per_obs_loglike_full)(flat_values)
+    hess_full = jax.hessian(neg_mean_loglike_full)(flat_values)
+
+    score_matrix = jac_full[:, free_positions_array]
+    information_matrix = hess_full[free_positions_array][:, free_positions_array]
+
+    return _PeriodScoreInfo(
+        period=meta.period,
+        free_param_locs=tuple(locs),
+        score_matrix=score_matrix,
+        information_matrix=information_matrix,
+    )
 
 
 def _simulate_linear_data(
@@ -256,10 +329,8 @@ def test_af_inference_se_shrinks_with_sample_size() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
 # AF-F1: influence-function score bootstrap that propagates earlier-period
 # estimation uncertainty into later periods.
-# ---------------------------------------------------------------------------
 
 
 def _build_metas_for_test(fit, data, af_opts):
@@ -479,7 +550,7 @@ def test_af_fullchain_loglike_depends_on_initial_mixture_weights(
     With more than one mixture component, the period-0 posterior mixture weights
     are a (softmax) function of the initial mixture-weight parameters, and the
     full-chain influence function must carry that dependence so the cross-period
-    covariance with the mixture-weight params is non-zero (audit F9). Freezing
+    covariance with the mixture-weight params is non-zero. Freezing
     the weights at their optimum value would zero this gradient while leaving the
     likelihood value unchanged, so a faithful full-chain loglike has a non-zero
     gradient at the mixture-weight positions.

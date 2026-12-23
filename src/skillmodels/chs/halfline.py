@@ -25,11 +25,9 @@ cutpoints, or a Tobit observation known only by an interval with two finite ends
 the same update with the moments of `z = (y* - mu) / s` truncated to
 `(alpha, beta] = ((lo - mu) / s, (hi - mu) / s]`: probability
 `Z = Phi(beta) - Phi(alpha)`, `E[z]` in place of `direction * r`, and
-`d = 1 - Var[z]` (`normal_interval_terms`). An observed interval is evaluated from
-its source ends, `mu` and `s` (`source_interval_terms`), not from two separately
-rounded standardized ends, which can lose the location or the span of the interval:
-`lo - mu` can overflow, and two ends that round to the same float can enclose a
-mass that is not a narrow-density integral.
+`d = 1 - Var[z]` (`normal_interval_terms`). For an observed interval the width of
+`(alpha, beta]` is evaluated as `(hi - lo) / s`, not as `beta - alpha`: separately
+rounded standardized ends can lose the width of a narrow interval.
 
 The covariance factor is updated as the R factor of `U - b w (w'U)` with
 `b = d / (1 + c)` and `c = sqrt((sigma / s)^2 + (1 - d) w'w)`, which squares to the
@@ -47,7 +45,10 @@ import numpy as np
 import pandas as pd
 from jax import Array
 
-from skillmodels.chs.kalman_filters import reset_negligible_mixture_components
+from skillmodels.chs.kalman_filters import (
+    array_qr_jax,
+    reset_negligible_mixture_components,
+)
 from skillmodels.common.measurement_models import (
     MeasurementFamily,
     MeasurementModel,
@@ -60,7 +61,6 @@ from skillmodels.common.normal_terms import (
     LOG_SQRT_2PI,
     normal_interval_terms,
     normal_tail_terms,
-    source_interval_terms,
 )
 
 # Scan inputs that only the limited-measurement update consumes.
@@ -91,12 +91,9 @@ class LimitedUpdates:
     is_limited: np.ndarray
     """Boolean array of length n_updates; True for probit, Tobit and ordered-probit
     updates."""
-    is_unit_scale: np.ndarray
-    """Boolean array of length n_updates; True for probit and ordered-probit updates,
-    whose latent error SD is 1."""
     codes_from_values: np.ndarray
     """Boolean array of length n_updates; True if the observed value is the code
-    (probit and ordered probit)."""
+    (probit and ordered probit). The latent error SD of these updates is 1."""
     base_table: np.ndarray
     """Array of shape (n_updates, n_columns) with the fixed entries of each table."""
     cut_positions: np.ndarray
@@ -138,6 +135,9 @@ def get_limited_updates(
     base_table[:, 1] = np.where(is_tobit & np.isfinite(lowers), lowers, 0.0)
     base_table[:, 2] = np.where(is_tobit & np.isfinite(uppers), uppers, 0.0)
     cut_positions = np.full((len(families), n_columns), -1, dtype=np.int64)
+    positions = {
+        loc: i for i, loc in enumerate([] if params_index is None else params_index)
+    }
     for row, ((aug_period, var), model) in enumerate(
         zip(update_info.index, models, strict=True)
     ):
@@ -146,12 +146,11 @@ def get_limited_updates(
                 msg = "Ordered-probit updates need the params index."
                 raise ValueError(msg)
             for k in range(1, model.n_categories):
-                cut_positions[row, k] = params_index.get_loc(
+                cut_positions[row, k] = positions[
                     ("cutpoints", aug_period, var, f"cutpoint_{k}")
-                )
+                ]
     return LimitedUpdates(
         is_limited=is_limited,
-        is_unit_scale=(families == int(MeasurementFamily.PROBIT)) | is_ordered,
         codes_from_values=(families == int(MeasurementFamily.PROBIT)) | is_ordered,
         base_table=base_table,
         cut_positions=cut_positions,
@@ -227,7 +226,7 @@ def limited_update_from_loop_kwargs(
         **update_kwargs,
         thresholds=thresholds,
         has_intervals=has_intervals,
-        source_intervals="interval_bounds" in kwargs,
+        source_widths="interval_bounds" in kwargs,
     )
 
 
@@ -244,7 +243,7 @@ def kalman_update_limited(
     log_mixture_weights: Array,
     *,
     has_intervals: bool = False,
-    source_intervals: bool = False,
+    source_widths: bool = False,
 ) -> tuple[Array, Array, Array, Array, dict[str, Array]]:
     """Condition each person's Gaussian mixture on one limited measurement.
 
@@ -267,9 +266,9 @@ def kalman_update_limited(
         log_mixture_weights: Array of shape (n_obs, n_mixtures).
         has_intervals: Whether `INTERVAL` events can occur. Static; without them
             the interval moments are not evaluated.
-        source_intervals: Whether an `INTERVAL` event is evaluated from its source
-            ends, `mu` and `s` (`source_interval_terms`) instead of from the two
-            standardized ends. Static; True for models with observed intervals,
+        source_widths: Whether the standardized width of an `INTERVAL` event is
+            `(hi - lo) / s` from its ends `lo`, `hi` instead of the difference of
+            the standardized ends. Static; True for models with observed intervals,
             False keeps the fixed-threshold update unchanged.
 
     Return:
@@ -330,7 +329,7 @@ def kalman_update_limited(
             upper_end=upper_end,
             mu=mu,
             s=s,
-            source_intervals=source_intervals,
+            source_widths=source_widths,
         )
 
     _new_states = (
@@ -340,7 +339,7 @@ def kalman_update_limited(
     b = d / (1.0 + c)
     w_u = jnp.einsum("nkj,nkji->nki", w, safe_chols)
     factor = safe_chols - b[..., None, None] * w[..., :, None] * w_u[..., None, :]
-    _new_upper_chols = jnp.linalg.qr(factor)[1]
+    _new_upper_chols = array_qr_jax(factor)[1]
 
     if n_mixtures >= 2:
         weighted = loglikes_per_dist + log_mixture_weights
@@ -388,31 +387,26 @@ def _with_interval_events(
     mu: Array,
     s: Array,
     *,
-    source_intervals: bool,
+    source_widths: bool,
 ) -> tuple[Array, Array, Array, Array]:
     """Replace the update terms of `INTERVAL` observations by their interval moments.
 
     `terms` are the mean coefficient, `d`, `1 - d` and the log likelihood of each
-    observation and component. With `source_intervals`, the ends, `mu` and `s` go to
-    `source_interval_terms` as they are; otherwise the standardized ends go to
-    `normal_interval_terms`. Rows without an interval get finite placeholder
-    arguments before any arithmetic, so their discarded terms have finite values
-    and derivatives.
+    observation and component. With `source_widths`, the standardized width is
+    `(upper_end - lower_end) / s`. Only standardized widths up to 0.5 can select the
+    narrow series of `normal_interval_terms`, so spans above `s` are passed as width
+    1, which keeps the width finite for any finite ends.
     """
-    if source_intervals:
-        log_z, mean_z, contraction_z, var_z = source_interval_terms(
-            lower=jnp.where(is_interval, lower_end, -1.0),
-            upper=jnp.where(is_interval, upper_end, 1.0),
-            location=jnp.where(is_interval, mu, 0.0),
-            scale=jnp.where(is_interval, s, 1.0),
-            log_scale=jnp.where(is_interval, jnp.log(s), 0.0),
-        )
-    else:
-        lower_std = (jnp.where(is_interval, lower_end, mu - s) - mu) / s
-        upper_std = (jnp.where(is_interval, upper_end, mu + s) - mu) / s
-        log_z, mean_z, contraction_z, var_z = normal_interval_terms(
-            lower_std, upper_std
-        )
+    # Placeholder ends keep both standardized ends finite off the interval rows.
+    lower_std = (jnp.where(is_interval, lower_end, mu - s) - mu) / s
+    upper_std = (jnp.where(is_interval, upper_end, mu + s) - mu) / s
+    width = None
+    if source_widths:
+        span = upper_end - lower_end
+        width = jnp.where(is_interval & (span <= s), span, s) / s
+    log_z, mean_z, contraction_z, var_z = normal_interval_terms(
+        lower_std, upper_std, width=width
+    )
     coefficient, d, one_minus_d, loglikes = terms
     return (
         jnp.where(is_interval, mean_z, coefficient),
