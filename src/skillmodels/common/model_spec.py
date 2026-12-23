@@ -258,9 +258,9 @@ class ModelSpec:
     zero-variance fills, complete inputs, and terminal-only missing inputs remain
     supported.
 
-    For transitions that use the unscented predict step, one missing value of a factor
-    adds sigma points for all persons and periods. The approximation of the likelihood
-    then differs slightly from that of the same model with complete data.
+    The unscented predict step allocates extra sigma points for all persons
+    and periods. Only positive-variance inputs at that person and source period
+    affect the weights and spread. A zero-variance fill is a direct substitution.
     """
 
     def __init__(

@@ -15,8 +15,8 @@ from skillmodels.common.model_spec import (
 from skillmodels.common.params_index import get_params_index
 from skillmodels.common.process_model import process_model
 from skillmodels.common.simulate_data import (
-    _collapse_aug_periods_to_periods,
     _get_shock,
+    collapse_aug_periods_to_periods,
     measurements_from_states,
     simulate_dataset,
     simulate_policy_effect,
@@ -62,7 +62,7 @@ def test_measurements_from_factors() -> None:
 def test_collapse_aug_periods_to_periods_with_endogenous_factors(
     model2_with_endogenous,
 ) -> None:
-    """Test that _collapse_aug_periods_to_periods works with endogenous factors.
+    """Test that collapse_aug_periods_to_periods works with endogenous factors.
 
     This is a regression test for a bug where MeasurementType enum values were
     compared against strings in pandas queries, causing empty results.
@@ -85,7 +85,7 @@ def test_collapse_aug_periods_to_periods_with_endogenous_factors(
             records.append(record)
     aug_latent_data = pd.DataFrame(records)
 
-    result = _collapse_aug_periods_to_periods(
+    result = collapse_aug_periods_to_periods(
         df=aug_latent_data,
         factors=factors,
         aug_periods_to_periods=processed_model.labels.aug_periods_to_periods,

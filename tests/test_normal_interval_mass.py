@@ -64,6 +64,32 @@ def test_narrow_ordered_category_has_its_finite_log_mass() -> None:
     assert abs(actual - interval_reference(0.0, _WIDTH)["log_mass"]) <= 1e-10
 
 
+def test_narrow_ordered_category_survives_location_shift() -> None:
+    """Distinct cuts that round to the same endpoint after translation."""
+
+    def score(eta):
+        return measurement_loglik(
+            jnp.array(1.0),
+            eta,
+            jnp.array(1.0),
+            jnp.array(_ORDERED),
+            jnp.array(0.0),
+            jnp.array(_WIDTH),
+        )
+
+    value, slope = jax.value_and_grad(score)(jnp.array(1.0))
+    # Over this bin the change in log density and in score is at most 1e-17.
+    expected = math.log(_WIDTH) - 0.5 * (1.0 + math.log(2 * math.pi))
+    np.testing.assert_allclose(value, expected, rtol=0.0, atol=1e-10)
+    np.testing.assert_allclose(slope, -1.0, rtol=0.0, atol=1e-10)
+
+
+def test_wide_symmetric_interval_retains_both_tails() -> None:
+    expected = math.log1p(-math.erfc(9.0 / math.sqrt(2.0)))
+    value = log_normal_interval_mass(jnp.array(-9.0), jnp.array(9.0))
+    np.testing.assert_allclose(value, expected, rtol=1e-12, atol=0.0)
+
+
 def test_narrow_interval_endpoint_derivatives() -> None:
     derivative = jax.grad(log_normal_interval_mass, argnums=(0, 1))
     actual = np.asarray(derivative(jnp.array(0.0), jnp.array(_WIDTH)))
