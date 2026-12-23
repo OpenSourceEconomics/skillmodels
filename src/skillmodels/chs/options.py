@@ -79,7 +79,9 @@ class CHSEstimationOptions:
     a numerically explosive region is rejected and the radius shrinks."""
 
     estimate_ml_options: FrozenMapping[str, Any] = field(default_factory=frozendict)  # noqa: PAN002 - options of optimagic and estimagic
-    """Extra keyword arguments forwarded verbatim to `estimagic.estimate_ml`.
+    """Extra keyword arguments forwarded to `estimagic.estimate_ml`.
+
+    `logging` and `log_options` go to `optimagic.maximize`.
 
     The generic estimagic pass-through for everything beyond the optimiser
     knobs above — e.g. `logging` (an `optimagic` log-options object),

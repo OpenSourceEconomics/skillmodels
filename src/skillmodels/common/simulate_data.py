@@ -63,7 +63,9 @@ def simulate_dataset(
             `"effect_size"` and `"standard_deviation"` that is added to the value of
             the latent `"factor"` in `"period"`. It affects the measurements of that
             period and all later states. In a model with endogenous factors, a shock
-            to a state factor also affects the endogenous factors of the period.
+            to a state factor also affects the endogenous factors of the period. In a
+            model with a `correction`, a shock to the investment factor counts as an
+            unexplained part of investment, so its effect includes the kappa terms.
         seed: Random seed for reproducibility. If None, uses numpy's default random
             state.
 
@@ -281,6 +283,8 @@ def _simulate_dataset(
 
     """
     policies = policies or ()
+    # Simulations with and without a random policy have the same other shocks.
+    policy_rng = rng.spawn(1)[0]
 
     n_states = dimensions.n_latent_factors
     n_aug_periods = _get_n_simulated_aug_periods(
@@ -330,7 +334,7 @@ def _simulate_dataset(
         for policy in policies_t:
             position = labels.latent_factors.index(policy["factor"])
             latent_states[t, :, position] += _get_shock(
-                rng=rng,
+                rng=policy_rng,
                 mean=policy["effect_size"],
                 sd=policy["standard_deviation"],
                 size=n_obs,
@@ -750,7 +754,8 @@ def simulate_policy_effect(
             - "effect_size": Mean of the shock
             - "standard_deviation": Standard deviation of the shock (use 0 for
               deterministic effects)
-        seed: Random seed for reproducibility.
+        seed: Random seed for reproducibility. Both simulations use the same shocks,
+            also without a seed.
         use_anchored_states: Whether to use anchored states for comparison.
             Default True.
 
@@ -767,6 +772,10 @@ def simulate_policy_effect(
         >>> print(effect)  # Shows how much each factor changed due to policy
 
     """
+    if seed is None:
+        # Both simulations need the same shocks.
+        seed = int(np.random.default_rng().integers(2**63))
+
     # Simulate baseline (no policy)
     baseline = simulate_dataset(
         model_spec=model_spec,

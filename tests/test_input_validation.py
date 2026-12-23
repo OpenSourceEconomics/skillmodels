@@ -3,6 +3,7 @@
 import copy
 import pickle
 from collections.abc import Sequence
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -10,8 +11,8 @@ import pytest
 
 from skillmodels import (
     AFEstimationOptions,
-    AnchoringSpec,
     CHSEstimationOptions,
+    CorrectionSpec,
     FactorSpec,
     ModelSpec,
     OrderedProbitMeasurement,
@@ -59,6 +60,14 @@ def test_records_store_one_type_per_field() -> None:
     [
         (lambda: TobitMeasurement(lower=True), ModelSpecInitializationError),
         (lambda: TobitMeasurement(lower=np.float64(0)), ModelSpecInitializationError),
+        (
+            lambda: CorrectionSpec(instruments=("z",), kappa_degree=1.0),  # ty: ignore
+            ModelSpecInitializationError,
+        ),
+        (
+            lambda: CorrectionSpec(instruments=("z",), kappa_degree=np.int64(1)),  # ty: ignore
+            ModelSpecInitializationError,
+        ),
         (
             lambda: OrderedProbitMeasurement(n_categories=3.0),  # ty: ignore
             ModelSpecInitializationError,
@@ -151,14 +160,22 @@ def test_mutable_values_in_nested_containers_are_frozen() -> None:
     assert options.optimizer_options["b"]["c"] == (1,)
 
 
-def test_model_spec_restores_pickles_of_older_releases() -> None:
-    spec = ModelSpec(factors={"fac": FactorSpec(measurements=(("y1",),))})
-    state = dict(spec.__dict__)
-    state["_factors"] = state.pop("factors")
-    restored = ModelSpec.__new__(ModelSpec)
-    restored.__setstate__(frozendict(state))
-    assert restored == spec
-    assert pickle.loads(pickle.dumps(AnchoringSpec())) == AnchoringSpec()  # noqa: S301
+def test_model_spec_restores_a_pickle_of_an_older_release() -> None:
+    path = Path(__file__).parent / "regression_vault" / "model_spec_0.1.2.pkl"
+    restored = pickle.loads(path.read_bytes())  # noqa: S301
+    expected = ModelSpec(
+        factors={
+            "f": FactorSpec(
+                measurements=(("y",),),
+                normalizations=Normalizations(
+                    loadings=({"y": 1.0},), intercepts=({"y": 0.0},)
+                ),
+                transition_function="linear",
+            )
+        }
+    )
+    assert restored == expected
+    assert process_model(restored).labels == process_model(expected).labels
 
 
 @pytest.mark.parametrize("value", [2, np.float64(2.0), np.int64(2)])

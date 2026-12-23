@@ -184,7 +184,7 @@ def _fail_if_non_gaussian_measurements(model_spec: ModelSpec) -> None:
             f"{non_gaussian} are non-Gaussian (probit/Tobit). AMN's mixture-EM and "
             "minimum-distance stages recover loadings and SDs from multi-indicator "
             "cross-covariances, which assume continuous Gaussian measures. Estimate "
-            "such models with estimate_af, or translate the measures to a working "
+            "such models with estimate_chs, or translate the measures to a working "
             "linear system before seeding."
         )
         raise NotImplementedError(msg)

@@ -184,9 +184,9 @@ class ObservationEvent(enum.IntEnum):
     - `MISSING` -- the value is NaN.
     - `DENSITY` -- a continuous value: Gaussian, or Tobit strictly inside its bounds.
     - `LOWER_TAIL` -- the latent index lies below a threshold: probit `y = 0`
-      (threshold 0), Tobit `y <= lower`, or ordered probit `y = 0` (below `c_1`).
+      (threshold 0), Tobit `y = lower`, or ordered probit `y = 0` (below `c_1`).
     - `UPPER_TAIL` -- the latent index lies above a threshold: probit `y = 1`
-      (threshold 0), Tobit `y >= upper`, or ordered probit `y = K - 1` (above
+      (threshold 0), Tobit `y = upper`, or ordered probit `y = K - 1` (above
       `c_{K-1}`).
     - `INTERVAL` -- the latent index lies between two finite cutpoints: ordered
       probit `0 < y < K - 1`.
@@ -225,7 +225,7 @@ def classify_observations(
     Raises:
         ValueError: If a probit value is not 0 or 1, an ordered-probit value is not
             an integer code in `0..n_categories-1`, a limited-family value is
-            infinite, or a Tobit value is beyond a bound.
+            infinite, a Tobit value is beyond a bound, or a Tobit has no variance.
 
     """
     values = np.asarray(values, dtype=np.float64)
@@ -275,6 +275,10 @@ def classify_observations(
                 f"{upper}); found {sorted(set(values[beyond].tolist()))[:5]}. Set "
                 "censored values to the bound."
             )
+            raise ValueError(msg)
+        is_censored = (lower_tail | upper_tail).any()
+        if observed.size > 1 and not is_censored and np.ptp(observed) == 0:
+            msg = f"A Tobit measurement has only the uncensored value {observed[0]}."
             raise ValueError(msg)
     events = np.where(lower_tail, ObservationEvent.LOWER_TAIL, events)
     events = np.where(upper_tail, ObservationEvent.UPPER_TAIL, events)

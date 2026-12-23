@@ -36,6 +36,7 @@ from skillmodels.common.measurement_models import (
 )
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_model import process_model
+from skillmodels.common.selector import as_multi_index
 
 
 @entry_point(ESTIMATION_CONF)
@@ -348,6 +349,28 @@ def _align_adapter_panel(data: pd.DataFrame, n_periods: int) -> pd.DataFrame:
     return data.sort_index()
 
 
+def _fail_if_measurements_have_invalid_values(
+    data: pd.DataFrame, model_spec: ModelSpec
+) -> None:
+    """Check the values of probit and Tobit measurements in the periods of the model."""
+    for name, model in model_spec.measurement_models.items():
+        if name not in data:
+            msg = f"The data have no column for the measurement '{name}'."
+            raise ValueError(msg)
+        used = {
+            period
+            for factor in model_spec.factors.values()
+            for period, names in enumerate(factor.measurements)
+            if name in names
+        }
+        rows = data.index.get_level_values(1).isin(used)
+        # Raises an error for values that the measurement cannot have.
+        classify_observations(
+            data.loc[rows, name].to_numpy(dtype=float),
+            *resolve_measurement_family(model),
+        )
+
+
 def _validate_af_inputs(
     data: pd.DataFrame,
     model_spec: ModelSpec,
@@ -367,11 +390,7 @@ def _validate_af_inputs(
             f"AF estimation of ordered-probit measurements {ordered} is not supported."
         )
         raise NotImplementedError(msg)
-    for name, model in model_spec.measurement_models.items():
-        # Raises an error for values that the measurement cannot have.
-        classify_observations(
-            data[name].to_numpy(dtype=float), *resolve_measurement_family(model)
-        )
+    _fail_if_measurements_have_invalid_values(data, model_spec)
     missing = [
         factor
         for factor in model_spec.missing_observed_factor_moments
@@ -502,8 +521,8 @@ def _extract_equality_groups(
 
     Honours `om.EqualityConstraint` instances whose selector is built via
     `functools.partial(skillmodels.common.constraints.select_by_loc, loc=...)`.
-    The `loc` keyword carries the `pd.MultiIndex` of params that must be
-    equal — those are the equality groups returned here.
+    The `loc` keyword lists the params that must be equal — those are the
+    equality groups returned here.
     """
     if not constraints:
         return ()
@@ -515,8 +534,8 @@ def _extract_equality_groups(
         keywords = getattr(selector, "keywords", None)
         if not keywords or "loc" not in keywords:
             continue
-        loc = keywords["loc"]
-        if isinstance(loc, pd.MultiIndex) and len(loc) > 1:
+        loc = as_multi_index(keywords["loc"])
+        if loc is not None and len(loc) > 1:
             groups.append(loc)
     return tuple(groups)
 

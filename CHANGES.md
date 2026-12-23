@@ -14,12 +14,12 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   list, as optimagic requires. `register_params` stores a tuple of names.
 - Public functions take any mapping or sequence where they took only a `dict`, `list` or
   `tuple`.
-- Equality and probability constraints whose `loc` is a tuple of parameter names, and not
-  a list, now also apply to the start values and to the constraints within an AF step.
-  They were skipped without a message.
-- A selector that lists two to four parameters as a tuple of tuples selects these
-  parameters. pandas read it as one label per index level, which raised an error in
-  anchored CHS models with two to four periods.
+- Constraints whose `loc` is a list or tuple of parameter names now also apply to the
+  start values, to the constraints within an AF step, and to the checks of the
+  normalizations. All such equality constraints, and probability constraints with a
+  tuple, were skipped without a message.
+- A selector that lists parameters as a tuple of tuples selects these parameters. pandas
+  read it as one label per index level, which raised an error in anchored CHS models.
 - **Breaking:** the arrays in estimation results are read-only.
 - **Breaking:** CHS individual states for endogenous models now have one row per
   person and represented calendar period. Each factor uses its own measurement
@@ -91,13 +91,16 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - Support ordered-probit measurements (`OrderedProbitMeasurement`) in the CHS
   estimator and `simulate_dataset`, with per-period
   cutpoint parameters. Neighbouring cutpoints keep a distance of at least
-  `CHSEstimationOptions.bounds_distance`. `estimate_chs` raises an error if
+  `CHSEstimationOptions.bounds_distance` (or 1e-6, if larger). `estimate_chs` raises an error if
   the data do not determine the cutpoints of a category without observations, or the
   intercept of a probit that is constant in a period or of a Tobit with all
   observations at the same bound.
 - Tobit values that are stored in 32 bit and equal to the rounded bound are censored.
 - **Breaking:** Tobit values beyond a bound raise an error. They were censored without a
-  message. AF also refuses probit values other than 0 and 1.
+  message. A Tobit measurement with only one uncensored value in a period raises an
+  error, too. AF also refuses probit values other than 0 and 1.
+- **Breaking:** `decompose_measurement_variance` leaves out probit and Tobit measurements
+  with a warning.
 - CHS start values: free cutpoints move if fixed or tied cutpoints would put them in the
   wrong order.
 - User constraints in `estimate_chs` cannot fix the error SD of a probit or the first
@@ -108,7 +111,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - `simulate_dataset` returns missing values of (ordered) probit measurements if a
   control is missing. It returned a category.
 - `estimate_chs` maximizes with `optimagic.maximize` and then computes the inference
-  with `estimagic.estimate_ml`.
+  with `estimagic.estimate_ml`. An estimate at the bound of a `LinearConstraint` no
+  longer raises an error because of rounding.
 - `get_maximization_inputs` returns `scores`, the derivatives of the per-observation
   log-likelihoods. `estimate_chs` uses them for the standard errors in place of
   numerical derivatives. Set `estimate_ml_options={"jacobian": None}` for the latter.
@@ -136,13 +140,17 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   the effect was scaled by the coefficient of the lag. Policies in the last period are
   applied; they were ignored. An unknown factor, or a period in which the factor has no
   value, raises `SimulationCallError`.
-- If `AnchoringSpec.outcomes` lists the factors in another order than the model, each
-  factor gets the loading of its own outcome; they were interchanged.
+- `simulate_policy_effect` compares simulations with the same shocks also without a
+  `seed` and for policies with a positive `standard_deviation`.
+- **Breaking:** if `AnchoringSpec.outcomes` lists the factors in another order than the
+  model, each factor gets the loading and the constant of its own outcome. They were
+  interchanged, so the likelihood changes and such models must be estimated again. An
+  unknown factor in `outcomes` raises an error.
 - `ModelSpec.from_dict` also refuses unknown keys of factors, normalizations and
   measurement models. A misspelled key was ignored.
 - The likelihood functions accept an integer `value` column in the params and refuse
   strings and booleans.
-- Pickled `ModelSpec` objects of earlier versions can still be loaded. If they contain
+- Pickled `ModelSpec` objects of version 0.1.1 and later can still be loaded. If they contain
   NumPy scalars, build them again from Python numbers.
 - Public functions convert a Python `int` passed to a `float` parameter to a `float`,
   also inside tuples and lists, and refuse booleans for numbers (`skillmodels._beartype_conf.entry_point`). The test suite checks internal code
