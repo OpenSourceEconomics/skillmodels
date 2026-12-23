@@ -1,4 +1,4 @@
-"""Tests for Freyberger's restricted-CES primitive scale recovery (audit F2).
+"""Tests for Freyberger's restricted-CES primitive scale recovery.
 
 AMN's restricted-CES Stage 3 fits the production function in *transformed*
 (tilde) coordinates. The transformed CES (Freyberger eq prod_fn_ces_norm, psi=1)

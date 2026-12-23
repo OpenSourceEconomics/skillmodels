@@ -49,7 +49,7 @@ def _validate_ces_stage2_anchors(
 ) -> None:
     """Check the per-period CES anchors of AMN's Stage-2 transformed factors.
 
-    This is NOT a primitive Freyberger-minimal normalization check (audit F1).
+    This is NOT a primitive Freyberger-minimal normalization check.
     For the restricted CES with psi=1, Freyberger requires only ONE primitive
     scale anchor (e.g. lambda_theta,0,1=1); the later skill and investment
     loadings are then identified through the CES restrictions, so pinning one
@@ -155,7 +155,7 @@ class _Structure:
     (AMN eq. 13). The period-0 latent-factor slots, EXCEPT factors whose
     initial location is already pinned by a measurement-intercept
     normalization (those keep a free mean to avoid double-normalizing the
-    initial location -- audit F7)."""
+    initial location)."""
 
 
 def _build_structure(  # noqa: C901, PLR0912, PLR0915
@@ -209,10 +209,10 @@ def _build_structure(  # noqa: C901, PLR0912, PLR0915
     # Factors whose period-0 location is already pinned by a measurement
     # intercept normalization. For these the AMN weighted mean-zero restriction
     # must NOT also be imposed: a pinned intercept and mean-zero both anchor the
-    # same initial-location orbit direction, so applying both over-identifies it
-    # (audit F7) -- the factor mean is forced to satisfy a constraint the pinned
-    # intercept already discharges, leaving an irreducible moment residual when
-    # the true initial mean is nonzero.
+    # same initial-location orbit direction, so applying both over-identifies
+    # it: the factor mean is forced to satisfy a constraint the pinned intercept
+    # already discharges, leaving an irreducible moment residual when the true
+    # initial mean is nonzero.
     factors_with_pinned_initial_intercept: set[str] = set()
 
     # Latent-factor measurement slots.
@@ -282,7 +282,7 @@ def _build_structure(  # noqa: C901, PLR0912, PLR0915
     # tau-weighted sum-to-zero constraint -- UNLESS the factor's initial
     # location is already pinned by a measurement-intercept normalization, in
     # which case mean-zero would be a second normalization on the same orbit
-    # direction (audit F7) and the factor mean stays free instead. Observed
+    # direction and the factor mean stays free instead. Observed
     # factors / controls have free means (no normalization needed; they're
     # directly observed).
     latent_factor_names = set(processed_model.labels.latent_factors)
@@ -412,62 +412,6 @@ def _unpack(
     return sigma2, omegas, mu, lambda_mat, intercept
 
 
-def _model_implied_moments(
-    sigma2: np.ndarray,
-    omegas: np.ndarray,
-    mu: np.ndarray,
-    lambda_mat: np.ndarray,
-    intercept: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Compute (per-component mean, cov) implied by the structural params.
-
-    Returns shapes ``(K, n_aug)`` and ``(K, n_aug, n_aug)`` respectively.
-    """
-    n_components = omegas.shape[0]
-    n_aug = intercept.shape[0]
-    means = np.empty((n_components, n_aug))
-    covs = np.empty((n_components, n_aug, n_aug))
-    diag_sigma2 = np.diag(sigma2)
-    for m in range(n_components):
-        means[m] = intercept + lambda_mat @ mu[m]
-        covs[m] = lambda_mat @ omegas[m] @ lambda_mat.T + diag_sigma2
-    return means, covs
-
-
-def _objective(
-    flat: np.ndarray,
-    struct: _Structure,
-    slices: dict[str, slice],
-    *,
-    n_components: int,
-    mixture_weights: np.ndarray,
-    target_means: np.ndarray,
-    target_covs: np.ndarray,
-) -> float:
-    sigma2, omegas, mu, lam, inter = _unpack(
-        flat,
-        struct,
-        slices,
-        n_components=n_components,
-        mixture_weights=mixture_weights,
-    )
-    pred_means, pred_covs = _model_implied_moments(sigma2, omegas, mu, lam, inter)
-    diff_mean = pred_means - target_means
-    diff_cov = pred_covs - target_covs
-    # Identity-metric minimum-distance criterion (AMN 2020 step 2 default).
-    # NOTE: this is an UNWEIGHTED sum of squares over per-component means and
-    # the FULL covariance matrices. Off-diagonal covariance moments are thus
-    # implicitly weighted twice (the matrices are symmetric) and every mixture
-    # component is weighted equally irrespective of its weight tau_k. This is
-    # consistent under correct specification and full identification (the
-    # criterion is minimised at zero moment discrepancy) but is not the
-    # efficient / optimal-weighted or tau-weighted MD criterion and selects a
-    # different pseudo-true value under misspecification. A vech-packed and/or
-    # tau-/Avar-weighted variant is intentionally NOT applied here to preserve
-    # the existing estimand; it should be added as a separate opt-in weighting.
-    return float(np.sum(diff_mean**2) + np.sum(diff_cov**2))
-
-
 def _make_objective_and_grad(
     struct: _Structure,
     slices: dict[str, slice],
@@ -479,7 +423,7 @@ def _make_objective_and_grad(
 ) -> tuple[Callable[[np.ndarray], float], Callable[[np.ndarray], np.ndarray]]:
     """Build jitted (value, gradient) of the identity-metric MD criterion.
 
-    The criterion is identical to `_objective`, but written in JAX so the
+    The criterion is written in JAX so the
     optimizer receives an *exact* analytical gradient (one backward pass) rather
     than a finite-difference gradient that costs `n_params` objective
     evaluations. With a large factor-period block the parameter vector runs to
@@ -489,6 +433,17 @@ def _make_objective_and_grad(
     Every scatter target (free-entry indices, the lower-triangular Cholesky
     pattern, the baseline mean-zero constraint) is a static function of the model
     structure, so the only traced input is the flat parameter vector.
+
+    The criterion (the AMN 2020 step 2 default) is an unweighted sum of squares over
+    per-component means and the full covariance matrices. Off-diagonal covariance
+    moments are thus implicitly weighted twice (the matrices are symmetric) and every
+    mixture component is weighted equally irrespective of its weight tau_k. This is
+    consistent under correct specification and full identification (the criterion is
+    minimised at zero moment discrepancy) but is not the efficient / optimal-weighted
+    or tau-weighted MD criterion and selects a different pseudo-true value under
+    misspecification. A vech-packed and/or tau-/Avar-weighted variant is intentionally
+    not applied here to preserve the estimand; it should be added as a separate opt-in
+    weighting.
     """
     n_factor = struct.n_factor_slots
     n_aug = struct.n_aug

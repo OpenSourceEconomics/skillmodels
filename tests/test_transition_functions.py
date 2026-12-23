@@ -119,7 +119,7 @@ def test_log_ces() -> None:
 
 
 def test_where_all_but_one_gammas_are_zero() -> None:
-    """This has to be tested, becaus it leads to an underflow in the log step."""
+    """This has to be tested, because it leads to an underflow in the log step."""
     states = jnp.ones(3)
     params = jnp.array([0, 0, 1, -0.5])
     calculated = log_ces(states, params)
@@ -183,7 +183,7 @@ def test_log_ces_general() -> None:
 
 
 def test_log_ces_general_where_all_but_one_gammas_are_zero() -> None:
-    """This has to be tested, becaus it leads to an underflow in the log step."""
+    """This has to be tested, because it leads to an underflow in the log step."""
     states = jnp.ones(3)
     params = jnp.array([0, 0, 1, -0.5, -0.5, -0.5, -2])
     calculated = log_ces_general(states, params)
@@ -305,7 +305,7 @@ def test_identity_constraints_log_ces_general_is_noop() -> None:
 def test_constraints_log_ces() -> None:
     result = constraints_log_ces("fac1", ("a", "b", "c"), 0)
     assert isinstance(result, om.ProbabilityConstraint)
-    loc = result.selector.keywords["loc"]  # ty: ignore[unresolved-attribute]
+    loc = result.selector.keywords["loc"]  # ty: ignore[missing-attribute]
     assert len(loc) == 3  # gamma constraints for a, b, c (not phi)
     for entry in loc:
         assert entry[0] == "transition"

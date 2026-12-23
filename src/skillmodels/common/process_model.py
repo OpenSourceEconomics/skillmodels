@@ -438,7 +438,7 @@ def _get_transition_info(
 
     # `extract_params` preserves `__name__` via `functools.wraps`, but `ty` only
     # sees the `Callable` return type, which does not expose it.
-    function_names = [f.__name__ for f in func_list]  # ty: ignore[unresolved-attribute]
+    function_names = [f.__name__ for f in func_list]  # ty: ignore[missing-attribute]
 
     functions = {
         f"__next_{fac}__": func

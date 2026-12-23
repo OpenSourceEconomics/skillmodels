@@ -4,6 +4,37 @@ This is a record of all past skillmodels releases and what went into them in rev
 chronological order. We follow [semantic versioning](https://semver.org/) and all
 releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 
+## Unreleased
+
+- Require Python 3.15.
+- `univariate_densities` draws its figures itself: Plotly 7 removed
+  `create_distplot`, which left every figure empty with only a warning.
+- Update the tooling to the current boilerplate: new pre-commit hooks (codespell, dead
+  code, precise annotations, immutability, stale lock file on push), pixi 0.87, a fresh
+  `pixi.lock`; ty resolves imports from `tests-cpu`, and the `type-checking`
+  environment is gone.
+- Fix AMN start values and estimates of models with a control function: the transition
+  estimates of the skill factors were assigned to the wrong parameters when the
+  transition was not `linear` or a member of the `log_ces` family.
+- Pin `log_ces_general`'s exponents of the excluded instruments, which were free
+  although their shares are zero.
+- CHS integrates missing observed factors out of the likelihood: name the columns with
+  the mean and variance of each factor in `ModelSpec.missing_observed_factor_moments`.
+- **Breaking:** `split_dataset` moved from `get_maximization_inputs` to
+  `CHSEstimationOptions`, and `chs_options` is now required there and in the functions
+  that return individual states.
+- **Breaking:** `ModelSpec.from_dict` rejects unknown top-level keys.
+- **Breaking:** CHS rejects models with probit or Tobit measurements instead of treating
+  them as Gaussian.
+- **Breaking:** a non-finite likelihood or gradient raises an error. Set
+  `CHSEstimationOptions(error_handling="continue")` to let the optimizer continue.
+- `estimate_chs` accepts `lower_bounds` and `upper_bounds`, and moves the start values
+  onto linear equality constraints. Fixed parameters and equality groups stay as they
+  are; an error is raised if the bounds do not allow it.
+- Add the transition function `asymmetric_translog`: a translog whose curvature differs
+  below and above a knot in each factor.
+- Transition plots use the person-periods in which all factors are observed.
+
 ## 0.1.1
 
 - Drop the unused `jaxopt` dependency.

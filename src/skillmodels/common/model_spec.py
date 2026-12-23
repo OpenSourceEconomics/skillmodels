@@ -184,7 +184,7 @@ class FactorSpec:
 class AnchoringSpec:
     """Specification for anchoring latent factors to outcomes."""
 
-    outcomes: Mapping[str, str] = field(default_factory=dict)
+    outcomes: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     """Mapping from factor names to outcome variable names."""
     free_controls: bool = False
     """Whether control coefficients are free in anchoring equations."""
@@ -231,17 +231,18 @@ class ModelSpec:
     """Map an observed factor that may be missing to its `(mean, variance)` columns.
 
     Where the factor is missing for a person-period, the CHS filter treats it as
-    `N(mean, variance)`, independent of the latent states, with both moments read
-    from that person-period's row of the data, and integrates it out in the
-    predict step. Where the factor is observed, the moment columns are ignored.
-    An observed factor not listed here must never be missing. Only the CHS
-    likelihood (and the filtered states built on it) integrates missing values
-    out; simulation and transition plots still require complete observed
-    factors. In CHS models with endogenous factors, positive-variance missing
-    inputs in a physical period with an outgoing transition are not yet
-    supported: both half-steps would need to carry the same missing input's
-    joint posterior. Such inputs raise `NotImplementedError`; zero-variance
-    fills, complete inputs, and terminal-only missing inputs remain supported.
+    `N(mean, variance)`, independent of the latent states, with both moments read from
+    that person-period's row of the data, and integrates it out in the predict step.
+    Where the factor is observed, the moment columns are ignored. An observed factor not
+    listed here must never be missing. Only the CHS likelihood (and the filtered states
+    built on it) integrates missing values out. Transition plots use the person-periods
+    with all factors observed, and simulation requires complete observed factors. Fills
+    are independent across periods, also those of a persistent factor. In CHS models
+    with endogenous factors, positive-variance missing inputs in a physical period with
+    an outgoing transition are not yet supported: both half-steps would need to carry
+    the same missing input's joint posterior. Such inputs raise `NotImplementedError`;
+    zero-variance fills, complete inputs, and terminal-only missing inputs remain
+    supported.
     """
 
     def __init__(

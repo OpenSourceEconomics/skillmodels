@@ -1,8 +1,26 @@
-@.ai-instructions/profiles/tier-a.md @.ai-instructions/modules/jax.md
-@.ai-instructions/modules/optimagic.md @.ai-instructions/modules/pandas.md
-@.ai-instructions/modules/plotting.md
+@.ai-instructions/AGENTS.md
 
 # skillmodels
+
+## Shared standards
+
+Project tier: A (full).
+
+These files bind as much as this one. Read every matching row before your first edit,
+test or review in that area, unless its text is already in your context: Claude Code
+loads the `@` file above by itself, Codex does not. Name the files you read in your
+final report and in any handoff.
+
+| Before you work on                                      | Read in full                                 |
+| ------------------------------------------------------- | -------------------------------------------- |
+| Anything in this repository                             | `.ai-instructions/AGENTS.md`                 |
+| Equations, estimators, numerical tolerances             | `.ai-instructions/modules/math.md`           |
+| JAX arrays, `jit`/`vmap`/`grad`, precision, randomness  | `.ai-instructions/modules/jax.md`, `math.md` |
+| optimagic calls, optimizer settings, convergence claims | `.ai-instructions/modules/optimagic.md`      |
+| Type aliases, exception classes, `@beartype`            | `.ai-instructions/modules/beartype.md`       |
+| pandas code                                             | `.ai-instructions/modules/pandas.md`         |
+| Figures                                                 | `.ai-instructions/modules/plotting.md`       |
+| CUDA environments in `pyproject.toml`                   | `.ai-instructions/modules/pixi-cuda.md`      |
 
 This file provides guidance to AI coding agents when working with code in this
 repository.
@@ -101,7 +119,8 @@ simulate_dataset() → Simulate states (with optional policy effects)
 - **params_index.py**: Builds the `pd.MultiIndex` for the params DataFrame via
   `get_params_index()`.
 - **transition_functions.py**: Pre-built transition equations: `linear`, `translog`,
-  `robust_translog`, `linear_and_squares`, `log_ces`, `log_ces_general`, `constant`.
+  `robust_translog`, `asymmetric_translog`, `linear_and_squares`, `log_ces`,
+  `log_ces_general`, `constant`.
 - **decorators.py**: `register_params` decorator for custom transition functions. Tags a
   callable with `__registered_params__` so skillmodels knows its parameter names.
 - **process_data.py**: `process_data()` for internal estimation format,
@@ -210,8 +229,8 @@ These are not in `__all__` but are imported directly by application projects:
 
 ## Code Style
 
-- Require Python 3.14
-- Uses Ruff for linting (target: Python 3.14, line length: 88)
+- Require Python 3.15
+- Uses Ruff for linting (target: Python 3.15, line length: 88)
 - Google-style docstrings with imperative mood ("Return" not "Returns")
 - Use MyST syntax in docstrings (single backticks `like this`), not reStructuredText (no
   double backticks, no `:ref:`, `:func:`, etc.)

@@ -29,6 +29,7 @@ from skillmodels.amn.types import (
     MinimumDistanceResult,
     ProductionFitResult,
 )
+from skillmodels.common import transition_functions as tf
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.types import ProcessedModel
 
@@ -238,43 +239,20 @@ def _resolve_transition_callable(
     factor: str,
     processed_model: ProcessedModel,
     model_spec: ModelSpec,
+    regressor_names: list[str],
 ) -> tuple[Callable[[jnp.ndarray, jnp.ndarray], jnp.ndarray], tuple[str, ...]]:
     """Return a ``(states, params) -> scalar`` callable plus param names.
+
+    Both follow `regressor_names`, the columns of the design: it can lack factors
+    of the model, e.g. the excluded instruments of a control function.
 
     For built-in transitions this is the function imported from
     `skillmodels.common.transition_functions`; for user functions it is
     `_make_user_transition_callable(...)` applied to the raw callable on
-    the model spec. The user callable looks its positional arguments up against
-    the full `(*latent, *observed)` factor order; a factor that the simulated
-    panel does not provide is read past the end of the (narrower) design row and
-    clamped by `jax` -- a throwaway seed value the CHS MLE re-fits.
+    the model spec. A factor that the user callable takes but the design lacks is
+    read past the end of the design row and clamped by `jax` -- a throwaway seed
+    value the CHS MLE re-fits.
     """
-    from skillmodels.common import transition_functions as tf  # noqa: PLC0415
-
-    builtin_names = {
-        "linear",
-        "translog",
-        "robust_translog",
-        "asymmetric_translog",
-        "linear_and_squares",
-        "log_ces",
-        "log_ces_with_constant",
-        "log_ces_general",
-    }
-    factor_names = (
-        *processed_model.labels.latent_factors,
-        *processed_model.labels.observed_factors,
-    )
-    transition_info = processed_model.transition_info
-    if transition_info is None:
-        msg = "ProcessedModel has no transition_info; cannot run Stage 3."
-        raise ValueError(msg)
-    param_names = tuple(transition_info.param_names[factor])
-
-    if transition_name in builtin_names:
-        func = getattr(tf, transition_name)
-        return func, param_names
-
     factor_spec = model_spec.factors.get(factor)
     if factor_spec is None:
         msg = (
@@ -284,13 +262,25 @@ def _resolve_transition_callable(
         )
         raise KeyError(msg)
     raw = factor_spec.transition_function
+    if isinstance(raw, str):
+        enumerate_params = getattr(tf, f"params_{raw}")
+        return getattr(tf, raw), tuple(enumerate_params(tuple(regressor_names)))
     if not callable(raw):
         msg = (
             f"Factor '{factor}' has transition_function={raw!r} which is "
             "neither a built-in name nor a callable."
         )
         raise TypeError(msg)
-    wrapped = _make_user_transition_callable(raw, factor_names, param_names)
+
+    transition_info = processed_model.transition_info
+    if transition_info is None:
+        msg = "ProcessedModel has no transition_info; cannot run Stage 3."
+        raise ValueError(msg)
+    param_names = tuple(transition_info.param_names[factor])
+    absent = [f for f in processed_model.labels.all_factors if f not in regressor_names]
+    wrapped = _make_user_transition_callable(
+        raw, (*regressor_names, *absent), param_names
+    )
     return wrapped, param_names
 
 
@@ -509,7 +499,7 @@ def _fit_transition(
         )
 
     func, param_names = _resolve_transition_callable(
-        transition_name, factor, processed_model, model_spec
+        transition_name, factor, processed_model, model_spec, regressor_names
     )
     return _fit_generic_nls(func, param_names, y, x_design, cf=cf, fixed=fixed)
 
