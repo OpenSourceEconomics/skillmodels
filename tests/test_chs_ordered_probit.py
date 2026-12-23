@@ -27,6 +27,7 @@ from skillmodels.common.individual_states import get_individual_states_from_para
 from skillmodels.common.measurement_models import (
     OrderedProbitMeasurement,
     ProbitMeasurement,
+    TobitMeasurement,
 )
 from skillmodels.common.model_spec import FactorSpec, ModelSpec, Normalizations
 
@@ -518,3 +519,88 @@ def test_fixed_cutpoints_in_the_wrong_order_raise() -> None:
             chs_options=CHSEstimationOptions(start_params_strategy="spearman"),
             fixed_params=pd.DataFrame({"value": [1.0, 0.5]}, index=locs),
         )
+
+
+def _tie_of_cutpoints(k, n_categories):
+    """Run `estimate_chs` for one iteration with `cutpoint_k` tied across periods."""
+    return estimate_chs(
+        _model({"o1": OrderedProbitMeasurement(n_categories=n_categories)}),
+        _data(n_obs=150),
+        CHSEstimationOptions(
+            start_params_strategy="spearman",
+            optimizer_algorithm="scipy_lbfgsb",
+            optimizer_options={"stopping_maxiter": 1},
+        ),
+        constraints=[_tie(_cutpoint_locs(j)) for j in k],
+    )
+
+
+def test_optimizer_accepts_ties_of_all_lower_cutpoints() -> None:
+    for tied in ((2,), (2, 3)):
+        params = _tie_of_cutpoints(tied, 4).params["value"]
+        for k in tied:
+            assert np.ptp(params[_cutpoint_locs(k)]) == 0
+
+
+def test_a_tie_that_leaves_out_a_lower_cutpoint_names_the_rule() -> None:
+    with pytest.raises(ValueError, match="tie all lower cutpoints"):
+        _tie_of_cutpoints((3,), 4)
+
+
+def _model_and_data_with_constant(model, value):
+    data = _data(n_obs=150)
+    data["o1"] = (data["o1"] > 1).astype(float)
+    data.loc[data.index.get_level_values("period") == 1, "o1"] = value
+    return _model({"o1": model}), data
+
+
+@pytest.mark.parametrize(
+    ("model", "value", "problem"),
+    [
+        (ProbitMeasurement(), 1.0, "category 0"),
+        (OrderedProbitMeasurement(n_categories=2), 0.0, "category 1"),
+        (TobitMeasurement(lower=0.0), 0.0, "no observation above the lower bound"),
+        (TobitMeasurement(upper=1.0), 1.0, "no observation below the upper bound"),
+    ],
+)
+def test_estimate_chs_rejects_a_constant_limited_measurement(
+    model, value, problem, monkeypatch
+) -> None:
+    """The intercept of the period drifts, unless it is fixed or tied."""
+
+    def fake_maximize(**_kwargs):
+        raise StopIteration
+
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
+    spec, data = _model_and_data_with_constant(model, value)
+    options = CHSEstimationOptions(start_params_strategy="spearman")
+    with pytest.raises(ValueError, match=f"'o1', period 1: {problem}"):
+        estimate_chs(spec, data, options)
+
+    intercepts = pd.MultiIndex.from_tuples(
+        [("controls", t, "o1", "constant") for t in range(_N_PERIODS)],
+        names=["category", "aug_period", "name1", "name2"],
+    )
+    with pytest.raises(StopIteration):
+        estimate_chs(spec, data, options, constraints=[_tie(intercepts)])
+
+
+def test_estimate_chs_accepts_a_tobit_with_finite_intervals_next_to_its_bound(
+    monkeypatch,
+) -> None:
+    def fake_maximize(**_kwargs):
+        raise StopIteration
+
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
+    model = TobitMeasurement(lower=0.0, interval_columns=("lo", "hi"))
+    spec, data = _model_and_data_with_constant(model, 0.0)
+    options = CHSEstimationOptions(start_params_strategy="spearman")
+    ends = pd.DataFrame({"lo": np.nan, "hi": np.nan}, index=data.index)
+    with pytest.raises(ValueError, match="no observation above the lower bound"):
+        estimate_chs(spec, data.join(ends), options)
+
+    rows = data.index[data.index.get_level_values("period") == 1][:20]
+    data.loc[rows, "o1"] = np.nan
+    ends.loc[rows] = [0.5, 1.5]
+    with pytest.raises(StopIteration):
+        estimate_chs(spec, data.join(ends), options)

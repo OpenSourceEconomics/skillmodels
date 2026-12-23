@@ -71,18 +71,18 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   predicted state with moment-matched filtered states.
 - CHS processes the Gaussian measurements of a period before its probit and Tobit
   measurements, because only the update for the latter is an approximation. The
-  likelihood no longer depends on whether a factor lists a limited measurement first.
+  likelihood does not depend on the position of the Gaussian measurements among the
+  limited ones, but it depends on the order of the limited ones.
   The rows of the parameter index follow this order, so match saved parameters by
   index, not by position.
 - Support ordered-probit measurements (`OrderedProbitMeasurement`) in the CHS
-  estimator, the shared measurement kernel and `simulate_dataset`, with per-period
+  estimator and `simulate_dataset`, with per-period
   cutpoint parameters. Neighbouring cutpoints keep a distance of at least
   `CHSEstimationOptions.bounds_distance`. `estimate_chs` raises an error if
-  the data do not determine the cutpoints of a category without observations.
-- The shared measurement kernel evaluates the log probability of an ordered-probit
-  category with `skillmodels.common.normal_terms.log_normal_interval_mass`, which keeps
-  the finite mass and derivatives of arbitrarily narrow categories, also if the
-  latent index is far from the cutpoints.
+  the data do not determine the cutpoints of a category without observations, or the
+  intercept of a probit that is constant in a period or of a Tobit with all
+  observations at the same bound.
+- Tobit values that are stored in 32 bit and equal to the rounded bound are censored.
 - CHS start values: free cutpoints move if fixed or tied cutpoints would put them in the
   wrong order.
 - User constraints in `estimate_chs` cannot fix the error SD of a probit or the first
@@ -90,7 +90,12 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - CHS scores anchoring outcomes after all measurements of a period, also after limited
   ones. If `AnchoringSpec.outcomes` lists the factors in another order than the model,
   each factor gets the loading of its own outcome; they were interchanged.
-- Fix an error in anchored CHS models with two to four periods.
+- A selector that lists two to four parameters as a tuple of tuples selects these
+  parameters. pandas read it as one label per index level, which raised an error in
+  anchored CHS models with two to four periods.
+- `estimate_chs` maximizes with `optimagic.maximize` and then computes the inference
+  with `estimagic.estimate_ml`.
+- `simulate_dataset` also returns the simulated measurements (`"aug_observed_data"`).
 - `simulate_dataset` returns missing values of (ordered) probit measurements if a
   control is missing. It returned a category.
 - `TobitMeasurement(interval_columns=(lo, hi))` observes a person either exactly or
@@ -134,6 +139,10 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - Public functions convert a Python `int` passed to a `float` parameter to a `float`,
   also inside tuples and lists, and refuse booleans for numbers (`skillmodels._beartype_conf.entry_point`). The test suite checks internal code
   without the numeric tower, so internal code receives exactly the annotated type.
+- Errors about invalid values of limited measurements name the measurement and the
+  period.
+- CHS start values of models with limited measurements: a period without any observation
+  of a measurement is treated like a period in which it is constant.
 
 ## 0.1.1
 

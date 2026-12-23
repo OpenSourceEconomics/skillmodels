@@ -9,6 +9,7 @@ and an interior value next to a bound into a censoring mass.
 
 import math
 
+import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
@@ -19,6 +20,7 @@ from skillmodels.common.measurement_models import (
     ProbitMeasurement,
     TobitMeasurement,
     classify_observations,
+    measurement_loglik,
 )
 from skillmodels.common.model_spec import FactorSpec, ModelSpec, Normalizations
 from skillmodels.common.process_data import process_data
@@ -64,6 +66,27 @@ def test_gaussian_values_are_densities_and_nan_is_missing() -> None:
 )
 def test_tobit_events_use_exact_float64_bounds(value, lower, upper, expected) -> None:
     assert _classify([value], MeasurementFamily.TOBIT, lower, upper) == [expected]
+
+
+@pytest.mark.parametrize("bound", [0.3, 0.1, 0.7, -1.3])
+def test_tobit_values_stored_in_32_bit_are_censored_at_their_bound(bound) -> None:
+    stored = float(np.float32(bound))
+    assert stored != bound
+    for lower, upper, event in (
+        (bound, _INF, E.LOWER_TAIL),
+        (-_INF, bound, E.UPPER_TAIL),
+    ):
+        assert _classify([stored], MeasurementFamily.TOBIT, lower, upper) == [event]
+        kernel = [
+            measurement_loglik(
+                *(jnp.array(x) for x in (y, 0.2, 0.9)),
+                jnp.array(int(MeasurementFamily.TOBIT)),
+                jnp.array(lower),
+                jnp.array(upper),
+            )
+            for y in (stored, bound)
+        ]
+        assert kernel[0] == kernel[1]
 
 
 def test_tobit_follows_the_shared_kernel_outside_the_bounds() -> None:
@@ -167,3 +190,21 @@ def test_process_data_rejects_invalid_probit_values() -> None:
     model = _model({"y2": ProbitMeasurement()})
     with pytest.raises(ValueError, match="probit"):
         _process(model, _data([0.0, 1.0, 0.5], [0.1, 0.2, 0.3]))
+
+
+def test_invalid_values_are_reported_with_measurement_and_period() -> None:
+    model = process_model(_model({"y2": ProbitMeasurement()}))
+    data = pd.DataFrame(
+        {name: [0.0, 0.0, 1.0, 1.0, 0.0, 1.0] for name in ("y1", "y2", "y3")},
+        index=pd.MultiIndex.from_product([range(3), range(2)], names=["id", "period"]),
+    )
+    data.loc[(1, 1), "y2"] = 2.0
+    with pytest.raises(ValueError, match=r"'y2', period 1: A probit .* found \[2.0\]"):
+        process_data(
+            df=data,
+            has_endogenous_factors=False,
+            labels=model.labels,
+            update_info=model.update_info,
+            anchoring_info=model.anchoring,
+            measurement_models={"y2": ProbitMeasurement()},
+        )

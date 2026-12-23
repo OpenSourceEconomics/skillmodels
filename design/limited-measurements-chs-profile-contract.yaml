@@ -22,7 +22,7 @@ metric_definitions:
     central and far-tail intervals
   shared_interval_mass_error: >-
     absolute error of log(Phi(b) - Phi(a)) and relative error of its derivatives
-    with respect to a and b in the shared measurement kernel, against a 220-digit
+    with respect to a and b in `normal_interval_terms`, against a 220-digit
     decimal integral at the exact binary64 ends, for every representable interval
     with finite ends of absolute value at most 12 (widths down to 1e-17,
     reflections and translations)
