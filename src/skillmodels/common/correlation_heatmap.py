@@ -4,18 +4,17 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from beartype import beartype
 from numpy.typing import NDArray
 from plotly import graph_objects as go
 
-from skillmodels._beartype_conf import DIAGNOSTICS_CONF
+from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_data import pre_process_data
 from skillmodels.common.process_model import process_model
 from skillmodels.common.types import ProcessedModel
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def plot_correlation_heatmap(
     corr: pd.DataFrame,
     heatmap_kwargs: dict[str, Any] | None = None,
@@ -33,9 +32,9 @@ def plot_correlation_heatmap(
     annotate: bool = True,
     annotation_fontsize: int = 13,
     annotation_text_color: str = "black",
-    annotation_text_angle: float = 0,
+    annotation_text_angle: float = 0.0,
     axes_tick_fontsize: tuple[int, int] = (12, 12),
-    axes_tick_label_angle: tuple[float, float] = (90, 0),
+    axes_tick_label_angle: tuple[float, float] = (90.0, 0.0),
     axes_tick_label_color: tuple[str, str] = ("black", "black"),
 ) -> go.Figure:
     """Plot correlation heatmaps for factor measurements.
@@ -135,12 +134,12 @@ def plot_correlation_heatmap(
     return fig
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def get_measurements_corr(
     data: pd.DataFrame,
     model_spec: ModelSpec,
     factors: list[str] | tuple[str, ...] | str | None,
-    periods: float | list[int] | None,
+    periods: int | list[int] | None,
 ) -> pd.DataFrame:
     """Get data frame with measurement correlations.
 
@@ -179,12 +178,12 @@ def get_measurements_corr(
     return df.corr()
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def get_quasi_scores_corr(
     data: pd.DataFrame,
     model_spec: ModelSpec,
     factors: list[str] | tuple[str, ...] | str | None,
-    periods: float | list[int] | None,
+    periods: int | list[int] | None,
 ) -> pd.DataFrame:
     """Get data frame with correlations of factor scores.
 
@@ -226,13 +225,13 @@ def get_quasi_scores_corr(
     return df.corr()
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def get_scores_corr(
     data: pd.DataFrame,
     params: pd.DataFrame,
     model_spec: ModelSpec,
     factors: list[str] | tuple[str, ...] | str | None,
-    periods: float | list[int] | None,
+    periods: int | list[int] | None,
 ) -> pd.DataFrame:
     """Get data frame with correlations of factor scores.
 
@@ -824,7 +823,7 @@ def _process_factors(
 
 
 def _process_periods(
-    periods: float | list[int] | None,
+    periods: int | list[int] | None,
     model: ProcessedModel,
 ) -> list[int]:
     """Process periods to get a list."""

@@ -9,45 +9,17 @@ from typing import Any, NewType, cast
 
 import pandas as pd
 from jax import Array
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
-from skillmodels._beartype_conf import MODEL_SPEC_CONF, beartype_init
-
-
-def _make_immutable(value: Any) -> Any:  # noqa: ANN401
-    """Recursively convert a value to its immutable equivalent."""
-    if isinstance(value, (MappingProxyType, tuple, frozenset)):
-        return value
-    if isinstance(value, Mapping):
-        return MappingProxyType({k: _make_immutable(v) for k, v in value.items()})
-    if isinstance(value, set):
-        return frozenset(_make_immutable(v) for v in value)
-    if isinstance(value, list):
-        return tuple(_make_immutable(v) for v in value)
-    return value
-
-
-def ensure_containers_are_immutable[K, V](
-    value: Mapping[K, V],
-) -> MappingProxyType[K, V]:
-    """Recursively convert mutable containers to immutable equivalents.
-
-    Conversions:
-        - dict/Mapping -> MappingProxyType
-        - list -> tuple
-        - set -> frozenset
-
-    Values that are already immutable (MappingProxyType, tuple, frozenset) are
-    returned as-is.
-
-    Args:
-        value: Any Mapping to convert.
-
-    Returns:
-        A MappingProxyType with all nested containers converted to their
-        immutable equivalents.
-
-    """
-    return cast("MappingProxyType[K, V]", _make_immutable(value))
+from skillmodels._input_validation import (
+    STRICT_CONFIG,
+    ConfigFloat,
+    FrozenMapping,
+    Tuple,
+    ensure_containers_are_immutable,
+    translate_validation_errors,
+)
+from skillmodels.exceptions import ModelSpecInitializationError
 
 
 def _to_plain(value: Any) -> Any:  # noqa: ANN401
@@ -153,7 +125,7 @@ class Labels:
     """Map each augmented stage to its original stage."""
     transition_names: tuple[str, ...] = ()
     """Names of the transition functions per factor."""
-    missing_observed_factor_moments: MappingProxyType[str, tuple[str, str]] = field(
+    missing_observed_factor_moments: Mapping[str, tuple[str, str]] = field(
         default_factory=lambda: MappingProxyType({})
     )
     """Map an observed factor that may be missing to its `(mean, variance)` data
@@ -312,29 +284,17 @@ class EndogenousFactorsInfo:
     a `correction`."""
 
 
-@beartype_init(MODEL_SPEC_CONF)
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG)
 class Normalizations:
     """Normalizations for factor identification."""
 
-    loadings: tuple[Mapping[str, float], ...]
+    loadings: Tuple[FrozenMapping[str, ConfigFloat]]
     """Per-period loading normalizations. Each element maps variable name to
     fixed value."""
-    intercepts: tuple[Mapping[str, float], ...]
+    intercepts: Tuple[FrozenMapping[str, ConfigFloat]]
     """Per-period intercept normalizations. Each element maps variable name to
     fixed value."""
-
-    def __post_init__(self) -> None:  # noqa: D105
-        object.__setattr__(
-            self,
-            "loadings",
-            tuple(ensure_containers_are_immutable(m) for m in self.loadings),
-        )
-        object.__setattr__(
-            self,
-            "intercepts",
-            tuple(ensure_containers_are_immutable(m) for m in self.intercepts),
-        )
 
 
 @dataclass(frozen=True)

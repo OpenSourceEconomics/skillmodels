@@ -22,7 +22,6 @@ The three families:
 import enum
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -30,19 +29,30 @@ import numpy as np
 from jax import Array
 from jax.scipy.special import log_ndtr
 from jax.scipy.stats import norm
+from pydantic.dataclasses import dataclass
+
+from skillmodels._input_validation import (
+    STRICT_CONFIG,
+    ConfigFloat,
+    translate_validation_errors,
+)
+from skillmodels.exceptions import ModelSpecInitializationError
 
 
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class GaussianMeasurement:
     """Continuous measure with a free normal measurement-error SD (the default)."""
 
 
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class ProbitMeasurement:
     """Binary 0/1 measure with a standard-normal latent error (scale fixed to 1)."""
 
 
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class TobitMeasurement:
     """Censored-normal measure (not truncated, selected, or zero-inflated).
 
@@ -51,9 +61,9 @@ class TobitMeasurement:
     censored (tail mass); interior observations use the normal density.
     """
 
-    lower: float | None = 0.0
+    lower: ConfigFloat | None = 0.0
     """Lower censoring bound, or `None` for no lower censoring."""
-    upper: float | None = None
+    upper: ConfigFloat | None = None
     """Upper censoring bound, or `None` for no upper censoring."""
 
     def __post_init__(self) -> None:  # noqa: D105
@@ -100,8 +110,8 @@ def resolve_measurement_family(
     if isinstance(model, ProbitMeasurement):
         return MeasurementFamily.PROBIT, -math.inf, math.inf
     if isinstance(model, TobitMeasurement):
-        lower = -math.inf if model.lower is None else float(model.lower)
-        upper = math.inf if model.upper is None else float(model.upper)
+        lower = -math.inf if model.lower is None else model.lower
+        upper = math.inf if model.upper is None else model.upper
         return MeasurementFamily.TOBIT, lower, upper
     return MeasurementFamily.GAUSSIAN, -math.inf, math.inf
 

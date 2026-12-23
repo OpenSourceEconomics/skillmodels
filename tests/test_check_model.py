@@ -90,23 +90,13 @@ def test_invalid_anchoring_free_controls_type() -> None:
     assert any("free_controls" in msg for msg in result)
 
 
-def test_invalid_measurements_not_tuples() -> None:
-    """Bad measurements shape is caught at the FactorSpec beartype perimeter.
-
-    Pre-beartype, the spec built and the model-check aggregator
-    surfaced a soft error message. Now the construction itself
-    raises `ModelSpecInitializationError`. The soft-check arm of
-    `_check_measurements` is dead code (kept only for non-type
-    issues that beartype can't see).
-    """
-    from skillmodels.exceptions import ModelSpecInitializationError  # noqa: PLC0415
-
-    with pytest.raises(ModelSpecInitializationError, match="measurements"):
-        FactorSpec(measurements=(["y1", "y2"],))  # ty: ignore[invalid-argument-type]
+def test_measurements_given_as_lists_are_stored_as_tuples() -> None:
+    spec = FactorSpec(measurements=[["y1", "y2"]])  # ty: ignore[invalid-argument-type]
+    assert spec.measurements == (("y1", "y2"),)
 
 
 def test_invalid_measurement_type() -> None:
-    """Bad measurement element type fails at `FactorSpec.__init__` (beartype)."""
+    """Bad measurement element type fails at `FactorSpec` construction."""
     from skillmodels.exceptions import ModelSpecInitializationError  # noqa: PLC0415
 
     with pytest.raises(ModelSpecInitializationError, match="measurements"):

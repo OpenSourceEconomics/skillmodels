@@ -1,7 +1,8 @@
 """Project-specific exception types raised by skillmodels' user-facing API.
 
 The beartype decorators applied at the public entry points
-(`skillmodels._beartype_conf`) route parameter-type violations through
+(`skillmodels._beartype_conf`) and the Pydantic validation of the configuration
+records (`skillmodels._input_validation`) route parameter-type violations through
 one of the classes defined here, so callers can write narrowly-scoped
 `except` clauses against a stable skillmodels-specific hierarchy
 instead of catching the framework-supplied `BeartypeCallHintParamViolation`.
@@ -18,8 +19,8 @@ class SkillmodelsInputError(TypeError):
 class ModelSpecInitializationError(SkillmodelsInputError):
     """Bad argument to a model-spec dataclass.
 
-    Raised on construction of `ModelSpec`, `FactorSpec`,
-    `AnchoringSpec`, or `Normalizations`.
+    Raised on construction of `ModelSpec`, `FactorSpec`, `CorrectionSpec`,
+    `AnchoringSpec`, `Normalizations`, or a measurement model.
     """
 
 

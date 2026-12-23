@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 from sklearn.mixture import GaussianMixture
 
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.amn.missing_data_em import fit_gaussian_mixture_missing
 from skillmodels.amn.types import AugmentedMeasureLayout, MixtureFitResult
 from skillmodels.common.types import ProcessedModel
@@ -36,6 +37,7 @@ class InsufficientCompleteCasesError(ValueError):
     """
 
 
+@entry_point(ESTIMATION_CONF)
 def build_augmented_measure_layout(
     processed_model: ProcessedModel,
 ) -> AugmentedMeasureLayout:
@@ -151,6 +153,7 @@ def _fill_controls(
             out[mask, slot] = col[mask]
 
 
+@entry_point(ESTIMATION_CONF)
 def build_augmented_measure_matrix(
     data: pd.DataFrame,
     processed_model: ProcessedModel,
@@ -265,6 +268,7 @@ def _fit_complete_case(
     )
 
 
+@entry_point(ESTIMATION_CONF)
 def fit_mixture_em(
     augmented: np.ndarray,
     *,

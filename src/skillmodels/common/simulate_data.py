@@ -2,15 +2,22 @@
 
 import warnings
 from collections.abc import Mapping
+from dataclasses import asdict
 
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
-from beartype import beartype
 from jax import Array
 from numpy.typing import NDArray
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
-from skillmodels._beartype_conf import SIMULATION_CONF
+from skillmodels._beartype_conf import SIMULATION_CONF, entry_point
+from skillmodels._input_validation import (
+    STRICT_CONFIG,
+    ConfigFloat,
+    ExactInt,
+    translate_validation_errors,
+)
 from skillmodels.common.anchoring import anchor_states_df
 from skillmodels.common.measurement_models import (
     MeasurementFamily,
@@ -31,9 +38,10 @@ from skillmodels.common.types import (
     ParsedParams,
     TransitionInfo,
 )
+from skillmodels.exceptions import SimulationCallError
 
 
-@beartype(conf=SIMULATION_CONF)
+@entry_point(SIMULATION_CONF)
 def simulate_dataset(
     model_spec: ModelSpec,
     params: pd.DataFrame,
@@ -125,7 +133,7 @@ def simulate_dataset(
     if n_obs is None:
         raise ValueError("n_obs must be set by either data or argument")
     states, covs, log_weights, parsed_params = parse_params(
-        params=jnp.array(params["value"].to_numpy()),
+        params=jnp.array(params["value"].to_numpy(dtype=float)),
         parsing_info=parsing_info,
         dimensions=processed_model.dimensions,
         labels=processed_model.labels,
@@ -426,28 +434,45 @@ def collapse_aug_periods_to_periods(
     )
 
 
+@translate_validation_errors(SimulationCallError)
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG)
+class _Policy:
+    """One entry of the `policies` argument."""
+
+    factor: str
+    effect_size: ConfigFloat
+    standard_deviation: ConfigFloat
+    period: ExactInt | None = None
+    aug_period: ExactInt | None = None
+
+
 def _convert_policy_periods(
     policies: list[dict],
     endogenous_factors_info: EndogenousFactorsInfo,
 ) -> list[dict]:
-    """Convert ``"period"`` keys in policy dicts to ``"aug_period"``.
+    """Validate policies and convert their `"period"` to `"aug_period"`.
 
-    Policies may specify either ``"period"`` (public API) or ``"aug_period"``
-    (legacy/internal). This normalises to ``"aug_period"`` for the simulation loop.
+    Policies may specify either `"period"` (public API) or `"aug_period"`
+    (legacy/internal). This normalises to `"aug_period"` for the simulation loop.
     """
     converted = []
     for policy in policies:
-        if "aug_period" in policy:
-            converted.append(policy)
-        elif "period" in policy:
-            p = dict(policy)
-            period = p.pop("period")
-            aug_periods = endogenous_factors_info.aug_periods_from_period(period)
+        # NumPy scalars are the usual result of computing an effect size from data
+        p = asdict(
+            _Policy(
+                **{
+                    key: value.item() if isinstance(value, np.generic) else value
+                    for key, value in policy.items()
+                }
+            )
+        )
+        period = p.pop("period")
+        if p["aug_period"] is None:
+            if period is None:
+                raise ValueError("Each policy dict must contain a 'period' key.")
             # Use the first aug_period for the given period
-            p["aug_period"] = aug_periods[0]
-            converted.append(p)
-        else:
-            raise ValueError("Each policy dict must contain a 'period' key.")
+            p["aug_period"] = endogenous_factors_info.aug_periods_from_period(period)[0]
+        converted.append(p)
     return converted
 
 
@@ -614,7 +639,7 @@ def _draw_by_family(
     return out
 
 
-@beartype(conf=SIMULATION_CONF)
+@entry_point(SIMULATION_CONF)
 def simulate_policy_effect(
     model_spec: ModelSpec,
     params: pd.DataFrame,
