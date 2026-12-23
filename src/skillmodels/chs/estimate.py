@@ -1,15 +1,14 @@
 """One-call driver for the CHS Kalman-MLE estimator.
 
-`estimate_chs` is a thin wrapper over `get_maximization_inputs` +
-`estimagic.estimate_ml`, giving CHS the same `estimate_*(model_spec, data,
-options, ...) -> ...EstimationResult` surface as `estimate_af` and
-`estimate_amn`. Running through `estimate_ml` (rather than a bare
-`optimagic.maximize`) means the returned result carries full ML inference —
-standard errors, covariances, summaries — so callers that need inference can
-adopt `estimate_chs` instead of hand-rolling `estimate_ml` on top of the
-inputs. `get_maximization_inputs` stays public as the power-user escape
-hatch for callers who want to drive the optimiser themselves.
+`estimate_chs` is a thin wrapper over `get_maximization_inputs`,
+`optimagic.maximize` and `estimagic.estimate_ml`, giving CHS the same
+`estimate_*(model_spec, data, options, ...) -> ...EstimationResult` surface as
+`estimate_af` and `estimate_amn`. The result carries full ML inference: standard
+errors, covariances, summaries. `get_maximization_inputs` stays public as the
+power-user escape hatch for callers who want to drive the optimiser themselves.
 """
+
+import dataclasses
 
 import numpy as np
 import optimagic as om
@@ -153,13 +152,6 @@ def estimate_chs(
     start = reconcile_start_to_equality(start, all_constraints)
     start = project_start_to_linear_equalities(start, all_constraints)
 
-    optimize_options = {
-        "algorithm": options.optimizer_algorithm,
-        "algo_options": to_plain_dict(options.optimizer_options) or None,
-        "fun_and_jac": max_inputs["loglike_and_gradient"],
-        "error_handling": options.error_handling,
-    }
-
     # Default to OPG/jacobian-based inference (`hessian=False`): the numerical
     # Hessian costs O(n_params**2) Kalman passes and is prohibitive on real
     # models. Overridable via `options.estimate_ml_options`.
@@ -168,24 +160,56 @@ def estimate_chs(
         **to_plain_dict(options.estimate_ml_options),
     }
 
+    bounds = om.Bounds(lower=start["lower_bound"], upper=start["upper_bound"])
+
+    optimize_result = om.maximize(
+        fun=om.mark.likelihood(max_inputs["loglikeobs"]),
+        fun_and_jac=max_inputs["loglike_and_gradient"],
+        params=start[["value"]],
+        algorithm=options.optimizer_algorithm,
+        algo_options=to_plain_dict(options.optimizer_options) or None,
+        bounds=bounds,
+        constraints=all_constraints,
+        error_handling=options.error_handling,
+        logging=estimate_ml_kwargs.pop("logging", None),
+    )
     res = estimate_ml(
         loglike=max_inputs["loglikeobs"],
-        params=start[["value"]],
-        optimize_options=optimize_options,
-        bounds=om.Bounds(lower=start["lower_bound"], upper=start["upper_bound"]),
-        constraints=all_constraints,
+        params=optimize_result.params,
+        optimize_options=False,
+        bounds=bounds,
+        constraints=[_allow_rounding_error(c) for c in all_constraints],
         **estimate_ml_kwargs,
     )
+    res = dataclasses.replace(res, _optimize_result=optimize_result)
 
     loglikelihood = float(max_inputs["loglike"](res.params))
 
     return CHSEstimationResult(
         model_spec=model_spec,
         params=res.params,
-        success=bool(res.optimize_result.success),
+        success=bool(optimize_result.success),
         loglikelihood=loglikelihood,
-        optimize_result=res.optimize_result,
+        optimize_result=optimize_result,
         likelihood_result=res,
+    )
+
+
+def _allow_rounding_error(
+    constraint: om.constraints.Constraint,
+) -> om.constraints.Constraint:
+    """Loosen the bounds of a linear constraint by more than the rounding error.
+
+    estimagic checks the constraints at the estimates without a tolerance. Without
+    this, an estimate at such a bound raises an error after the optimization.
+    """
+    if not isinstance(constraint, om.LinearConstraint):
+        return constraint
+    lower, upper = constraint.lower_bound, constraint.upper_bound
+    return dataclasses.replace(
+        constraint,
+        lower_bound=None if lower is None else lower - 1e-8 * max(1.0, abs(lower)),
+        upper_bound=None if upper is None else upper + 1e-8 * max(1.0, abs(upper)),
     )
 
 

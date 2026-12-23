@@ -17,6 +17,7 @@ import pytest
 from scipy.special import ndtr
 from test_chs_limited_measurements import _N_PERIODS, _TRUE, _shifted
 
+from skillmodels.chs.estimate import estimate_chs
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.common.individual_states import get_individual_states_from_params
@@ -275,3 +276,22 @@ def test_spearman_start_values_give_a_finite_likelihood() -> None:
     value, grad = inputs["loglike_and_gradient"](inputs["params_template"])
     assert np.isfinite(value)
     assert np.isfinite(grad).all()
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_estimate_chs_returns_fit_with_cutpoints_at_their_minimum_distance(seed):
+    """A distance that rounding puts just below its bound does not lose the fit."""
+    result = estimate_chs(
+        _model(_ORDERED),
+        _data(cuts=((0.0, 0.8, 0.9),) * _N_PERIODS, n_obs=150, seed=seed),
+        CHSEstimationOptions(
+            start_params_strategy="spearman",
+            optimizer_algorithm="scipy_lbfgsb",
+            bounds_distance=0.3,
+        ),
+    )
+
+    cuts = result.params["value"].loc["cutpoints"].unstack().to_numpy()  # noqa: PD010
+    assert np.diff(cuts, axis=1).min() == pytest.approx(0.3)
+    assert result.success
+    assert result.optimize_result is result.likelihood_result.optimize_result
