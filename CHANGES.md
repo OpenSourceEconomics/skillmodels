@@ -31,8 +31,6 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - `estimate_chs` accepts `lower_bounds` and `upper_bounds`, and moves the start values
   onto linear equality constraints. Fixed parameters and equality groups stay as they
   are; an error is raised if the bounds do not allow it.
-- Add the transition function `asymmetric_translog`: a translog whose curvature differs
-  below and above a knot in each factor.
 - Transition plots use the person-periods in which all factors are observed.
 
 ## 0.1.1

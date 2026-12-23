@@ -120,14 +120,13 @@ factors (skill + investment) so observed factors such as income do not leak in a
 production coefficients.
 
 The general-library transitions (`linear`, `translog`, `robust_translog`,
-`asymmetric_translog`, `linear_and_squares`, `log_ces`, `log_ces_with_constant`,
-`log_ces_general`) enumerate parameters over *all* factors, including observed ones.
-Using one of these for a (non-endogenous) production factor while observed factors are
-present makes income enter the production function with its own free coefficients, which
-changes the AF estimand (income should affect skills only through the investment
-equation). `validate_af_model` emits a `UserWarning` in that case; either switch to
-`translog_af` / `log_ces_af`, or pin every observed-factor transition coefficient to 0
-via `fixed_params`.
+`linear_and_squares`, `log_ces`, `log_ces_with_constant`, `log_ces_general`) enumerate
+parameters over *all* factors, including observed ones. Using one of these for a
+(non-endogenous) production factor while observed factors are present makes income enter
+the production function with its own free coefficients, which changes the AF estimand
+(income should affect skills only through the investment equation). `validate_af_model`
+emits a `UserWarning` in that case; either switch to `translog_af` / `log_ces_af`, or
+pin every observed-factor transition coefficient to 0 via `fixed_params`.
 
 ## Anchoring and endogenous factors
 
