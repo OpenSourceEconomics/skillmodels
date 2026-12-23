@@ -358,10 +358,13 @@ def _with_interval_events(
     `terms` are the mean coefficient, `d`, `1 - d` and the log likelihood of each
     observation and component.
     """
-    # Placeholder ends keep both standardized ends finite off the interval rows.
-    lower_std = (jnp.where(is_interval, lower_end, mu - s) - mu) / s
-    upper_std = (jnp.where(is_interval, upper_end, mu + s) - mu) / s
-    log_z, mean_z, contraction_z, var_z = normal_interval_terms(lower_std, upper_std)
+    # Give inactive lanes a fixed interval independent of the latent index.
+    log_z, mean_z, contraction_z, var_z = normal_interval_terms(
+        jnp.where(is_interval, lower_end, -1.0),
+        jnp.where(is_interval, upper_end, 1.0),
+        loc=jnp.where(is_interval, mu, 0.0),
+        scale=jnp.where(is_interval, s, 1.0),
+    )
     coefficient, d, one_minus_d, loglikes = terms
     return (
         jnp.where(is_interval, mean_z, coefficient),

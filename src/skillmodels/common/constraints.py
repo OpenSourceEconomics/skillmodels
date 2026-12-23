@@ -4,11 +4,13 @@ import functools
 import itertools
 import warnings
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import optimagic as om
 import pandas as pd
+from scipy import optimize, sparse
 
 import skillmodels.common.transition_functions as t_f_module
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
@@ -17,7 +19,11 @@ from skillmodels.common.measurement_models import (
     OrderedProbitMeasurement,
     ProbitMeasurement,
 )
-from skillmodels.common.selector import align_index_names, select_by_loc
+from skillmodels.common.selector import (
+    align_index_names,
+    as_row_keys,
+    select_by_loc,
+)
 from skillmodels.common.types import (
     Anchoring,
     ControlFunctionInfo,
@@ -387,25 +393,142 @@ def _tied_positions(
     return []
 
 
-def get_fixed_and_tied_positions(
-    params: pd.DataFrame, constraints: Iterable[om.constraints.Constraint]
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return which rows of `params` are fixed, and the group of tied rows of each.
+@dataclass(frozen=True)
+class LinearRestriction:
+    """The restriction `lower <= weights @ values[positions] <= upper`."""
 
-    Rows with the same group number are linked by equality constraints or by linear
-    constraints with a `value`.
+    positions: np.ndarray
+    """Row positions in the params DataFrame."""
+    weights: np.ndarray
+    """One weight for each position."""
+    lower: float
+    """Lower limit, `-inf` if there is none."""
+    upper: float
+    """Upper limit, equal to `lower` for an equation."""
+    is_cutpoint_distance: bool = False
+    """Whether this is only the smallest distance between two cutpoints."""
+
+
+def get_linear_restrictions(
+    params: pd.DataFrame, constraints: Iterable[om.constraints.Constraint]
+) -> list[LinearRestriction]:
+    """Return fixed values, ties and linear constraints as linear restrictions.
+
+    A `om.FixedConstraint` without a value holds the parameter at its value in
+    `params`. Constraints of other types are left out.
     """
-    is_fixed = np.zeros(len(params), dtype=bool)
-    group = np.arange(len(params))
+    out = []
     for c in constraints:
         if isinstance(c, om.FixedConstraint):
-            is_fixed[_selected_positions(c.selector, params)] = True
-        ties = _tied_positions(c, params)
-        if isinstance(c, om.LinearConstraint) and c.value is not None:
-            ties = [tuple(_selected_positions(c.selector, params).tolist())]
-        for tie in ties:
-            group[np.isin(group, group[list(tie)])] = group[tie[0]]
-    return is_fixed, group
+            selected = _selected_positions(c.selector, params)
+            value = getattr(c, "value", None)
+            values = (
+                params["value"].to_numpy(dtype=float)[selected]
+                if value is None
+                else np.full(len(selected), float(value))
+            )
+            out += [
+                LinearRestriction(np.array([i]), np.ones(1), v, v)
+                for i, v in zip(selected, values, strict=True)
+            ]
+        elif isinstance(c, om.LinearConstraint):
+            selected = _selected_positions(c.selector, params)
+            weights = np.broadcast_to(
+                np.asarray(c.weights, dtype=float), selected.shape
+            )
+            lower = -np.inf if c.lower_bound is None else float(c.lower_bound)
+            upper = np.inf if c.upper_bound is None else float(c.upper_bound)
+            if c.value is not None:
+                lower = upper = float(c.value)
+            is_distance = (
+                sorted(weights) == [-1.0, 1.0]
+                and np.isposinf(upper)
+                and set(params.index[selected].get_level_values(0)) == {"cutpoints"}
+            )
+            out.append(
+                LinearRestriction(selected, weights, lower, upper, bool(is_distance))
+            )
+        else:
+            out += [
+                LinearRestriction(np.array(pair), np.array([1.0, -1.0]), 0.0, 0.0)
+                for tie in _tied_positions(c, params)
+                for pair in itertools.pairwise(tie)
+            ]
+    return out
+
+
+def order_start_cutpoints(
+    params: pd.DataFrame, constraints: Iterable[om.constraints.Constraint]
+) -> pd.DataFrame:
+    """Move start cutpoints that are too close together or in the wrong order.
+
+    Return `params` unchanged if the cutpoints satisfy all restrictions on their
+    distance. Otherwise, solve a linear program for the closest point (sum of absolute
+    changes) that also satisfies the bounds and every fixed value, tie and linear
+    constraint linked to a cutpoint. Fixed parameters may lie outside their bounds.
+    """
+    values = params["value"].to_numpy(dtype=float)
+    restrictions = get_linear_restrictions(params, constraints)
+    distances = [r for r in restrictions if r.is_cutpoint_distance]
+    if not distances or all(
+        not r.weights @ values[r.positions] < r.lower for r in distances
+    ):
+        return params
+
+    block = set(np.concatenate([r.positions for r in distances]).tolist())
+    linked: list[LinearRestriction] = []
+    while len(new := [r for r in restrictions if block & {*r.positions}]) > len(linked):
+        linked = new
+        block.update(*(r.positions.tolist() for r in linked))
+    columns = np.array(sorted(block))
+    n = len(columns)
+    matrix = np.zeros((len(linked), n))
+    for row, r in zip(matrix, linked, strict=True):
+        np.add.at(row, np.searchsorted(columns, r.positions), r.weights)
+    lower = np.array([r.lower for r in linked])
+    upper = np.array([r.upper for r in linked])
+    is_distance = np.array([r.is_cutpoint_distance for r in linked])
+
+    is_fixed = np.array([len(r.positions) == 1 and r.lower == r.upper for r in linked])
+    fixed = np.any(matrix[is_fixed] != 0, axis=0)
+    box = np.column_stack([np.full(n, -np.inf), np.full(n, np.inf)])
+    if {"lower_bound", "upper_bound"} <= set(params.columns):
+        limits = params[["lower_bound", "upper_bound"]].to_numpy(dtype=float)
+        box[~fixed] = limits[columns][~fixed]
+
+    # Minimize sum(u) subject to -u <= x - start <= u and the restrictions. Prefer
+    # cutpoints that are clearly apart to cutpoints at their smallest distance.
+    eye = sparse.eye_array(n)
+    start = values[columns]
+    for wide in (np.maximum(0.05, 2 * lower), lower):
+        solution = optimize.milp(
+            c=np.repeat([0.0, 1.0], n),
+            constraints=[
+                optimize.LinearConstraint(
+                    np.hstack([matrix, np.zeros_like(matrix)]),
+                    np.where(is_distance, wide, lower),
+                    upper,
+                ),
+                optimize.LinearConstraint(sparse.hstack([eye, -eye]), -np.inf, start),
+                optimize.LinearConstraint(sparse.hstack([eye, eye]), start, np.inf),
+            ],
+            bounds=optimize.Bounds(
+                np.append(box[:, 0], np.zeros(n)),
+                np.append(box[:, 1], np.full(n, np.inf)),
+            ),
+        )
+        if solution.x is not None:
+            new_values = values.copy()
+            new_values[columns] = np.where(fixed, start, solution.x[:n])
+            return params.assign(value=new_values)
+    names = list(
+        params.index[np.unique(np.concatenate([r.positions for r in distances]))]
+    )
+    msg = (
+        "No increasing cutpoints satisfy the bounds, fixed values, ties and linear "
+        f"constraints together. The cutpoints are {names}."
+    )
+    raise ValueError(msg)
 
 
 def collect_fixed_locs(
@@ -1106,7 +1229,7 @@ def enforce_fixed_constraints(
         )
         for constraint in constraints:
             if isinstance(constraint, FixedConstraintWithValue):
-                params.loc[constraint.loc, "value"] = constraint.value
+                params.loc[as_row_keys(constraint.loc), "value"] = constraint.value
 
     # Setting via loc may expand the index, so reduce to the original index
     return params.loc[params_template.index].astype(float)

@@ -306,8 +306,9 @@ def measurement_loglik(
     # poison the gradient of the selected family.
     is_ordered = family == int(MeasurementFamily.ORDERED_PROBIT)
     ordered = log_normal_interval_mass(
-        jnp.where(is_ordered, lower - eta, -1.0),
-        jnp.where(is_ordered, upper - eta, 1.0),
+        jnp.where(is_ordered, lower, -1.0),
+        jnp.where(is_ordered, upper, 1.0),
+        loc=jnp.where(is_ordered, eta, 0.0),
     )
     return jnp.where(
         family == int(MeasurementFamily.PROBIT),

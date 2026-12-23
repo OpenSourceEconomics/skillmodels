@@ -64,7 +64,8 @@ def simulate_dataset(
         - `"aug_unanchored_states"`: The same by `aug_period`.
         - `"aug_observed_data"`: DataFrame with one row per `id` and `aug_period`
           and one column per measurement, drawn according to each measurement's
-          family; NaN where the measurement is not part of that period.
+          family. Values are NaN where the measurement is absent from the model
+          in that period or its predictor is missing after balancing the panel.
 
     """
     rng = np.random.default_rng(seed)
@@ -654,6 +655,10 @@ def _draw_by_family(
             out[:, j] = np.searchsorted(cuts, latent, side="left").astype(float)
         else:
             out[:, j] = eta[:, j] + sds[j] * rng.standard_normal(n_obs)
+        # A missing predictor has no category. Compare or search first to keep
+        # the random draws for all other persons and measurements unchanged.
+        if family in (MeasurementFamily.PROBIT, MeasurementFamily.ORDERED_PROBIT):
+            out[np.isnan(eta[:, j]), j] = np.nan
     return out
 
 

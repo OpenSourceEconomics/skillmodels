@@ -66,7 +66,18 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   the data do not determine the cutpoints of a category without observations.
 - The shared measurement kernel evaluates the log probability of an ordered-probit
   category with `skillmodels.common.normal_terms.log_normal_interval_mass`, which keeps
-  the finite mass and derivatives of arbitrarily narrow categories.
+  the finite mass and derivatives of arbitrarily narrow categories, also if the
+  latent index is far from the cutpoints.
+- CHS start values: free cutpoints move if fixed or tied cutpoints would put them in the
+  wrong order.
+- User constraints in `estimate_chs` cannot fix the error SD of a probit or the first
+  cutpoint to another value than the normalization.
+- CHS scores anchoring outcomes after all measurements of a period, also after limited
+  ones. If `AnchoringSpec.outcomes` lists the factors in another order than the model,
+  each factor gets the loading of its own outcome; they were interchanged.
+- Fix an error in anchored CHS models with two to four periods.
+- `simulate_dataset` returns missing values of (ordered) probit measurements if a
+  control is missing. It returned a category.
 
 ## 0.1.1
 

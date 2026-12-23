@@ -44,6 +44,7 @@ from skillmodels.common.constraints import (
     get_constraints,
     get_cutpoint_constraints,
     get_probit_scale_constraints,
+    order_start_cutpoints,
     project_to_probability_constraints,
 )
 from skillmodels.common.measurement_models import (
@@ -382,7 +383,8 @@ def _seed_probit_start_values(
     `c_k = Phi^{-1}(F_{k-1}) - Phi^{-1}(F_0)`, where `F_j` is the observed share of
     codes `<= j`. Shares are clipped away from 0 and 1 and the cutpoints are kept
     strictly increasing, so empty categories still give a feasible start. Fixed
-    parameters, such as a normalized intercept, keep their fixed values.
+    parameters, such as a normalized intercept, keep their fixed values, and the free
+    cutpoints move if they are not in order with the fixed ones.
     """
     out = params_template.copy()
     has_probit = False
@@ -396,7 +398,10 @@ def _seed_probit_start_values(
             continue
         has_probit = True
         values = measurements[row][~np.isnan(measurements[row])]
-        half_obs = 0.5 / max(len(values), 1)
+        if len(values) == 0:
+            # Without data, start from equal shares.
+            values = np.arange(n_cat)
+        half_obs = 0.5 / len(values)
         shares = np.array([np.mean(values <= j) for j in range(n_cat - 1)])
         quantiles = ndtri(np.clip(shares, half_obs, 1 - half_obs))
         cutpoints = quantiles - quantiles[0]
@@ -411,7 +416,8 @@ def _seed_probit_start_values(
         out.loc[("controls", aug_period, var, "constant"), "value"] = -quantiles[0]
     if not has_probit:
         return params_template
-    return enforce_fixed_constraints(params_template=out, constraints=constraints)
+    out = enforce_fixed_constraints(params_template=out, constraints=constraints)
+    return order_start_cutpoints(out, constraints)
 
 
 def _fail_if_unsupported_measurements(model_spec: ModelSpec) -> None:
