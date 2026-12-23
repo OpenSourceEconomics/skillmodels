@@ -68,8 +68,8 @@ class TobitMeasurement:
     `eps ~ N(0, sigma^2)` with a free `sigma`. Each observation is one of:
 
     - a value strictly inside the bounds: the normal density of `y*`;
-    - a value at or beyond a bound: censored there (`y* <= lower` or
-      `y* >= upper`, a tail mass);
+    - a value at a bound: censored there (`y* <= lower` or `y* >= upper`, a tail
+      mass). A value beyond a bound raises an error;
     - with `interval_columns`, a missing value with an interval
       `lo < y* <= hi` from the two named data columns (an interval mass; an
       infinite end makes it a half-line).
@@ -246,10 +246,9 @@ def classify_observations(
 ) -> np.ndarray:
     """Return the `ObservationEvent` code of each value of one measurement.
 
-    As in `measurement_loglik`, a Tobit value is censored at a finite bound if it is at
-    or beyond the bound, or equal to the bound rounded to 32 bit. A Tobit
-    observation with a missing value and an interval `(lo, hi]` is `LOWER_TAIL`
-    if `lo = -inf`, `UPPER_TAIL` if `hi = inf`, and `INTERVAL` otherwise.
+    A Tobit value is censored if it equals a bound, also if the bound was rounded to 32
+    bit. A Tobit observation with a missing value and an interval `(lo, hi]` is
+    `LOWER_TAIL` if `lo = -inf`, `UPPER_TAIL` if `hi = inf`, and `INTERVAL` otherwise.
 
     Args:
         values: 1d float64 array of submitted values; NaN marks a missing value.
@@ -267,7 +266,8 @@ def classify_observations(
     Raises:
         ValueError: If a probit value is not 0 or 1, an ordered-probit value is not
             an integer code in `0..n_categories-1`, a limited-family value is
-            infinite, or an interval is invalid or accompanies a value.
+            infinite, a Tobit value is beyond a bound, or an interval is invalid or
+            accompanies a value.
 
     """
     values = np.asarray(values, dtype=np.float64)
@@ -308,8 +308,16 @@ def classify_observations(
         )
     else:
         # Data stored in 32 bit have the rounded bound.
-        lower_tail = (values <= lower) | (values == np.float32(lower))
-        upper_tail = (values >= upper) | (values == np.float32(upper))
+        lower_tail = (values == lower) | (values == np.float32(lower))
+        upper_tail = (values == upper) | (values == np.float32(upper))
+        beyond = ((values < lower) & ~lower_tail) | ((values > upper) & ~upper_tail)
+        if beyond.any():
+            msg = (
+                f"A Tobit measurement must lie within its censoring bounds ({lower}, "
+                f"{upper}); found {sorted(set(values[beyond].tolist()))[:5]}. Set "
+                "censored values to the bound."
+            )
+            raise ValueError(msg)
     events = np.where(lower_tail, ObservationEvent.LOWER_TAIL, events)
     events = np.where(upper_tail, ObservationEvent.UPPER_TAIL, events)
     if interval_bounds is not None:

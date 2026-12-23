@@ -97,6 +97,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   intercept of a probit that is constant in a period or of a Tobit with all
   observations at the same bound.
 - Tobit values that are stored in 32 bit and equal to the rounded bound are censored.
+- **Breaking:** Tobit values beyond a bound raise an error. They were censored without a
+  message. AF also refuses probit values other than 0 and 1.
 - CHS start values: free cutpoints move if fixed or tied cutpoints would put them in the
   wrong order.
 - User constraints in `estimate_chs` cannot fix the error SD of a probit or the first

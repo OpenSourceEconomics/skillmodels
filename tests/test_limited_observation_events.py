@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from skillmodels.af.estimate import estimate_af
 from skillmodels.common.measurement_models import (
     MeasurementFamily,
     ObservationEvent,
@@ -89,10 +90,19 @@ def test_tobit_values_stored_in_32_bit_are_censored_at_their_bound(bound) -> Non
         assert kernel[0] == kernel[1]
 
 
-def test_tobit_follows_the_shared_kernel_outside_the_bounds() -> None:
-    """`measurement_loglik` treats `y <= lower` / `y >= upper` as censored."""
-    got = _classify([-1.0, 2.0], MeasurementFamily.TOBIT, 0.0, 1.0)
-    assert got == [E.LOWER_TAIL, E.UPPER_TAIL]
+@pytest.mark.parametrize("value", [-1.0, 2.0, math.nextafter(0.0, -_INF)])
+def test_tobit_rejects_values_beyond_a_bound(value) -> None:
+    with pytest.raises(ValueError, match="within its censoring bounds"):
+        _classify([0.5, value], MeasurementFamily.TOBIT, 0.0, 1.0)
+
+
+def test_af_rejects_tobit_values_beyond_a_bound() -> None:
+    data = pd.DataFrame(
+        {name: [0.0, 1.0, 2.0, 3.0] for name in ("y1", "y2", "y3")},
+        index=pd.MultiIndex.from_product([range(2), range(2)], names=["id", "period"]),
+    )
+    with pytest.raises(ValueError, match=r"within its .* found \[3.0\]"):
+        estimate_af(_model({"y2": TobitMeasurement(0.0, 2.0)}), data)
 
 
 def test_tobit_rejects_infinite_observations() -> None:
