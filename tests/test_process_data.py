@@ -90,7 +90,7 @@ def test_handle_controls_with_missings() -> None:
 
     with pytest.warns(UserWarning):  # noqa: PT030
         calculated = _handle_controls_with_missings(df, controls, update_info)
-    assert calculated.loc[(2, 0)].isna().all()  # ty: ignore[unresolved-attribute]
+    assert calculated.loc[(2, 0)].isna().all()  # ty: ignore[missing-attribute]
 
 
 def test_generate_measurements_array() -> None:

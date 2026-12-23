@@ -121,7 +121,7 @@ def test_bootstrap_excludes_nonconverged_replicate(monkeypatch):
     fit = estimate_amn(model, data, options)
 
     real = inf.estimate_amn
-    sentinel = -999.0
+    marker = -999.0
     call_counter = {"n": 0}
 
     def spy(model_spec, boot_data, amn_options):
@@ -129,9 +129,9 @@ def test_bootstrap_excludes_nonconverged_replicate(monkeypatch):
         call_counter["n"] += 1
         real_fit = real(model_spec, boot_data, amn_options)
         if idx == 1:
-            # 2nd replicate: nonconverged with a recognizable sentinel value.
+            # 2nd replicate: nonconverged with a recognizable marker value.
             bad_params = real_fit.params.copy()
-            bad_params["value"] = sentinel
+            bad_params["value"] = marker
             return dataclasses.replace(real_fit, params=bad_params, success=False)
         return real_fit
 
@@ -142,5 +142,5 @@ def test_bootstrap_excludes_nonconverged_replicate(monkeypatch):
 
     # The nonconverged replicate's row is all NaN, not stored.
     assert inference.replicate_params.iloc[1].isna().all()
-    # The sentinel params never leak into the bootstrap distribution.
-    assert not (inference.replicate_params == sentinel).to_numpy().any()
+    # The marker params never leak into the bootstrap distribution.
+    assert not (inference.replicate_params == marker).to_numpy().any()

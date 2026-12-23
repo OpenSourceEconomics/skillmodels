@@ -170,9 +170,7 @@ def _scan_body(
     observed_factors: Array | np.ndarray,
     observed_factor_vars: Array | np.ndarray,
 ) -> tuple[dict[str, Array], dict[str, Any]]:
-    # ==================================================================================
     # create arguments needed for update
-    # ==================================================================================
     t = loop_args["period"]
     states = carry["states"]
     upper_chols = carry["upper_chols"]
@@ -189,9 +187,7 @@ def _scan_body(
         "log_mixture_weights": log_mixture_weights,
     }
 
-    # ==================================================================================
     # do a measurement or anchoring update
-    # ==================================================================================
     states, upper_chols, log_mixture_weights, loglikes, info = jax.lax.cond(
         loop_args["is_measurement_iteration"],
         functools.partial(_one_arg_measurement_update),
@@ -199,9 +195,7 @@ def _scan_body(
         update_kwargs,
     )
 
-    # ==================================================================================
     # create arguments needed for predict step
-    # ==================================================================================
     predict_kwargs = {
         "states": states,
         "upper_chols": upper_chols,
@@ -217,9 +211,7 @@ def _scan_body(
         "observed_factor_vars": observed_factor_vars[t],
     }
 
-    # ==================================================================================
     # Do a predict step for persons observed later; freeze all others
-    # ==================================================================================
     filtered_states = states
     states, upper_chols = predict_if_observed_later(
         predict_kwargs=predict_kwargs,

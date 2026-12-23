@@ -5,7 +5,7 @@ repos:
       - id: check-hooks-apply
       - id: check-useless-excludes
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.26.0
+    rev: v2.31.6
     hooks:
       - id: pyproject-fmt
   - repo: https://github.com/lyz-code/yamlfix
@@ -47,11 +47,11 @@ repos:
     hooks:
       - id: yamllint
   - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: 0.37.4
+    rev: 0.40.0
     hooks:
       - id: check-github-workflows
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.0
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         args:
@@ -66,16 +66,16 @@ repos:
           - pyi
           - python
   - repo: https://github.com/astral-sh/ty-pre-commit
-    rev: v0.0.64
+    rev: v1.5.0
     hooks:
       - id: ty
-        # `--no-project` stops uv from creating a `.venv`/`uv.lock` in this
-        # pixi-managed repo; ty resolves third-party imports from the env named
-        # in `[tool.ty] environment.python` (run `pixi install` once).
-        args:
-          - --no-project
+        # Run ty directly so import resolution uses `[tool.ty] environment.python`.
+        # Keep this dependency pin aligned with the hook revision above.
+        entry: ty check
+        additional_dependencies:
+          - ty==1.5.0
   - repo: https://github.com/kynan/nbstripout
-    rev: 0.9.1
+    rev: 0.9.2
     hooks:
       - id: nbstripout
         # The getting-started tutorial ships pre-rendered (`execute: false` in
@@ -97,7 +97,7 @@ repos:
         args:
           - --wrap
           - '88'
-        files: (AGENTS\.md|CLAUDE\.md|README\.md|modules/.*\.md|profiles/.*\.md)
+        files: (AGENTS\.md|README\.md)
       - id: mdformat
         additional_dependencies:
           - mdformat-myst
@@ -106,9 +106,110 @@ repos:
           - --wrap
           - '88'
         files: (docs/.*)
+  - repo: https://github.com/codespell-project/codespell
+    rev: v2.4.3
+    hooks:
+      - id: codespell
+        additional_dependencies:
+          - tomli
+  - repo: local
+    hooks:
+      # Runs at pre-commit stage and fails if the config declares pre-push hooks
+      # that this clone never installed — otherwise they look active and silently
+      # never fire.
+      - id: pre-push-hooks-installed
+        name: pre-push hooks are installed in this clone
+        entry: .ai-instructions/hooks/check_pre_push_installed.py
+        language: script
+        pass_filenames: false
+        always_run: true
+      # `--check` re-solves and compares without writing, so it cannot dirty the
+      # worktree. pre-push, not pre-commit: a mid-branch commit may legitimately
+      # lag the lock, but a push with a stale lock burns a CI cycle.
+      - id: pixi-lock-check
+        name: pixi.lock is in sync with the manifest
+        entry: pixi lock --check
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|pixi\.toml|pixi\.lock)$
+        stages:
+          - pre-push
+      - id: notebook-cell-source-format
+        name: notebook cell source is a JSON array of lines
+        entry: .ai-instructions/hooks/fix_notebook_cell_source.py
+        language: script
+        types:
+          - jupyter
+      # Whole-repository analysis: a change in one file can orphan code in another.
+      - id: dead-code
+        name: no internal or test code without a caller
+        entry: python .ai-instructions/hooks/dead_code.py
+        language: python
+        additional_dependencies:
+          - vulture==2.16
+        pass_filenames: false
+        files: \.py$|^pyproject\.toml$
+      # `object` and `Any` in annotations, old-style type aliases and jaxtyping
+      # shapes that ruff breaks (`PAN` codes). In a project with many old findings,
+      # switch codes off in `[tool.precise-annotations]` and work the list down.
+      # This hook and the next refuse to run if `requires-python` allows Python < 3.12.
+      - id: precise-annotations
+        name: annotations name precise types
+        entry: python .ai-instructions/hooks/precise_annotations.py
+        language: python
+        # Parses the project's code, so it must be as new as the project's Python.
+        language_version: python3.15
+        files: ^src/.*\.py$
+      # Mutable values that others rely on, and changes to existing objects (`IMM`
+      # codes). For mappings it asks for `frozendict` if `requires-python` starts at
+      # 3.15 or later, and for `MappingProxyType` otherwise. Settings as above, in
+      # `[tool.immutability]`.
+      - id: immutability
+        name: values are immutable and stay unchanged
+        entry: python .ai-instructions/hooks/immutability.py
+        language: python
+        language_version: python3.15
+        files: ^src/.*\.py$
+      - id: no-hardcoded-user-paths
+        name: no hardcoded user-specific absolute paths
+        language: pygrep
+        entry: (/home/[A-Za-z0-9_.-]+/|/Users/[A-Za-z0-9_.-]+/|[A-Za-z]:\\Users\\)
+        types_or:
+          - python
+          - toml
+      - id: no-section-separator-comments
+        name: no decorative section-separator comments
+        language: pygrep
+        entry: ^\s*#\s*[-=#_*]{10,}\s*$
+        types:
+          - python
+      # Catches review labels: `E<n>`/`F<n>` findings, `round-<n>`, `pre-fix`.
+      # PR and issue numbers pass, since a reader can look them up. Prose that
+      # rehearses history without a label stays a review responsibility.
+      - id: no-internal-references
+        name: no review labels in comments, docstrings or names
+        language: pygrep
+        entry: (?i:\b(?:round|wave)-[0-9]+\b)|(?i:\b(?:audit|review|finding|witness|defect|bug|fix|guard)\s+)(?:finding\s+)?[EF][0-9]{1,2}\b|\b[EF][0-9]{1,2}(?i:\s+(?:fix|guard|bug|defect|witness|signature|regression|finding|audit)\b)|(?:^|\s)\((?:the\s+)?(?!(?:F8|F16|F32|F64)\b)[EF][0-9]{1,2}(?:'|’)?(?:\s*[,/]\s*[EF][0-9]{1,2}(?:'|’)?)*(?:[,)\s])|(?i:\b(?:pre|post)-fix\b)
+        types:
+          - python
 ci:
   autoupdate_schedule: monthly
   # pre-commit.ci has no pixi environments and blocks network at hook runtime;
-  # the GitHub Actions `run-ty` job covers type checking.
+  # the GitHub Actions `run-ty` job covers type checking, and pixi-lock-check
+  # needs a pixi binary that pre-commit.ci does not provide.
+  #
+  # The hooks above that run files from the `.ai-instructions` submodule
+  # fail as a missing file on pre-commit.ci, which clones without submodules.
+  # `pre-push-hooks-installed` asks about the local clone and is meaningless on
+  # a runner anyway; `dead-code` and the annotation hooks run in the GitHub Actions
+  # `run-ty` job, which checks out the submodule; the notebook check loses CI
+  # coverage and holds
+  # only where the submodule is present.
   skip:
     - ty
+    - pixi-lock-check
+    - pre-push-hooks-installed
+    - notebook-cell-source-format
+    - dead-code
+    - precise-annotations
+    - immutability
