@@ -271,6 +271,7 @@ def test_simulate_dataset_no_data_with_nobs() -> None:
     [
         ("inv", 0, {"inv": [1.0, 0.75, np.nan], "skill": [0.0, 0.5, 0.625]}),
         ("inv", 1, {"inv": [0.0, 1.0, np.nan], "skill": [0.0, 0.0, 0.5]}),
+        ("skill", 0, {"inv": [0.5, 0.625, np.nan], "skill": [1.0, 0.75, 0.6875]}),
         ("skill", 2, {"inv": [0.0, 0.0, np.nan], "skill": [0.0, 0.0, 1.0]}),
     ],
 )
@@ -293,6 +294,21 @@ def test_policy_shifts_the_factor_in_its_period(factor, period, expected) -> Non
     )
     for name, values in expected.items():
         aaae(effect[name].to_numpy(), values)
+
+
+@pytest.mark.parametrize("seed", [0, None])
+def test_baseline_and_random_policy_have_the_same_other_shocks(seed) -> None:
+    model, params, data = _endogenous_model()
+    policy = {
+        "period": 0,
+        "factor": "skill",
+        "effect_size": 0,
+        "standard_deviation": 1e-12,
+    }
+    effect = simulate_policy_effect(
+        model, params, data, [policy], seed=seed, use_anchored_states=False
+    )
+    aaae(effect["skill"].to_numpy(), np.zeros(3))
 
 
 def test_policy_on_investment_in_the_last_period_is_refused() -> None:
