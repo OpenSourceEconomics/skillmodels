@@ -125,10 +125,15 @@ c_k < y* ≤ c_{k+1}, with c_0 = −∞, c_K = +∞ and c_1 = 0 (the intercept a
 - API (`OrderedProbitMeasurement(n_categories)`, `from_dict` family `"ordered_probit"`):
   data are integer codes 0..K−1 (anything else raises in `process_data`), NaN is missing;
   `meas_sds` is fixed to 1; the parameters `("cutpoints", aug_period, y, "cutpoint_k")`,
-  k = 1..K−1, are per period, `cutpoint_1` is fixed to 0 and the cutpoints of a period are
-  weakly increasing (optimagic `IncreasingConstraint`; an empty category has zero
-  likelihood, so an interior optimum is strictly increasing). Ties across periods are
-  the application's equality constraints.
+  k = 1..K−1, are per period, `cutpoint_1` is fixed to 0 and neighbouring cutpoints of a
+  period keep a minimum distance of `max(bounds_distance, 1e-6)` (one optimagic
+  `LinearConstraint` per pair): two equal cutpoints give an empty category, whose zero
+  likelihood stopped estimations. Ties across periods are the application's equality
+  constraints.
+- Order: within a period, the Gaussian measurements are processed before the limited
+  ones, whatever order the factors list them in. The Gaussian update is exact and the
+  limited one approximate, so the order matters. The rows of the parameter index follow
+  the same order.
 - CHS update: y = 0 and y = K−1 are the probit half-line events below c_1 and above
   c_{K−1}. An interior category conditions on the interval (α, β] =
   ((c_k − μ)/s, (c_{k+1} − μ)/s]: ℓ = log(Φ(β) − Φ(α)), mean shift E[z]·Pλ/s,
@@ -142,9 +147,8 @@ c_k < y* ≤ c_{k+1}, with c_0 = −∞, c_K = +∞ and c_1 = 0 (the intercept a
   of rounded endpoint log-CDFs is not used: for a category (0, 1e-17] both endpoint
   log-CDFs round to the same binary64 value, while the series keeps the finite log mass
   −40.0628851141 and its endpoint derivatives. Rows of other families pass finite
-  placeholder ends, so the unused ordered term cannot poison their gradients. AF's
-  initial-period likelihood accepts per-measure cut tables. AF estimation itself has no
-  cutpoint parameters and rejects ordered measures.
+  placeholder ends, so the unused ordered term cannot poison their gradients. AF
+  has no cutpoint parameters and rejects ordered measures.
 - `simulate_dataset` draws the number of cutpoints below η + N(0, 1).
 - Dispatch: in a model with limited measures one `lax.switch` selects the anchoring,
   Gaussian or limited update and the limited branch is rematerialized
@@ -178,5 +182,5 @@ value for this target is 0 by construction, in both profiles:
   it is not part of the target.
 
 Assumptions: the measurement families and update order are those of the model
-specification; the bound applies to the CHS likelihood, the shared measurement kernel
-and the AF initial-period likelihood with supplied cut tables.
+specification; the bound applies to the CHS likelihood and the shared measurement
+kernel.
