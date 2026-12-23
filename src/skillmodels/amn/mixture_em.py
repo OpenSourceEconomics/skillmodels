@@ -28,7 +28,8 @@ class InsufficientCompleteCasesError(ValueError):
     """Too few listwise-complete rows for a complete-case Stage-1 mixture fit.
 
     Raised by the complete-case EM when the augmented measure vector has fewer
-    rows observed in *every* column than the mixture has components -- the regime
+    rows observed in *every* column than the mixture has components, or fewer than
+    two -- the regime
     of an unbalanced panel with cross-period attrition. Pass
     `mixture_em_method="missing_data"` to fit by marginalising over each row's
     missing entries instead.
@@ -218,9 +219,11 @@ def _fit_complete_case(
     """Fit `sklearn`'s GaussianMixture on listwise-complete rows."""
     complete_mask = ~np.isnan(augmented).any(axis=1)
     n_complete = int(complete_mask.sum())
-    if n_complete < n_components:
+    # `GaussianMixture` needs two rows even for a single component.
+    n_required = max(n_components, 2)
+    if n_complete < n_required:
         msg = (
-            f"AMN Stage 1 complete-case mixture EM needs at least {n_components} "
+            f"AMN Stage 1 complete-case mixture EM needs at least {n_required} "
             f"rows (one per mixture component) observed in every augmented "
             f"measurement, but only {n_complete} of {augmented.shape[0]} rows are "
             f"complete. This is the unbalanced-panel regime where few or no "
