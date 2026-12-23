@@ -9,16 +9,20 @@ predicted state, from the closed-form truncated-normal moments. It shares no cod
 with the production scan.
 """
 
+import functools
 import math
 
 import numpy as np
+import optimagic as om
 import pandas as pd
 import pytest
 from scipy.special import ndtr
 from test_chs_limited_measurements import _N_PERIODS, _TRUE, _shifted
 
+from skillmodels.chs.estimate import estimate_chs
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
+from skillmodels.common.constraints import FixedConstraintWithValue, select_by_loc
 from skillmodels.common.individual_states import get_individual_states_from_params
 from skillmodels.common.measurement_models import (
     OrderedProbitMeasurement,
@@ -275,3 +279,84 @@ def test_spearman_start_values_give_a_finite_likelihood() -> None:
     value, grad = inputs["loglike_and_gradient"](inputs["params_template"])
     assert np.isfinite(value)
     assert np.isfinite(grad).all()
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_estimate_chs_returns_fit_with_cutpoints_at_their_minimum_distance(seed):
+    """A distance that rounding puts just below its bound does not lose the fit."""
+    result = estimate_chs(
+        _model(_ORDERED),
+        _data(cuts=((0.0, 0.8, 0.9),) * _N_PERIODS, n_obs=150, seed=seed),
+        CHSEstimationOptions(
+            start_params_strategy="spearman",
+            optimizer_algorithm="scipy_lbfgsb",
+            bounds_distance=0.3,
+        ),
+    )
+
+    cuts = result.params["value"].loc["cutpoints"].unstack().to_numpy()  # noqa: PD010
+    assert np.diff(cuts, axis=1).min() == pytest.approx(0.3)
+    assert result.success
+    assert result.optimize_result is result.likelihood_result.optimize_result
+
+
+def _cutpoint_locs(k: int, periods=range(_N_PERIODS)) -> pd.MultiIndex:
+    return pd.MultiIndex.from_tuples(
+        [("cutpoints", t, "o1", f"cutpoint_{k}") for t in periods],
+        names=["category", "aug_period", "name1", "name2"],
+    )
+
+
+def _tie(loc: pd.MultiIndex) -> om.EqualityConstraint:
+    return om.EqualityConstraint(selector=functools.partial(select_by_loc, loc=loc))
+
+
+def _estimate_with_empty_category(monkeypatch, category, constraints, periods=(1,)):
+    """Run `estimate_chs` up to the optimization with an empty category of `o1`."""
+
+    def fake_maximize(**_kwargs):
+        raise StopIteration
+
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
+    data = _data(n_obs=150)
+    data.loc[
+        data.index.get_level_values("period").isin(periods) & (data["o1"] == category),
+        "o1",
+    ] = 1.0 if category != 1 else 2.0
+    estimate_chs(
+        _model(_ORDERED),
+        data,
+        CHSEstimationOptions(start_params_strategy="spearman"),
+        constraints=constraints,
+    )
+
+
+@pytest.mark.parametrize("category", [0, 1, 2, 3])
+def test_estimate_chs_rejects_an_empty_category(category, monkeypatch) -> None:
+    with pytest.raises(ValueError, match=f"'o1', period 1: category {category}\\n"):
+        _estimate_with_empty_category(monkeypatch, category, None)
+
+
+@pytest.mark.parametrize("category", [0, 1, 2, 3])
+def test_estimate_chs_accepts_an_empty_category_with_tied_cutpoints(
+    category, monkeypatch
+) -> None:
+    ties = [_tie(_cutpoint_locs(2)), _tie(_cutpoint_locs(3))]
+    with pytest.raises(StopIteration):
+        _estimate_with_empty_category(monkeypatch, category, ties)
+
+
+def test_estimate_chs_accepts_an_empty_category_with_a_fixed_cutpoint(
+    monkeypatch,
+) -> None:
+    fixed = [FixedConstraintWithValue(loc=_cutpoint_locs(3)[1], value=1.5)]
+    with pytest.raises(StopIteration):
+        _estimate_with_empty_category(monkeypatch, 3, fixed)
+
+
+def test_ties_do_not_help_if_the_category_is_empty_in_all_tied_periods(
+    monkeypatch,
+) -> None:
+    ties = [_tie(_cutpoint_locs(3, periods=(0, 1)))]
+    with pytest.raises(ValueError, match=r"period 0: category 3\n.*period 1"):
+        _estimate_with_empty_category(monkeypatch, 3, ties, periods=(0, 1))

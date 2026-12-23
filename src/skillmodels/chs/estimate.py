@@ -1,15 +1,14 @@
 """One-call driver for the CHS Kalman-MLE estimator.
 
-`estimate_chs` is a thin wrapper over `get_maximization_inputs` +
-`estimagic.estimate_ml`, giving CHS the same `estimate_*(model_spec, data,
-options, ...) -> ...EstimationResult` surface as `estimate_af` and
-`estimate_amn`. Running through `estimate_ml` (rather than a bare
-`optimagic.maximize`) means the returned result carries full ML inference —
-standard errors, covariances, summaries — so callers that need inference can
-adopt `estimate_chs` instead of hand-rolling `estimate_ml` on top of the
-inputs. `get_maximization_inputs` stays public as the power-user escape
-hatch for callers who want to drive the optimiser themselves.
+`estimate_chs` is a thin wrapper over `get_maximization_inputs`,
+`optimagic.maximize` and `estimagic.estimate_ml`, giving CHS the same
+`estimate_*(model_spec, data, options, ...) -> ...EstimationResult` surface as
+`estimate_af` and `estimate_amn`. The result carries full ML inference: standard
+errors, covariances, summaries. `get_maximization_inputs` stays public as the
+power-user escape hatch for callers who want to drive the optimiser themselves.
 """
+
+import dataclasses
 
 import numpy as np
 import optimagic as om
@@ -23,6 +22,7 @@ from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.chs.types import CHSEstimationResult
 from skillmodels.common.constraints import (
     enforce_fixed_constraints,
+    get_fixed_and_tied_positions,
     get_probit_scale_constraints,
     project_start_to_linear_equalities,
     reconcile_start_to_equality,
@@ -31,7 +31,9 @@ from skillmodels.common.identification import (
     fail_if_initial_state_unanchored,
     warn_if_overrestricted,
 )
+from skillmodels.common.measurement_models import OrderedProbitMeasurement
 from skillmodels.common.model_spec import ModelSpec
+from skillmodels.common.process_data import pre_process_data
 from skillmodels.common.process_model import process_model
 from skillmodels.common.types import to_plain_dict
 
@@ -135,6 +137,7 @@ def estimate_chs(
 
     _fail_if_bounds_exclude_probit_scale(start, model_spec)
     all_constraints = [*max_inputs["constraints"], *(constraints or [])]
+    _fail_if_empty_category_is_unidentified(model_spec, data, start, all_constraints)
 
     # Write every `FixedConstraintWithValue`'s target into the start vector.
     # optimagic's plain "fixed" constraint pins a parameter at its *start* value,
@@ -153,13 +156,6 @@ def estimate_chs(
     start = reconcile_start_to_equality(start, all_constraints)
     start = project_start_to_linear_equalities(start, all_constraints)
 
-    optimize_options = {
-        "algorithm": options.optimizer_algorithm,
-        "algo_options": to_plain_dict(options.optimizer_options) or None,
-        "fun_and_jac": max_inputs["loglike_and_gradient"],
-        "error_handling": options.error_handling,
-    }
-
     # Default to OPG/jacobian-based inference (`hessian=False`): the numerical
     # Hessian costs O(n_params**2) Kalman passes and is prohibitive on real
     # models. Overridable via `options.estimate_ml_options`.
@@ -168,24 +164,131 @@ def estimate_chs(
         **to_plain_dict(options.estimate_ml_options),
     }
 
+    bounds = om.Bounds(lower=start["lower_bound"], upper=start["upper_bound"])
+
+    optimize_result = om.maximize(
+        fun=om.mark.likelihood(max_inputs["loglikeobs"]),
+        fun_and_jac=max_inputs["loglike_and_gradient"],
+        params=start[["value"]],
+        algorithm=options.optimizer_algorithm,
+        algo_options=to_plain_dict(options.optimizer_options) or None,
+        bounds=bounds,
+        constraints=all_constraints,
+        error_handling=options.error_handling,
+        logging=estimate_ml_kwargs.pop("logging", None),
+    )
     res = estimate_ml(
         loglike=max_inputs["loglikeobs"],
-        params=start[["value"]],
-        optimize_options=optimize_options,
-        bounds=om.Bounds(lower=start["lower_bound"], upper=start["upper_bound"]),
-        constraints=all_constraints,
+        params=optimize_result.params,
+        optimize_options=False,
+        bounds=bounds,
+        constraints=[_allow_rounding_error(c) for c in all_constraints],
         **estimate_ml_kwargs,
     )
+    res = dataclasses.replace(res, _optimize_result=optimize_result)
 
     loglikelihood = float(max_inputs["loglike"](res.params))
 
     return CHSEstimationResult(
         model_spec=model_spec,
         params=res.params,
-        success=bool(res.optimize_result.success),
+        success=bool(optimize_result.success),
         loglikelihood=loglikelihood,
-        optimize_result=res.optimize_result,
+        optimize_result=optimize_result,
         likelihood_result=res,
+    )
+
+
+def _fail_if_empty_category_is_unidentified(
+    model_spec: ModelSpec,
+    data: pd.DataFrame,
+    params: pd.DataFrame,
+    constraints: list[om.constraints.Constraint],
+) -> None:
+    """Raise if the data do not determine the cutpoints of an empty category.
+
+    A category without observations in a period needs cutpoints that are fixed or tied
+    to a period in which the category is observed. Otherwise the estimates drift: the
+    last cutpoint grows without bound, neighbouring cutpoints collapse, or, for the
+    first category, the intercept grows together with all cutpoints. Two-category
+    measurements are not checked, as they are probits.
+    """
+    ordered = {
+        var: model.n_categories
+        for var, model in model_spec.measurement_models.items()
+        if isinstance(model, OrderedProbitMeasurement) and model.n_categories > 2
+    }
+    if not ordered:
+        return
+    processed_model = process_model(model_spec)
+    labels = processed_model.labels
+    panel = pre_process_data(df=data, periods=labels.periods)
+    panel = panel.dropna(subset=[c for c in labels.controls if c in panel.columns])
+    period_of_row = panel.index.get_level_values(1)
+
+    observed = {
+        (aug_period, var): set(
+            panel.loc[
+                period_of_row == labels.aug_periods_to_periods[aug_period], var
+            ].dropna()
+        )
+        for aug_period, var in processed_model.update_info.index
+        if var in ordered
+    }
+    is_fixed, group = get_fixed_and_tied_positions(params, constraints)
+
+    def is_determined(loc: tuple[str, int, str, str], category: int) -> bool:
+        tied = group == group[params.index.get_loc(loc)]
+        return bool(is_fixed[tied].any()) or any(
+            category in observed.get((aug_period, var), set())
+            for _, aug_period, var, _ in params.index[tied]
+        )
+
+    problems = []
+    for (aug_period, var), codes in observed.items():
+        n_categories = ordered[var]
+        cutpoints = [
+            ("cutpoints", aug_period, var, f"cutpoint_{k}")
+            for k in range(1, n_categories)
+        ]
+        for category in set(range(n_categories)) - codes:
+            if category == 0:
+                location = [("controls", aug_period, var, "constant"), *cutpoints[1:]]
+                ok = any(is_determined(loc, category) for loc in location)
+            else:
+                ok = all(
+                    is_determined(loc, category)
+                    for loc in cutpoints[category - 1 : category + 1]
+                )
+            if not ok:
+                period = labels.aug_periods_to_periods[aug_period]
+                problems.append(f"  - '{var}', period {period}: category {category}")
+    if problems:
+        msg = (
+            "The data do not determine the cutpoints of these ordered-probit "
+            "categories, which have no observations:\n"
+            + "\n".join(problems)
+            + "\nTie the cutpoints to those of a period in which the category is "
+            "observed (`om.EqualityConstraint`), fix them, or merge categories."
+        )
+        raise ValueError(msg)
+
+
+def _allow_rounding_error(
+    constraint: om.constraints.Constraint,
+) -> om.constraints.Constraint:
+    """Loosen the bounds of a linear constraint by more than the rounding error.
+
+    estimagic checks the constraints at the estimates without a tolerance. Without
+    this, an estimate at such a bound raises an error after the optimization.
+    """
+    if not isinstance(constraint, om.LinearConstraint):
+        return constraint
+    lower, upper = constraint.lower_bound, constraint.upper_bound
+    return dataclasses.replace(
+        constraint,
+        lower_bound=None if lower is None else lower - 1e-8 * max(1.0, abs(lower)),
+        upper_bound=None if upper is None else upper + 1e-8 * max(1.0, abs(upper)),
     )
 
 
