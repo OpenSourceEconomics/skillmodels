@@ -130,6 +130,8 @@ def process_data(
             lowers=lowers,
             uppers=uppers,
             n_categories=n_categories,
+            update_info=update_info,
+            labels=labels,
             interval_bounds=_generate_interval_bounds_array(
                 df=df,
                 update_info=update_info,
@@ -192,6 +194,8 @@ def process_data(
                     lowers=lowers,
                     uppers=uppers,
                     n_categories=n_categories,
+                    update_info=update_info,
+                    labels=labels,
                     interval_bounds=interval_bounds,
                 )
             )
@@ -483,24 +487,28 @@ def _generate_events_array(
     lowers: np.ndarray,
     uppers: np.ndarray,
     n_categories: tuple[int | None, ...],
+    update_info: pd.DataFrame,
+    labels: Labels,
     interval_bounds: np.ndarray | None = None,
 ) -> np.ndarray:
     """Classify each float64 measurement of each update row into its event."""
-    return np.stack(
-        [
-            classify_observations(
-                row,
-                MeasurementFamily(int(family)),
-                float(lower),
-                float(upper),
-                n_categories=n_cat,
+    events = []
+    for k, (aug_period, var) in enumerate(update_info.index):
+        try:
+            row = classify_observations(
+                measurements[k],
+                MeasurementFamily(int(families[k])),
+                float(lowers[k]),
+                float(uppers[k]),
+                n_categories=n_categories[k],
                 interval_bounds=None if interval_bounds is None else interval_bounds[k],
             )
-            for k, (row, family, lower, upper, n_cat) in enumerate(
-                zip(measurements, families, lowers, uppers, n_categories, strict=True)
-            )
-        ]
-    )
+        except ValueError as error:
+            period = labels.aug_periods_to_periods[aug_period]
+            msg = f"Measurement '{var}', period {period}: {error}"
+            raise ValueError(msg) from error
+        events.append(row)
+    return np.stack(events)
 
 
 def _generate_controls_array(

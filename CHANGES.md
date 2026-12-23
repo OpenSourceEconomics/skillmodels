@@ -108,6 +108,10 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - `estimate_chs` returns standard errors also for data on one person.
 - `estimate_chs` raises an error for optimizers that need a least-squares or likelihood
   structure.
+- Errors about invalid values of limited measurements name the measurement and the
+  period.
+- CHS start values of models with limited measurements: a period without any observation
+  of a measurement is treated like a period in which it is constant.
 
 ## 0.1.1
 
