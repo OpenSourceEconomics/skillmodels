@@ -272,7 +272,8 @@ class ModelSpec:
             raise ValueError(msg)
 
     def __setstate__(self, state: Mapping[str, Any]) -> None:  # noqa: PAN002 - raw input or fields of unrelated types
-        """Restore a pickle, also of releases that stored `factors` as `_factors`."""
+        """Restore a pickle, also of releases up to 0.1.2, which had other fields."""
+        self.__dict__["missing_observed_factor_moments"] = frozendict()
         self.__dict__.update(
             {("factors" if k == "_factors" else k): v for k, v in state.items()}
         )

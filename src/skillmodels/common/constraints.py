@@ -15,7 +15,12 @@ import skillmodels.common.transition_functions as t_f_module
 from skillmodels._typing import ParamsKey
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
 from skillmodels.common.params_index import get_investment_eq_index_tuples
-from skillmodels.common.selector import align_index_names, as_row_keys, select_by_loc
+from skillmodels.common.selector import (
+    align_index_names,
+    as_multi_index,
+    as_row_keys,
+    select_by_loc,
+)
 from skillmodels.common.types import (
     Anchoring,
     ControlFunctionInfo,
@@ -52,17 +57,7 @@ def _equality_constraint_loc(c: om.constraints.Constraint) -> pd.MultiIndex | No
     keywords = getattr(c.selector, "keywords", None)
     if not keywords:
         return None
-    return _as_multi_index(keywords.get("loc"))
-
-
-def _as_multi_index(loc: object) -> pd.MultiIndex | None:  # noqa: PAN001 - loc of a selector of the user
-    """Return a `loc` that lists full parameter names as a `MultiIndex`."""
-    if isinstance(loc, pd.MultiIndex):
-        return loc
-    loc = as_row_keys(loc)
-    if isinstance(loc, list) and loc and all(isinstance(tup, tuple) for tup in loc):
-        return pd.MultiIndex.from_tuples(loc)
-    return None
+    return as_multi_index(keywords.get("loc"))
 
 
 def _pairwise_equality_locs(
@@ -1020,7 +1015,7 @@ def enforce_fixed_constraints(
                 # `__post_init__` refuses None, which is only the default because the
                 # base class has fields with defaults.
                 value = float(constraint.value)  # ty: ignore[invalid-argument-type]
-                params.loc[constraint.loc, "value"] = value
+                params.loc[as_row_keys(constraint.loc), "value"] = value
 
     # Setting via loc may expand the index, so reduce to the original index
     return params.loc[params_template.index].astype(float)
