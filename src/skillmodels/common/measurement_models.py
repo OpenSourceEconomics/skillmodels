@@ -85,8 +85,9 @@ class TobitMeasurement:
     partition that does not depend on `y*`. Whether an observation is a value, an
     interval or missing does not depend on `y*` or the factors, given the observed data.
 
-    If the intervals of a period have only one finite end in common and no value is
-    observed inside the bounds, the data do not determine the scale: fix or tie `sigma`.
+    If all intervals and censored values of a period have one finite end in common and
+    no value is observed inside the bounds, the data do not determine the scale: fix or
+    tie `sigma`.
     """
 
     lower: ConfigFloat | None = 0.0
@@ -96,7 +97,8 @@ class TobitMeasurement:
     interval_columns: Pair[str] | None = None
     """Names of the data columns with the lower and the upper end of the latent
     interval of each observation whose value is missing, or `None`. Both ends are
-    NaN where no interval is observed; `-inf` / `inf` mark an open end. `lower` keeps
+    NaN where no interval is observed; `-inf` / `inf` mark an open end. A large number
+    is a finite end, which would distort the start values. `lower` keeps
     its default of 0; pass `lower=None` for a response without a lower bound."""
 
     def __post_init__(self) -> None:  # noqa: D105

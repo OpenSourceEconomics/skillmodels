@@ -152,8 +152,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - Public functions convert a Python `int` passed to a `float` parameter to a `float`,
   also inside tuples and lists, and refuse booleans for numbers (`skillmodels._beartype_conf.entry_point`). The test suite checks internal code
   without the numeric tower, so internal code receives exactly the annotated type.
-- Errors about invalid values of limited measurements name the measurement and the
-  period.
+- Errors of the CHS estimator about invalid values of limited measurements name the
+  measurement and the period.
 - CHS start values of models with limited measurements: a period without any observation
   of a measurement is treated like a period in which it is constant.
 

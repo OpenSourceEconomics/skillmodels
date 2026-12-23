@@ -244,9 +244,27 @@ def test_start_values_exist_for_a_period_with_intervals_only(strategy) -> None:
         data=data,
         chs_options=CHSEstimationOptions(start_params_strategy=strategy),
     )
-    value, gradient = inputs["loglike_and_gradient"](inputs["params_template"])
+    params = inputs["params_template"]
+    value, gradient = inputs["loglike_and_gradient"](params)
     assert np.isfinite(value)
     assert np.isfinite(gradient).all()
+    # The means of the finite ends seed the parameters, not the neutral values.
+    assert 0.1 < params.loc[("loadings", 0, "c1", "skills"), "value"] < 0.6
+    assert 0.05 < params.loc[("meas_sds", 0, "c1", "-"), "value"] < 0.45
+
+
+@pytest.mark.parametrize("strategy", ["spearman", "amn"])
+def test_a_period_without_observations_gets_the_neutral_start_values(strategy) -> None:
+    data = _data(n_obs=200)
+    first = data.index.get_level_values("period") == 0
+    data.loc[first, ["c1", "c1_lo", "c1_hi"]] = np.nan
+    params = get_maximization_inputs(
+        model_spec=_model(),
+        data=data,
+        chs_options=CHSEstimationOptions(start_params_strategy=strategy),
+    )["params_template"]
+    assert params.loc[("loadings", 0, "c1", "skills"), "value"] == 1.0
+    assert params.loc[("meas_sds", 0, "c1", "-"), "value"] == 0.5
 
 
 def test_from_dict_parses_interval_columns() -> None:
@@ -322,9 +340,9 @@ def test_invalid_interval_observations_raise(value, low, high, match) -> None:
 
 
 def test_interval_ends_stored_in_32_bit_may_equal_a_bound() -> None:
-    bounds = (0.3, 1.6)
+    bounds = (0.7, 1.6)
     stored = np.array(bounds, dtype=np.float32).astype(float)
-    assert stored[0] != bounds[0]
+    assert stored[0] < bounds[0]
     assert stored[1] > bounds[1]
     got = classify_observations(
         np.array([np.nan]),
@@ -384,12 +402,20 @@ def test_process_data_reports_a_missing_interval_column() -> None:
 def test_interval_observations_with_missing_controls_are_dropped() -> None:
     model = _model().with_controls(("x",))
     data = _data(n_obs=6).assign(x=1.0)
-    data.loc[(1, 0), "x"] = np.nan
+    # The interval is the only observation of this person and period.
+    data.loc[(1, 0), ["x", "g1", "g2"]] = np.nan
     with pytest.warns(UserWarning, match="NaNs in the controls"):
         out = _process(model, data)
     row = list(process_model(model).update_info.index).index((0, "c1"))
     assert np.asarray(out["events"])[row, 1] == E.MISSING
     assert np.isnan(np.asarray(out["interval_bounds"])[row, 1]).all()
+
+
+def test_invalid_intervals_raise_also_in_rows_with_missing_controls() -> None:
+    data = _data(n_obs=6).assign(x=1.0)
+    data.loc[(1, 0), ["x", "c1_lo", "c1_hi"]] = [np.nan, 0.5, _UPPER + 0.1]
+    with pytest.raises(ValueError, match=r"'c1', period 0: .* outside the censoring"):
+        _process(_model().with_controls(("x",)), data)
 
 
 def test_loglikeobs_equals_scalar_assumed_density_reference(interval_inputs) -> None:
