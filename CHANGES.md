@@ -82,7 +82,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   ranges and variance decompositions can change.
 - Transition plots use the person-periods in which all factors are observed.
 - `estimate_chs` maximizes with `optimagic.maximize` and then computes the inference
-  with `estimagic.estimate_ml`.
+  with `estimagic.estimate_ml`. An estimate at the bound of a `LinearConstraint` no
+  longer raises an error because of rounding.
 - `get_maximization_inputs` returns `scores`, the derivatives of the per-observation
   log-likelihoods. `estimate_chs` uses them for the standard errors in place of
   numerical derivatives. Set `estimate_ml_options={"jacobian": None}` for the latter.

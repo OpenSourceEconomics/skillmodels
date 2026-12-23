@@ -268,6 +268,52 @@ def test_standard_errors_from_scores_equal_those_from_numerical_derivatives(
     pd.testing.assert_series_equal(by_scores, numerical, rtol=1e-4)
 
 
+def test_estimate_at_the_bound_of_a_linear_constraint_is_not_lost():
+    """The weighted sum of the estimates exceeds the bound by a rounding error."""
+    model, data, start = _one_factor_model()
+    names = [("loadings", t, y, "f") for t, y in ((0, "y2"), (0, "y3"), (1, "y2"))]
+    start.loc[names, "value"] = 0.85
+    weights = [0.86, 0.453, 0.544]
+    upper = 0.9 * sum(weights)
+    result = estimate_chs(
+        model,
+        data,
+        CHSEstimationOptions(start_params_strategy="none"),
+        start_params=start,
+        constraints=[
+            om.LinearConstraint(
+                selector=lambda params: params.loc[names],
+                weights=weights,
+                upper_bound=upper,
+            )
+        ],
+    )
+    assert result.params.loc[names, "value"] @ weights == pytest.approx(upper)
+    assert result.likelihood_result.se(seed=0)["value"].notna().sum() > 10
+
+
+def test_log_options_reach_the_optimizer(monkeypatch):
+    captured = {}
+
+    def fake_maximize(**kwargs):
+        captured.update(kwargs)
+        raise StopIteration
+
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
+    logging = {"logging": "x.db", "log_options": {"if_database_exists": "replace"}}
+    model, data, start = _one_factor_model()
+    with pytest.raises(StopIteration):
+        estimate_chs(
+            model,
+            data,
+            CHSEstimationOptions(
+                start_params_strategy="none", estimate_ml_options=logging
+            ),
+            start_params=start,
+        )
+    assert {key: captured[key] for key in logging} == logging
+
+
 def test_scores_warn_if_they_are_not_finite():
     model, data, params = _one_factor_model()
     inputs = get_maximization_inputs(

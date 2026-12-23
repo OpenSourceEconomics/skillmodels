@@ -10,6 +10,7 @@ power-user escape hatch for callers who want to drive the optimiser themselves.
 
 import dataclasses
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import optimagic as om
@@ -163,7 +164,7 @@ def estimate_chs(
     # models. The OPG uses the AD scores, which cost about one gradient; a
     # numerical Jacobian costs about n_params likelihood evaluations. Both are
     # overridable via `options.estimate_ml_options`.
-    estimate_ml_kwargs = {
+    estimate_ml_kwargs: dict[str, Any] = {  # noqa: PAN002 - options of estimagic
         "hessian": False,
         "jacobian": max_inputs["scores"],
         **to_plain_dict(options.estimate_ml_options),
@@ -185,6 +186,7 @@ def estimate_chs(
         constraints=list(all_constraints),
         error_handling=options.error_handling,
         logging=estimate_ml_kwargs.pop("logging", None),
+        log_options=estimate_ml_kwargs.pop("log_options", None),
     )
     res = estimate_ml(
         loglike=max_inputs["loglikeobs"],
