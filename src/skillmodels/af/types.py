@@ -67,7 +67,7 @@ class AFEstimationOptions:
     moments per period (factor-analysis identification) to seed
     loadings, sigma_meas, sigma_shock, and sigma_inv. `"constant"`
     reproduces the legacy 0.5 / 0.5*obs_sd defaults; provided for
-    regression testing and pre-fix reproducibility. `"none"` is accepted
+    regression testing and reproducing earlier results. `"none"` is accepted
     for cross-estimator symmetry and behaves identically to `"constant"`
     (AF always needs concrete per-period starts, so there is no NaN-leave
     mode; the static defaults stand and the caller's `start_params`

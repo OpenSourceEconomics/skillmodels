@@ -69,7 +69,7 @@ def test_reconcile_start_to_equality_propagates_fixed_member_value():
     When a pairwise-equality group contains a `FixedConstraintWithValue` member,
     the shared start value must be that fixed value, so that enforcing the fix and
     then reconciling do not fight each other; averaging would move the fixed
-    coordinate off its target. Regression for audit finding F10.
+    coordinate off its target.
     """
     names = ["category", "period", "name1", "name2"]
     index = pd.MultiIndex.from_tuples(
@@ -211,8 +211,9 @@ def test_constant_factor_shock_constraints_only_target_existing_rows() -> None:
         and c.loc[0] == "shock_sds"
     ]
     assert shock_fixes, "the constant factor must have its shocks pinned to 0"
+    locs = set(index)
     for c in shock_fixes:
-        assert c.loc in index, f"orphan shock constraint {c.loc} not in params index"
+        assert c.loc in locs, f"orphan shock constraint {c.loc} not in params index"
 
 
 def test_transition_simplex_constraints_only_target_existing_rows() -> None:
@@ -353,14 +354,14 @@ def _to_dict(c: om.constraints.Constraint) -> dict[str, Any]:
     if isinstance(c, FixedConstraintWithValue):
         return {"loc": c.loc, "type": "fixed", "value": c.value}
     if isinstance(c, om.PairwiseEqualityConstraint):
-        locs = [s.keywords["loc"] for s in c.selectors]  # ty: ignore[unresolved-attribute]
+        locs = [s.keywords["loc"] for s in c.selectors]  # ty: ignore[missing-attribute]
         return {"loc": locs, "type": "pairwise_equality"}
     if isinstance(c, om.ProbabilityConstraint):
-        return {"loc": c.selector.keywords["loc"], "type": "probability"}  # ty: ignore[unresolved-attribute]
+        return {"loc": c.selector.keywords["loc"], "type": "probability"}  # ty: ignore[missing-attribute]
     if isinstance(c, om.IncreasingConstraint):
-        return {"loc": c.selector.keywords["loc"], "type": "increasing"}  # ty: ignore[unresolved-attribute]
+        return {"loc": c.selector.keywords["loc"], "type": "increasing"}  # ty: ignore[missing-attribute]
     if isinstance(c, om.EqualityConstraint):
-        return {"loc": c.selector.keywords["loc"], "type": "equality"}  # ty: ignore[unresolved-attribute]
+        return {"loc": c.selector.keywords["loc"], "type": "equality"}  # ty: ignore[missing-attribute]
     raise TypeError(type(c))
 
 

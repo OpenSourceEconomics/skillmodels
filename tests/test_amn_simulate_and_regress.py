@@ -488,7 +488,7 @@ def _cf_control_structural() -> MinimumDistanceResult:
 def test_simulate_and_regress_keeps_non_instrument_observed_controls():
     """A non-instrument observed factor stays a production control under a CF.
 
-    Regression for audit F8: under an active control function the production
+    Under an active control function the production
     design dropped ALL observed factors (treating every one as an excluded
     instrument), so a genuine observed control silently vanished from the
     production equation (its column index was clamped under jax.vmap). Only

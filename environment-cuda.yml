@@ -18,7 +18,7 @@ dependencies:
   # CUDA toolchain (required for the cuda12 JAX wheel below)
   - cuda-nvcc >=12
   # Python + core scientific stack
-  - python ~=3.14.0
+  - python ~=3.15.0
   - scipy >=1.16.0
   - h5py >=3.16.0,<4
   # Skillmodels conda deps

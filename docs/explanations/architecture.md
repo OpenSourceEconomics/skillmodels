@@ -72,7 +72,7 @@ entirely below the spec:
   index, labels, and transition info. The Kalman filter is not invoked; period-specific
   Halton designs replace the predict step.
 - **AMN** likewise calls `process_model` for the index/labels, then runs its three-stage
-  pipeline. The result re-uses the same params DataFrame format so the AMN output can
+  pipeline. The result reuses the same params DataFrame format so the AMN output can
   seed CHS or AF estimation when desired.
 
 `process_model` itself is structural: it takes only the spec and produces shapes,
