@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
+from numpy.typing import NDArray
 
 from skillmodels.chs.clipping import soft_clipping
 from skillmodels.chs.halfline import (
@@ -23,6 +24,7 @@ from skillmodels.chs.likelihood import (
     predict_if_observed_later,
 )
 from skillmodels.chs.options import CHSEstimationOptions
+from skillmodels.common.measurement_models import ObservationEvent
 from skillmodels.common.parse_params import parse_params
 from skillmodels.common.types import (
     Dimensions,
@@ -43,6 +45,7 @@ def log_likelihood(
     dimensions: Dimensions,
     labels: Labels,
     chs_estimation_options: CHSEstimationOptions,
+    iteration_to_update: NDArray[np.integer],
     is_measurement_iteration: Array | np.ndarray,
     is_predict_iteration: Array | np.ndarray,
     iteration_to_period: Array | np.ndarray,
@@ -73,6 +76,8 @@ def log_likelihood(
         labels: Labels for the model quantities like factors, periods, controls,
             stagemap and stages.
         chs_estimation_options: Options for estimation including clipping bounds.
+        iteration_to_update: Array mapping iteration index to the row of
+            `measurements`, or to -1 in periods without any update.
         is_measurement_iteration: Boolean array indicating which iterations are
             measurement updates.
         is_predict_iteration: Boolean array indicating which iterations are predict
@@ -111,14 +116,23 @@ def log_likelihood(
         "log_mixture_weights": log_mixture_weights,
     }
 
+    is_update = iteration_to_update >= 0
+    # Iterations without update get any parameters and only missing measurements.
+    measurements = jnp.where(
+        is_update[:, None], measurements[iteration_to_update], jnp.nan
+    )
+    if events is not None:
+        events = jnp.where(
+            is_update[:, None], events[iteration_to_update], ObservationEvent.MISSING
+        )
     observed_later, observed_from_period = get_observation_masks(
         measurements, iteration_to_period, events=events
     )
     loop_args = {
         "period": iteration_to_period,
-        "loadings": parsed_params.loadings,
-        "control_params": parsed_params.controls,
-        "meas_sds": parsed_params.meas_sds,
+        "loadings": parsed_params.loadings[iteration_to_update],
+        "control_params": parsed_params.controls[iteration_to_update],
+        "meas_sds": parsed_params.meas_sds[iteration_to_update],
         "measurements": measurements,
         "is_measurement_iteration": is_measurement_iteration,
         "is_predict_iteration": is_predict_iteration,
@@ -128,6 +142,7 @@ def log_likelihood(
             limited_updates=limited_updates,
             meas_sds=parsed_params.meas_sds,
             params=params,
+            iteration_to_update=iteration_to_update,
             interval_bounds=interval_bounds,
         ),
     }
@@ -145,6 +160,10 @@ def log_likelihood(
     )
 
     static_out = jax.lax.scan(_body, carry, loop_args)[1]
+    without_update = {
+        key: static_out[key][~is_update] for key in ("states", "log_mixture_weights")
+    }
+    static_out = {key: val[is_update] for key, val in static_out.items()}
 
     # clip contributions before aggregation to preserve as much information as
     # possible.
@@ -180,9 +199,16 @@ def log_likelihood(
     out["initial_log_mixture_weights"] = initial_log_mixture_weights
 
     out["filtered_states"] = jnp.where(
-        observed_from_period[..., None, None], static_out["states"], jnp.nan
+        observed_from_period[is_update][..., None, None], static_out["states"], jnp.nan
     )
     out["log_mixture_weights"] = static_out["log_mixture_weights"]
+    out["states_without_update"] = jnp.where(
+        observed_from_period[~is_update][..., None, None],
+        without_update["states"],
+        jnp.nan,
+    )
+    out["log_mixture_weights_without_update"] = without_update["log_mixture_weights"]
+    out["periods_without_update"] = np.asarray(iteration_to_period)[~is_update]
 
     return out
 

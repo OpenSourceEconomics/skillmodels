@@ -23,7 +23,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.special import log_ndtr
+from scipy.special import log_ndtr, ndtr
 from test_chs_halfline import _assert_update_close, _prior, _quadrature_update
 from test_chs_limited_measurements import _N_PERIODS, _TRUE, _shifted
 from test_chs_ordered_probit import _truncated_normal
@@ -343,7 +343,10 @@ def test_process_data_returns_the_interval_bounds_of_each_update() -> None:
     )
     assert np.isnan(bounds[[0, 1]]).all()
     events = np.asarray(out["events"])
-    assert events[2].tolist() == [E.INTERVAL, *events[2, 1:].tolist()]
+    expected = _classify(
+        data.xs(0, level="period")["c1"].to_numpy(), bounds[2, :, 0], bounds[2, :, 1]
+    )
+    np.testing.assert_array_equal(events[2], expected)
 
 
 def test_process_data_reports_a_missing_interval_column() -> None:
@@ -358,7 +361,9 @@ def test_interval_observations_with_missing_controls_are_dropped() -> None:
     data.loc[(1, 0), "x"] = np.nan
     with pytest.warns(UserWarning, match="NaNs in the controls"):
         out = _process(model, data)
-    assert np.asarray(out["events"])[1, 1] == E.MISSING
+    row = list(process_model(model).update_info.index).index((0, "c1"))
+    assert np.asarray(out["events"])[row, 1] == E.MISSING
+    assert np.isnan(np.asarray(out["interval_bounds"])[row, 1]).all()
 
 
 def test_loglikeobs_equals_scalar_assumed_density_reference(interval_inputs) -> None:
@@ -598,3 +603,32 @@ def test_endogenous_factor_periods_keep_the_interval_columns() -> None:
         np.asarray(out["interval_bounds"])[row],
         data.xs(1, level="period")[list(_COLUMNS)].to_numpy(),
     )
+
+
+def test_interval_after_a_period_without_measurements() -> None:
+    """The state follows a random walk through the empty period."""
+    measures = (("y",), (), ("y",))
+    model = ModelSpec(
+        factors={
+            "f": FactorSpec(measurements=measures, transition_function="linear"),
+        },
+        measurement_models={
+            "y": TobitMeasurement(lower=-9.0, interval_columns=("lo", "hi"))
+        },
+    )
+    data = pd.DataFrame(
+        {"y": np.nan, "lo": [np.nan, np.nan, -0.5], "hi": [np.nan, np.nan, 1.0]},
+        index=pd.MultiIndex.from_product([[0], range(3)], names=["id", "period"]),
+    )
+    inputs = get_maximization_inputs(
+        model, data, chs_options=CHSEstimationOptions(start_params_strategy="none")
+    )
+    params = inputs["params_template"]
+    unit = {"loadings", "meas_sds", "shock_sds", "initial_cholcovs", "mixture_weights"}
+    params["value"] = [
+        float(category in unit or (category == "transition" and name == "f"))
+        for category, _, _, name in params.index
+    ]
+    # Variances: initial state 1, two shocks 1 each, measurement error 1.
+    expected = np.log(np.diff(ndtr(np.array([-0.5, 1.0]) / 2.0)))
+    np.testing.assert_allclose(inputs["loglikeobs"](params), expected, rtol=1e-12)

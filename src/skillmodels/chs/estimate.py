@@ -17,17 +17,19 @@ from beartype import beartype
 from estimagic import estimate_ml
 from optimagic.algorithms import ALL_ALGORITHMS
 from optimagic.typing import AggregationLevel
+from scipy import optimize
 
 from skillmodels._beartype_conf import ESTIMATION_CONF
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.chs.types import CHSEstimationResult
 from skillmodels.common.constraints import (
+    FixedConstraintWithValue,
     enforce_fixed_constraints,
-    get_fixed_and_tied_positions,
+    get_linear_restrictions,
     get_probit_scale_constraints,
+    order_start_cutpoints,
     project_start_to_linear_equalities,
-    reconcile_start_to_equality,
 )
 from skillmodels.common.identification import (
     fail_if_initial_state_unanchored,
@@ -138,8 +140,9 @@ def estimate_chs(
             start.loc[locs, "value"], start.loc[locs, "upper_bound"]
         )
 
-    _fail_if_bounds_exclude_probit_scale(start, model_spec)
+    scales = _fail_if_bounds_exclude_probit_scale(start, model_spec)
     all_constraints = [*max_inputs["constraints"], *(constraints or [])]
+    pins = _limited_pins(start, scales, constraints or [])
     _fail_if_empty_category_is_unidentified(model_spec, data, start, all_constraints)
 
     # Write every `FixedConstraintWithValue`'s target into the start vector.
@@ -151,13 +154,18 @@ def estimate_chs(
     # of the requested value.
     start = enforce_fixed_constraints(start, all_constraints)
 
-    # `estimate_ml` (via `om.minimize`) raises `InvalidParamsError` if the start
-    # point violates any equality constraint. Seeding strategies (AMN/Spearman)
-    # and user start_params fill each member independently, so pool each equality
-    # group's seeded value onto the constraint surface -- honouring any fixed
-    # member's enforced value so the line above is not averaged away.
-    start = reconcile_start_to_equality(start, all_constraints)
-    start = project_start_to_linear_equalities(start, all_constraints)
+    # Reconcile connected ties and linear equalities in one set of coordinates.
+    start = _reconcile_start(start, all_constraints, pins)
+    # A model pin overrides an implicit robust floor, but never a bound that
+    # the caller explicitly supplied. Check even when no projection was needed.
+    if lower_bounds is not None:
+        lower = lower_bounds.reindex(start.index).dropna()
+        if (start.loc[lower.index, "value"] < lower).any():
+            raise ValueError("The reconciled start violates a supplied lower bound.")
+    if upper_bounds is not None:
+        upper = upper_bounds.reindex(start.index).dropna()
+        if (start.loc[upper.index, "value"] > upper).any():
+            raise ValueError("The reconciled start violates a supplied upper bound.")
 
     # Default to OPG/jacobian-based inference (`hessian=False`): the numerical
     # Hessian costs O(n_params**2) Kalman passes and is prohibitive on real
@@ -223,6 +231,50 @@ def _fail_if_algorithm_is_unsupported(algorithm: str) -> None:
         raise ValueError(msg)
 
 
+def _reconcile_start(
+    start: pd.DataFrame,
+    constraints: list[om.constraints.Constraint],
+    pins: pd.Series,
+) -> pd.DataFrame:
+    """Move the start values to a point that satisfies ties and linear constraints."""
+    # The means of tied cutpoints can lie beyond a neighbouring cutpoint.
+    start = project_start_to_linear_equalities(start, constraints)
+    ordered_start = order_start_cutpoints(start, constraints)
+    if ordered_start is not start:
+        start = project_start_to_linear_equalities(ordered_start, constraints)
+    if len(pins) and not start.loc[pins.index, "value"].eq(pins).all():
+        raise ValueError("Start projection changed a probit scale or first cutpoint.")
+    return start
+
+
+def _limited_pins(
+    start: pd.DataFrame,
+    scales: pd.Index,
+    constraints: list[om.constraints.Constraint],
+) -> pd.Series:
+    """Check all explicit overrides, including selectors spanning several pins."""
+    targets = pd.DataFrame({"value": np.nan}, index=start.index)
+    cut = (start.index.get_level_values(0) == "cutpoints") & (
+        start.index.get_level_values(3) == "cutpoint_1"
+    )
+    targets.loc[cut, "value"] = 0.0
+    targets.loc[start.index.isin(scales), "value"] = 1.0
+    pins = targets["value"].dropna()
+    if pins.empty:
+        return pins
+    rows = start.loc[pins.index]
+    if (rows["lower_bound"] > pins).any() or (rows["upper_bound"] < pins).any():
+        msg = "Bounds exclude a normalized probit scale or first cutpoint."
+        raise ValueError(msg)
+    for constraint in constraints:
+        if isinstance(constraint, FixedConstraintWithValue):
+            selected = np.asarray(constraint.selector(targets), dtype=float)
+            if np.any(np.isfinite(selected) & (selected != constraint.value)):
+                msg = "A fixed value conflicts with the probit scale or first cutpoint."
+                raise ValueError(msg)
+    return pins
+
+
 def _fail_if_empty_category_is_unidentified(
     model_spec: ModelSpec,
     data: pd.DataFrame,
@@ -231,11 +283,15 @@ def _fail_if_empty_category_is_unidentified(
 ) -> None:
     """Raise if the data do not determine the cutpoints of an empty category.
 
-    A category without observations in a period needs cutpoints that are fixed or tied
-    to a period in which the category is observed. Otherwise the estimates drift: the
-    last cutpoint grows without bound, neighbouring cutpoints collapse, or, for the
-    first category, the intercept grows together with all cutpoints. Two-category
-    measurements are not checked, as they are probits.
+    If a category has no observations in a period, the cutpoints and the intercept of
+    that period may be able to move in a direction in which no observed category gets
+    less probability, at any value of the factors. Then they drift, collapse to their
+    smallest distance, or are arbitrary. Fixed values, ties, linear constraints and
+    finite bounds can rule out all such directions.
+
+    The check covers the cutpoints and intercepts of ordered probits with more than two
+    categories, at given values of all other parameters. Two-category measurements are
+    probits.
     """
     ordered = {
         var: model.n_categories
@@ -259,43 +315,103 @@ def _fail_if_empty_category_is_unidentified(
         for aug_period, var in processed_model.update_info.index
         if var in ordered
     }
-    is_fixed, group = get_fixed_and_tied_positions(params, constraints)
+    empty = {
+        key: sorted(set(range(ordered[key[1]])) - codes)
+        for key, codes in observed.items()
+    }
+    if not any(empty.values()):
+        return
 
-    def is_determined(loc: tuple[str, int, str, str], category: int) -> bool:
-        tied = group == group[params.index.get_loc(loc)]
-        return bool(is_fixed[tied].any()) or any(
-            category in observed.get((aug_period, var), set())
-            for _, aug_period, var, _ in params.index[tied]
-        )
-
-    problems = []
-    for (aug_period, var), codes in observed.items():
-        n_categories = ordered[var]
-        cutpoints = [
-            ("cutpoints", aug_period, var, f"cutpoint_{k}")
-            for k in range(1, n_categories)
+    row = pd.Series(range(len(params)), index=params.index)
+    positions = {
+        (aug_period, var): [
+            int(row[loc])
+            for loc in (
+                ("controls", aug_period, var, "constant"),
+                *(
+                    ("cutpoints", aug_period, var, f"cutpoint_{k}")
+                    for k in range(1, ordered[var])
+                ),
+            )
         ]
-        for category in set(range(n_categories)) - codes:
-            if category == 0:
-                location = [("controls", aug_period, var, "constant"), *cutpoints[1:]]
-                ok = any(is_determined(loc, category) for loc in location)
-            else:
-                ok = all(
-                    is_determined(loc, category)
-                    for loc in cutpoints[category - 1 : category + 1]
-                )
-            if not ok:
-                period = labels.aug_periods_to_periods[aug_period]
-                problems.append(f"  - '{var}', period {period}: category {category}")
+        for aug_period, var in observed
+    }
+    can_move = _can_move_without_loss(params, constraints, observed, positions)
+    problems = [
+        f"  - '{var}', period {labels.aug_periods_to_periods[aug_period]}: "
+        f"category {category}"
+        for (aug_period, var), categories in empty.items()
+        if categories and can_move[positions[aug_period, var]].any()
+        for category in categories
+    ]
     if problems:
         msg = (
             "The data do not determine the cutpoints of these ordered-probit "
             "categories, which have no observations:\n"
             + "\n".join(problems)
-            + "\nTie the cutpoints to those of a period in which the category is "
-            "observed (`om.EqualityConstraint`), fix them, or merge categories."
+            + "\nTie the cutpoints, and if necessary the intercept, to those of a "
+            "period in which the category is observed (`om.EqualityConstraint`), fix "
+            "them, or merge categories."
         )
         raise ValueError(msg)
+
+
+def _can_move_without_loss(
+    params: pd.DataFrame,
+    constraints: list[om.constraints.Constraint],
+    observed: dict[tuple[int, str], set[float]],
+    positions: dict[tuple[int, str], list[int]],
+) -> np.ndarray:
+    """Return which intercepts and cutpoints can move without a loss of likelihood.
+
+    `positions` has the rows of the intercept `a` and of the cutpoints `c_1, c_2, ...`
+    of each measurement. Category `k` has the latent interval `(c_k - a, c_{k+1} - a]`.
+    A direction is free of loss if the interval of no observed category gets smaller at
+    either end. The smallest distance of the cutpoints does not count as a restriction:
+    it only stops the collapse of an empty category.
+    """
+    columns = np.array(sorted({i for rows in positions.values() for i in rows}))
+    column = {position: j for j, position in enumerate(columns)}
+
+    rows, lower, upper = [], [], []
+    for key, codes in observed.items():
+        intercept, *cutpoints = (column[i] for i in positions[key])
+        for k, cutpoint in enumerate(cutpoints):
+            row = np.zeros(len(columns))
+            row[cutpoint] += 1.0
+            row[intercept] -= 1.0
+            rows.append(row)
+            # The boundary is the upper end of category k and the lower end of k + 1.
+            lower.append(0.0 if k in codes else -np.inf)
+            upper.append(0.0 if k + 1 in codes else np.inf)
+    for r in get_linear_restrictions(params, constraints):
+        if r.is_cutpoint_distance or not np.isin(r.positions, columns).any():
+            continue
+        row = np.zeros(len(params))
+        np.add.at(row, r.positions, r.weights)
+        rows.append(row[columns])
+        lower.append(0.0 if np.isfinite(r.lower) else -np.inf)
+        upper.append(0.0 if np.isfinite(r.upper) else np.inf)
+
+    bounds = params.iloc[columns]
+    box = optimize.Bounds(
+        np.where(np.isfinite(bounds["lower_bound"]), 0.0, -1.0),
+        np.where(np.isfinite(bounds["upper_bound"]), 0.0, 1.0),
+    )
+    restrictions = optimize.LinearConstraint(np.array(rows), lower, upper)
+    out = np.zeros(len(params), dtype=bool)
+    for key, codes in observed.items():
+        if len(codes) > len(positions[key]) - 1:
+            continue
+        for position in positions[key]:
+            for sign in (1.0, -1.0):
+                objective = np.zeros(len(columns))
+                objective[column[position]] = -sign
+                solution = optimize.milp(
+                    c=objective, constraints=restrictions, bounds=box
+                )
+                out[position] |= -solution.fun > 1e-6
+    return out
 
 
 def _allow_rounding_error(
@@ -318,8 +434,8 @@ def _allow_rounding_error(
 
 def _fail_if_bounds_exclude_probit_scale(
     start: pd.DataFrame, model_spec: ModelSpec
-) -> None:
-    """Raise if user bounds exclude the unit error SD of a probit measurement."""
+) -> pd.Index:
+    """Check the unit error SD bounds and return the normalized rows."""
     locs = [
         c.loc
         for c in get_probit_scale_constraints(
@@ -335,6 +451,7 @@ def _fail_if_bounds_exclude_probit_scale(
             f"bounds exclude 1 for {list(bad.index)}."
         )
         raise ValueError(msg)
+    return bounds.index
 
 
 def _fail_if_unknown_parameters(
