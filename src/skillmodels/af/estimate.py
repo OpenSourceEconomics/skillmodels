@@ -1,5 +1,6 @@
 """Main driver for the AF estimation procedure."""
 
+from collections.abc import Sequence
 from typing import cast
 
 import jax
@@ -39,7 +40,7 @@ def estimate_af(
     options: AFEstimationOptions | None = None,
     start_params: pd.DataFrame | None = None,
     fixed_params: pd.DataFrame | None = None,
-    constraints: list[om.constraints.Constraint] | None = None,
+    constraints: Sequence[om.constraints.Constraint] | None = None,
 ) -> AFEstimationResult:
     """Estimate a latent factor model using the Antweiler-Freyberger method.
 
@@ -107,7 +108,12 @@ def estimate_af(
     af_options = options
 
     _validate_af_inputs(
-        data, model_spec, fixed_params, constraints, start_params, af_options
+        data,
+        model_spec,
+        fixed_params,
+        tuple(constraints or ()),
+        start_params,
+        af_options,
     )
     processed_model = process_model(model_spec)
 
@@ -182,7 +188,7 @@ def estimate_af(
 
     frames_by_period = _frames_by_period_from_data(data, n_periods)
 
-    equality_groups = _extract_equality_groups(constraints)
+    equality_groups = _extract_equality_groups(tuple(constraints or ()))
     step_constraints = constraints
 
     # Step 0: Initial period
@@ -197,20 +203,22 @@ def estimate_af(
         fixed_params=fixed_params,
         observed_factors=observed_factors,
         observed_factor_values=period_data[0].get("observed_factors"),
-        user_constraints=step_constraints,
+        user_constraints=tuple(step_constraints or ()),
     )
 
     period_results: list[AFPeriodResult] = [period_0_result]
     conditional_dists: list[ConditionalDistribution] = [cond_dist]
     fixed_params = _propagate_equality_groups(
-        period_results=period_results,
+        period_results=tuple(period_results),
         fixed_params=fixed_params,
         equality_groups=equality_groups,
     )
 
     # Steps 1..T-1: Transition periods
     for t in range(1, n_periods):
-        measurements_pt = get_measurements_per_factor(model_spec.factors, period=t)
+        measurements_pt = get_measurements_per_factor(
+            frozendict(model_spec.factors), period=t
+        )
         if not measurements_pt:
             break
 
@@ -224,7 +232,7 @@ def estimate_af(
             for spec in model_spec.factors.values()
         )
         historical = (
-            HistoricalParams.from_param_frames([r.params for r in period_results])
+            HistoricalParams.from_param_frames(tuple(r.params for r in period_results))
             if needs_historical
             else None
         )
@@ -249,12 +257,12 @@ def estimate_af(
             ),
             start_params=start_params,
             fixed_params=fixed_params,
-            user_constraints=step_constraints,
+            user_constraints=tuple(step_constraints or ()),
         )
         period_results.append(period_t_result)
         conditional_dists.append(cond_dist)
         fixed_params = _propagate_equality_groups(
-            period_results=period_results,
+            period_results=tuple(period_results),
             fixed_params=fixed_params,
             equality_groups=equality_groups,
         )
@@ -288,7 +296,7 @@ def estimate_af(
 
 def _frames_by_period_from_data(
     data: pd.DataFrame, n_periods: int
-) -> dict[int, pd.DataFrame]:
+) -> frozendict[int, pd.DataFrame]:
     """Build per-period individual-ID-indexed frames for the calendar adapter.
 
     The adapter pairs each individual's destination-skill and source-investment rows by
@@ -296,11 +304,13 @@ def _frames_by_period_from_data(
     concatenated. Level 1 is the period level (level 0 is the individual ID).
     """
     available_periods = set(data.index.get_level_values(1))
-    return {
-        p: cast("pd.DataFrame", data.xs(p, level=1))
-        for p in range(n_periods)
-        if p in available_periods
-    }
+    return frozendict(
+        {
+            p: cast("pd.DataFrame", data.xs(p, level=1))
+            for p in range(n_periods)
+            if p in available_periods
+        }
+    )
 
 
 def _align_adapter_panel(data: pd.DataFrame, n_periods: int) -> pd.DataFrame:
@@ -337,7 +347,7 @@ def _validate_af_inputs(
     data: pd.DataFrame,
     model_spec: ModelSpec,
     fixed_params: pd.DataFrame | None,
-    constraints: list[om.constraints.Constraint] | None,
+    constraints: tuple[om.constraints.Constraint, ...] | None,
     start_params: pd.DataFrame | None,
     af_options: AFEstimationOptions,
 ) -> None:
@@ -390,7 +400,7 @@ def _extract_period_data(
     controls_names: tuple[str, ...],
     model_spec: ModelSpec,
     observed_factors: tuple[str, ...] = (),
-) -> dict[int, dict[str, Array]]:
+) -> frozendict[int, frozendict[str, Array]]:
     """Extract measurement, control, and observed factor arrays per period.
 
     Return:
@@ -398,13 +408,15 @@ def _extract_period_data(
         "observed_factors": Array (if any)}.
 
     """
-    period_data: dict[int, dict[str, Array]] = {}
+    period_data: dict[int, frozendict[str, Array]] = {}
 
     idx_names = data.index.names
     period_col = str(idx_names[1])
 
     for t in range(n_periods):
-        measurements_pt = get_measurements_per_factor(model_spec.factors, period=t)
+        measurements_pt = get_measurements_per_factor(
+            frozendict(model_spec.factors), period=t
+        )
         if not measurements_pt:
             continue
 
@@ -444,9 +456,9 @@ def _extract_period_data(
                 period_df, observed_factors
             )
 
-        period_data[t] = entry
+        period_data[t] = frozendict(entry)
 
-    return period_data
+    return frozendict(period_data)
 
 
 def _extract_observed_factors(
@@ -464,8 +476,8 @@ def _extract_observed_factors(
 
 
 def _extract_equality_groups(
-    constraints: list[om.constraints.Constraint] | None,
-) -> list[pd.MultiIndex]:
+    constraints: tuple[om.constraints.Constraint, ...] | None,
+) -> tuple[pd.MultiIndex, ...]:
     """Pull cross-period equality groups out of an optimagic constraints list.
 
     Honours `om.EqualityConstraint` instances whose selector is built via
@@ -474,7 +486,7 @@ def _extract_equality_groups(
     equal — those are the equality groups returned here.
     """
     if not constraints:
-        return []
+        return ()
     groups: list[pd.MultiIndex] = []
     for c in constraints:
         if not isinstance(c, om.EqualityConstraint):
@@ -486,14 +498,14 @@ def _extract_equality_groups(
         loc = keywords["loc"]
         if isinstance(loc, pd.MultiIndex) and len(loc) > 1:
             groups.append(loc)
-    return groups
+    return tuple(groups)
 
 
 def _propagate_equality_groups(
     *,
-    period_results: list[AFPeriodResult],
+    period_results: tuple[AFPeriodResult, ...],
     fixed_params: pd.DataFrame | None,
-    equality_groups: list[pd.MultiIndex],
+    equality_groups: tuple[pd.MultiIndex, ...],
 ) -> pd.DataFrame | None:
     """Propagate just-estimated values to all members of cross-period equality groups.
 

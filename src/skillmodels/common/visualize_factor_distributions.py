@@ -1,7 +1,7 @@
 """Functions to visualize distributions of latent factors."""
 
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from typing import Any
 
@@ -14,6 +14,7 @@ from plotly.subplots import make_subplots
 from scipy.stats import gaussian_kde, norm
 
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
+from skillmodels._typing import KeywordArguments, LooseKeywordArguments, Names
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_model import process_model
 from skillmodels.common.types import ProcessedModel
@@ -22,20 +23,20 @@ from skillmodels.common.utils_plotting import get_layout_kwargs, get_make_subplo
 
 @entry_point(DIAGNOSTICS_CONF)
 def combine_distribution_plots(
-    kde_plots: dict[str, go.Figure],
-    contour_plots: dict[tuple[str, str], go.Figure],
-    surface_plots: dict[tuple[str, str], go.Figure] | None = None,
-    factor_order: list[str] | tuple[str, ...] | None = None,
-    factor_mapping: dict[str, str] | None = None,
-    make_subplot_kwargs: dict[str, Any] | None = None,
+    kde_plots: Mapping[str, go.Figure],
+    contour_plots: Mapping[tuple[str, str], go.Figure],
+    surface_plots: Mapping[tuple[str, str], go.Figure] | None = None,
+    factor_order: Names | None = None,
+    factor_mapping: Mapping[str, str] | None = None,
+    make_subplot_kwargs: LooseKeywordArguments | None = None,
     *,
     sharex: bool = False,
     sharey: bool = False,
     line_width: float = 1.5,
     showlegend: bool = False,
-    layout_kwargs: dict[str, Any] | None = None,
-    legend_kwargs: dict[str, Any] | None = None,
-    title_kwargs: dict[str, Any] | None = None,
+    layout_kwargs: LooseKeywordArguments | None = None,
+    legend_kwargs: LooseKeywordArguments | None = None,
+    title_kwargs: LooseKeywordArguments | None = None,
     eye_x: float = 2.2,
     eye_y: float = 2.2,
     eye_z: float = 1.0,
@@ -87,22 +88,27 @@ def combine_distribution_plots(
     contour_plots = deepcopy(contour_plots)
     surface_plots = deepcopy(surface_plots)
     factors = list(kde_plots.keys())
-    factor_names = _process_factor_mapping_dist(mapper=factor_mapping, factors=factors)
-    ordered_factors = _get_ordered_factors(factor_order=factor_order, factors=factors)
+    factor_names = _process_factor_mapping_dist(
+        mapper=frozendict(factor_mapping or {}), factors=tuple(factors)
+    )
+    ordered_factors = _get_ordered_factors(
+        factor_order=None if factor_order is None else tuple(factor_order),
+        factors=tuple(factors),
+    )
     make_subplot_kwargs = get_make_subplot_kwargs(
         sharex=sharex,
         sharey=sharey,
         column_order=ordered_factors,
         row_order=ordered_factors,
-        make_subplot_kwargs=make_subplot_kwargs,
+        make_subplot_kwargs=frozendict(make_subplot_kwargs or {}),
         add_scenes=True,
     )
 
     fig = make_subplots(**make_subplot_kwargs)
     layout_kwargs = get_layout_kwargs(
-        layout_kwargs=layout_kwargs,
-        legend_kwargs=legend_kwargs,
-        title_kwargs=title_kwargs,
+        layout_kwargs=frozendict(layout_kwargs or {}),
+        legend_kwargs=frozendict(legend_kwargs or {}),
+        title_kwargs=frozendict(title_kwargs or {}),
         showlegend=showlegend,
         columns=ordered_factors,
         rows=ordered_factors,
@@ -165,8 +171,8 @@ def univariate_densities(
     model_spec: ModelSpec,
     period: int,
     *,
-    filtered_states: pd.DataFrame | dict[str, pd.DataFrame] | list[pd.DataFrame],
-    factors: list[str] | tuple[str, ...] | None = None,
+    filtered_states: pd.DataFrame | Mapping[str, pd.DataFrame] | Sequence[pd.DataFrame],
+    factors: Names | None = None,
     observed_factors: bool = False,
     show_curve: bool = True,
     show_hist: bool = False,
@@ -174,9 +180,9 @@ def univariate_densities(
     curve_type: str = "kde",
     colorscale: str = "D3",
     bin_size: float = 1.0,
-    distplot_kwargs: dict[str, Any] | None = None,
-    layout_kwargs: dict[str, Any] | None = None,
-) -> dict[str, go.Figure]:
+    distplot_kwargs: LooseKeywordArguments | None = None,
+    layout_kwargs: LooseKeywordArguments | None = None,
+) -> frozendict[str, go.Figure]:
     """Get dictionary with kernel density estimate plots for each factor.
 
     Plots kernel densities for latent factors and collects them in a dictionary
@@ -222,12 +228,12 @@ def univariate_densities(
     processed_model = process_model(model_spec)
     factors = _get_factors(
         model=processed_model,
-        factors=factors,
+        factors=None if factors is None else tuple(factors),
         observed_factors=observed_factors,
     )
     observed_states = _get_data_observed_factors(data=data, factors=factors)
     df = _process_data(
-        states=states,
+        states=_freeze_states(states),
         period=period,
         factors=factors,
         aug_periods_to_periods=processed_model.labels.aug_periods_to_periods,
@@ -243,15 +249,15 @@ def univariate_densities(
         bin_size=bin_size,
         scenarios=scenarios,
         colorscale=colorscale,
-        distplot_kwargs=distplot_kwargs,
+        distplot_kwargs=frozendict(distplot_kwargs or {}),
     )
     plots_dict = {}
-    layout_kwargs = get_layout_kwargs(layout_kwargs)
+    layout_kwargs = get_layout_kwargs(frozendict(layout_kwargs or {}))
     for fac in factors:
         # Filtered states are missing after a person's last observation.
         hist_data = [df[fac][df["scenario"] == s].dropna() for s in scenarios]
         try:
-            fig = _create_distplot(hist_data, **distplot_kwargs)
+            fig = _create_distplot(tuple(hist_data), **distplot_kwargs)
         except Exception as e:  # noqa: BLE001
             warnings.warn(
                 f"""Plotting univariate density failed for {fac} in
@@ -264,7 +270,7 @@ def univariate_densities(
         fig.update_layout(yaxis_title="Density")
         fig.update_layout(**layout_kwargs)
         plots_dict[fac] = fig
-    return plots_dict
+    return frozendict(plots_dict)
 
 
 @entry_point(DIAGNOSTICS_CONF)
@@ -273,18 +279,18 @@ def bivariate_density_contours(
     model_spec: ModelSpec,
     period: int,
     *,
-    filtered_states: pd.DataFrame | dict[str, pd.DataFrame] | list[pd.DataFrame],
-    factors: list[str] | tuple[str, ...] | None = None,
+    filtered_states: pd.DataFrame | Mapping[str, pd.DataFrame] | Sequence[pd.DataFrame],
+    factors: Names | None = None,
     observed_factors: bool = False,
     n_points: int = 50,
-    contour_kwargs: dict[str, Any] | None = None,
-    layout_kwargs: dict[str, Any] | None = None,
+    contour_kwargs: LooseKeywordArguments | None = None,
+    layout_kwargs: LooseKeywordArguments | None = None,
     contours_showlabels: bool = False,
     contours_coloring: str = "none",
     contours_colorscale: str = "RdBu_r",
     lines_colorscale: str = "D3",
     showcolorbar: bool = False,
-) -> dict[tuple[str, str], go.Figure]:
+) -> frozendict[tuple[str, str], go.Figure]:
     """Get dictionary with pairwise density contour plots.
 
     Plots pairwise bivariate density contours for latent factors
@@ -329,12 +335,12 @@ def bivariate_density_contours(
     processed_model = process_model(model_spec)
     factors = _get_factors(
         model=processed_model,
-        factors=factors,
+        factors=None if factors is None else tuple(factors),
         observed_factors=observed_factors,
     )
     observed_states = _get_data_observed_factors(data=data, factors=factors)
     df = _process_data(
-        states=states,
+        states=_freeze_states(states),
         period=period,
         factors=factors,
         aug_periods_to_periods=processed_model.labels.aug_periods_to_periods,
@@ -342,13 +348,13 @@ def bivariate_density_contours(
     )
     plots_dict = {}
     contour_kwargs = _process_contour_kwargs(
-        contour_kwargs,
+        frozendict(contour_kwargs or {}),
         contours_showlabels=contours_showlabels,
         contours_coloring=contours_coloring,
         contours_colorscale=contours_colorscale,
         contours_showscale=showcolorbar,
     )
-    layout_kwargs = _process_layout_kwargs(layout_kwargs)
+    layout_kwargs = _process_layout_kwargs(frozendict(layout_kwargs or {}))
     pairs = []
     for fac1 in factors:
         for fac2 in factors:
@@ -386,7 +392,7 @@ def bivariate_density_contours(
         fig.update_layout(**layout_kwargs)
         plots_dict[pair] = fig
 
-    return plots_dict
+    return frozendict(plots_dict)
 
 
 @entry_point(DIAGNOSTICS_CONF)
@@ -396,17 +402,17 @@ def bivariate_density_surfaces(
     period: int,
     *,
     filtered_states: pd.DataFrame,
-    factors: list[str] | tuple[str, ...] | None = None,
+    factors: Names | None = None,
     observed_factors: bool = False,
     n_points: int = 50,
-    layout_kwargs: dict[str, Any] | None = None,
+    layout_kwargs: LooseKeywordArguments | None = None,
     colorscale: str = "RdBu_r",
     opacity: float = 0.9,
     showcolorbar: bool = False,
     showgrids: bool = True,
     showaxlines: bool = True,
     showlabels: bool = True,
-) -> dict[tuple[str, str], go.Figure]:
+) -> frozendict[tuple[str, str], go.Figure]:
     """Get dictionary with pairwise 3d density surface plots.
 
     Plots pairwise 3d density surfaces for latent factors
@@ -451,12 +457,12 @@ def bivariate_density_surfaces(
     processed_model = process_model(model_spec)
     factors = _get_factors(
         model=processed_model,
-        factors=factors,
+        factors=None if factors is None else tuple(factors),
         observed_factors=observed_factors,
     )
     observed_states = _get_data_observed_factors(data=data, factors=factors)
     df = _process_data(
-        states=states,
+        states=_freeze_states(states),
         period=period,
         factors=factors,
         aug_periods_to_periods=processed_model.labels.aug_periods_to_periods,
@@ -464,7 +470,7 @@ def bivariate_density_surfaces(
     )
     plots_dict = {}
     layout_kwargs = _process_layout_kwargs_3d(
-        layout_kwargs,
+        frozendict(layout_kwargs or {}),
         showgrids=showgrids,
         showaxlines=showaxlines,
         showlabels=showlabels,
@@ -504,7 +510,7 @@ def bivariate_density_surfaces(
         )
         fig.update_layout(**layout_kwargs)
         plots_dict[pair] = fig
-    return plots_dict
+    return frozendict(plots_dict)
 
 
 def _get_one_state_per_period(
@@ -535,11 +541,19 @@ def _get_one_state_per_period(
     raise ValueError(msg)
 
 
+def _freeze_states(
+    states: pd.DataFrame | Mapping[str, pd.DataFrame] | Sequence[pd.DataFrame],  # noqa: IMM001 - takes the argument of the public functions
+) -> pd.DataFrame | frozendict[str, pd.DataFrame] | tuple[pd.DataFrame, ...]:
+    if isinstance(states, pd.DataFrame):
+        return states
+    return frozendict(states) if isinstance(states, Mapping) else tuple(states)
+
+
 def _process_data(
-    states: pd.DataFrame | dict[str, pd.DataFrame] | list[pd.DataFrame],
+    states: pd.DataFrame | frozendict[str, pd.DataFrame] | tuple[pd.DataFrame, ...],
     period: int,
     factors: tuple[str, ...],
-    aug_periods_to_periods: Mapping[int, int],
+    aug_periods_to_periods: frozendict[int, int],
     observed_states: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     ap_to_p = pd.Series(aug_periods_to_periods, name="period")
@@ -553,14 +567,16 @@ def _process_data(
         data = pd.concat(to_concat, axis=1)
         data["scenario"] = "none"
     else:
-        if isinstance(states, dict):
+        if isinstance(states, frozendict):
             states_dict = states
         else:
             states_dict = {str(i): df for i, df in enumerate(states)}
         to_concat = []
         for name, df in states_dict.items():
             one_state_per_period = _get_one_state_per_period(states=df, ap_to_p=ap_to_p)
-            to_keep = one_state_per_period.query(f"period == {period}")[factors].copy()
+            to_keep = one_state_per_period.query(f"period == {period}")[
+                list(factors)
+            ].copy()
             to_keep["scenario"] = name
             to_concat.append(to_keep)
         data = pd.concat(to_concat)
@@ -581,10 +597,10 @@ def _process_distplot_kwargs(
     show_rug: bool,
     curve_type: str,
     bin_size: float,
-    scenarios: NDArray[Any] | pd.api.extensions.ExtensionArray,
+    scenarios: np.ndarray | pd.api.extensions.ExtensionArray,
     colorscale: str,
-    distplot_kwargs: dict[str, Any] | None,
-) -> dict[str, Any]:
+    distplot_kwargs: KeywordArguments | None,
+) -> KeywordArguments:
     """Define and update default distplot kwargs."""
     default_kwargs = {
         "show_hist": show_hist,
@@ -593,18 +609,18 @@ def _process_distplot_kwargs(
         "curve_type": curve_type,
         "bin_size": bin_size,
         "group_labels": scenarios,
-        "colors": getattr(px.colors.qualitative, colorscale),
+        "colors": tuple(getattr(px.colors.qualitative, colorscale)),
     }
     if distplot_kwargs:
         default_kwargs.update(distplot_kwargs)
-    return default_kwargs
+    return frozendict(default_kwargs)
 
 
 def _create_distplot(
-    hist_data: list[pd.Series],
+    hist_data: tuple[pd.Series, ...],
     *,
-    group_labels: NDArray[Any] | pd.api.extensions.ExtensionArray | list[str],
-    colors: list[str],
+    group_labels: np.ndarray | pd.api.extensions.ExtensionArray | tuple[str, ...],
+    colors: tuple[str, ...],
     show_hist: bool,
     show_curve: bool,
     show_rug: bool,
@@ -687,13 +703,13 @@ def _calculate_kde_for_3d(
 
 
 def _process_contour_kwargs(
-    contour_kwargs: dict[str, Any] | None,
+    contour_kwargs: KeywordArguments | None,
     *,
     contours_showlabels: bool,
     contours_coloring: str | None,
     contours_colorscale: str,
     contours_showscale: bool,
-) -> dict[str, Any]:
+) -> KeywordArguments:
     """Define and update default density contour kwargs."""
     if contours_coloring is None:
         contours_coloring = "none"
@@ -706,35 +722,35 @@ def _process_contour_kwargs(
 
     if contour_kwargs:
         default_kwargs.update(contour_kwargs)
-    return default_kwargs
+    return frozendict(default_kwargs)
 
 
 def _process_layout_kwargs(
-    layout_kwargs: dict[str, Any] | None,
-) -> dict[str, Any]:
+    layout_kwargs: KeywordArguments | None,
+) -> KeywordArguments:
     """Define and update default figure layout kwargs."""
-    default_kwargs: dict[str, Any] = {
+    default_kwargs: dict[str, Any] = {  # noqa: PAN002 - keyword arguments of plotly
         "template": "simple_white",
         "xaxis_showgrid": False,
         "yaxis_showgrid": False,
     }
     if layout_kwargs:
         default_kwargs.update(layout_kwargs)
-    return default_kwargs
+    return frozendict(default_kwargs)
 
 
 def _process_layout_kwargs_3d(
-    layout_kwargs: dict[str, Any] | None,
+    layout_kwargs: KeywordArguments | None,
     *,
     showgrids: bool,
     showaxlines: bool,
     showlabels: bool,
-) -> dict[str, Any]:
+) -> KeywordArguments:
     """Define and update default figure layout kwargs for 3d plots."""
-    default_kwargs: dict[str, Any] = {
+    default_kwargs: dict[str, Any] = {  # noqa: PAN002 - keyword arguments of plotly
         "template": "none",
     }
-    scene: dict[str, Any] = {}
+    scene: dict[str, Any] = {}  # noqa: PAN002 - keyword arguments of plotly
     for ax in list("xyz"):
         scene[f"{ax}axis"] = {
             "showgrid": showgrids,
@@ -745,26 +761,20 @@ def _process_layout_kwargs_3d(
     default_kwargs["scene"] = scene
     if layout_kwargs:
         default_kwargs.update(layout_kwargs)
-    return default_kwargs
+    return frozendict(default_kwargs)
 
 
 def _process_factor_mapping_dist(
-    mapper: dict[str, str] | None,
-    factors: list[str] | tuple[str, ...],
-) -> dict[str, str]:
+    mapper: frozendict[str, str] | None,
+    factors: tuple[str, ...],
+) -> frozendict[str, str]:
     """Process mapper to return dictionary with old and new factor names."""
-    if mapper is None:
-        mapper = {fac: fac for fac in factors}
-    else:
-        for fac in factors:
-            if fac not in mapper:
-                mapper[fac] = fac
-    return mapper
+    return frozendict({fac: fac for fac in factors}) | (mapper or frozendict())
 
 
 def _get_ordered_factors(
-    factor_order: list[str] | tuple[str, ...] | str | None,
-    factors: list[str] | tuple[str, ...],
+    factor_order: tuple[str, ...] | str | None,
+    factors: tuple[str, ...],
 ) -> tuple[str, ...]:
     """Process factor orders to return tuple of strings."""
     if factor_order is None:
@@ -777,7 +787,7 @@ def _get_ordered_factors(
 
 
 def _get_factors(
-    factors: list[str] | tuple[str, ...] | None,
+    factors: tuple[str, ...] | None,
     *,
     observed_factors: bool,
     model: ProcessedModel,

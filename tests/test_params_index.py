@@ -1,7 +1,6 @@
 """Tests for params index."""
 
 from dataclasses import replace
-from types import MappingProxyType
 
 import pandas as pd
 import pytest
@@ -117,7 +116,7 @@ def test_control_coeffs_index_tuples() -> None:
     uinfo = pd.DataFrame(index=pd.MultiIndex.from_tuples(uinfo_tups))
     controls = ("constant", "c1")
 
-    expected = [
+    expected = (
         ("controls", 0, "m1", "constant"),
         ("controls", 0, "m1", "c1"),
         ("controls", 0, "m2", "constant"),
@@ -128,7 +127,7 @@ def test_control_coeffs_index_tuples() -> None:
         ("controls", 1, "m1", "c1"),
         ("controls", 1, "m2", "constant"),
         ("controls", 1, "m2", "c1"),
-    ]
+    )
 
     calculated = get_control_params_index_tuples(controls, uinfo)
     assert calculated == expected
@@ -142,7 +141,7 @@ def test_loading_index_tuples() -> None:
         columns=["fac1", "fac2"],
     )
     factors = ("fac1", "fac2")
-    expected = [
+    expected = (
         ("loadings", 0, "m1", "fac1"),
         ("loadings", 0, "m1", "fac2"),
         ("loadings", 0, "m2", "fac1"),
@@ -153,7 +152,7 @@ def test_loading_index_tuples() -> None:
         ("loadings", 1, "m1", "fac2"),
         ("loadings", 1, "m2", "fac1"),
         ("loadings", 1, "m2", "fac2"),
-    ]
+    )
 
     calculated = get_loadings_index_tuples(factors, uinfo)
     assert calculated == expected
@@ -163,13 +162,13 @@ def test_meas_sd_index_tuples() -> None:
     uinfo_tups = [(0, "m1"), (0, "m2"), (0, "bla"), (1, "m1"), (1, "m2")]
     uinfo = pd.DataFrame(index=pd.MultiIndex.from_tuples(uinfo_tups))
 
-    expected = [
+    expected = (
         ("meas_sds", 0, "m1", "-"),
         ("meas_sds", 0, "m2", "-"),
         ("meas_sds", 0, "bla", "-"),
         ("meas_sds", 1, "m1", "-"),
         ("meas_sds", 1, "m2", "-"),
-    ]
+    )
 
     calculated = get_meas_sds_index_tuples(uinfo)
     assert calculated == expected
@@ -179,12 +178,12 @@ def test_shock_sd_index_tuples() -> None:
     periods = (0, 1, 2)
     factors = ("fac1", "fac2")
 
-    expected = [
+    expected = (
         ("shock_sds", 0, "fac1", "-"),
         ("shock_sds", 0, "fac2", "-"),
         ("shock_sds", 1, "fac1", "-"),
         ("shock_sds", 1, "fac2", "-"),
-    ]
+    )
 
     calculated = get_shock_sds_index_tuples(
         periods, factors, has_endogenous_factors=False
@@ -196,14 +195,14 @@ def test_initial_mean_index_tuples() -> None:
     nmixtures = 3
     factors = ("fac1", "fac2")
 
-    expected = [
+    expected = (
         ("initial_states", 0, "mixture_0", "fac1"),
         ("initial_states", 0, "mixture_0", "fac2"),
         ("initial_states", 0, "mixture_1", "fac1"),
         ("initial_states", 0, "mixture_1", "fac2"),
         ("initial_states", 0, "mixture_2", "fac1"),
         ("initial_states", 0, "mixture_2", "fac2"),
-    ]
+    )
 
     calculated = initial_mean_index_tuples(nmixtures, factors)
     assert calculated == expected
@@ -211,11 +210,11 @@ def test_initial_mean_index_tuples() -> None:
 
 def test_mixture_weight_index_tuples() -> None:
     nmixtures = 3
-    expected = [
+    expected = (
         ("mixture_weights", 0, "mixture_0", "-"),
         ("mixture_weights", 0, "mixture_1", "-"),
         ("mixture_weights", 0, "mixture_2", "-"),
-    ]
+    )
     calculated = get_mixture_weights_index_tuples(nmixtures)
     assert calculated == expected
 
@@ -223,7 +222,7 @@ def test_mixture_weight_index_tuples() -> None:
 def test_initial_cov_index_tuples() -> None:
     nmixtures = 2
     factors = ("fac1", "fac2", "fac3")
-    expected = [
+    expected = (
         ("initial_cholcovs", 0, "mixture_0", "fac1-fac1"),
         ("initial_cholcovs", 0, "mixture_0", "fac2-fac1"),
         ("initial_cholcovs", 0, "mixture_0", "fac2-fac2"),
@@ -236,7 +235,7 @@ def test_initial_cov_index_tuples() -> None:
         ("initial_cholcovs", 0, "mixture_1", "fac3-fac1"),
         ("initial_cholcovs", 0, "mixture_1", "fac3-fac2"),
         ("initial_cholcovs", 0, "mixture_1", "fac3-fac3"),
-    ]
+    )
 
     calculated = get_initial_cholcovs_index_tuples(nmixtures, factors)
     assert calculated == expected
@@ -252,12 +251,12 @@ def test_trans_coeffs_index_tuples_no_endogenous_factors() -> None:
     }
     trans_info = TransitionInfo(
         func=lambda x: x,  # dummy function
-        param_names=MappingProxyType(param_names),
-        individual_functions=MappingProxyType({}),
-        function_names=MappingProxyType({}),
+        param_names=frozendict(param_names),
+        individual_functions=frozendict({}),
+        function_names=frozendict({}),
     )
 
-    expected = [
+    expected = (
         ("transition", 0, "fac1", "fac1"),
         ("transition", 0, "fac1", "fac2"),
         ("transition", 0, "fac1", "fac3"),
@@ -274,7 +273,7 @@ def test_trans_coeffs_index_tuples_no_endogenous_factors() -> None:
         ("transition", 1, "fac3", "fac2"),
         ("transition", 1, "fac3", "fac3"),
         ("transition", 1, "fac3", "phi"),
-    ]
+    )
 
     calculated = get_transition_index_tuples(
         transition_info=trans_info,
@@ -295,12 +294,12 @@ def test_trans_coeffs_index_tuples_has_endogenous_factors() -> None:
     }
     trans_info = TransitionInfo(
         func=lambda x: x,  # dummy function
-        param_names=MappingProxyType(param_names),
-        individual_functions=MappingProxyType({}),
-        function_names=MappingProxyType({}),
+        param_names=frozendict(param_names),
+        individual_functions=frozendict({}),
+        function_names=frozendict({}),
     )
 
-    expected = [
+    expected = (
         ("transition", 0, "fac1", "fac1"),
         ("transition", 0, "fac1", "fac2"),
         ("transition", 0, "fac1", "fac3"),
@@ -333,7 +332,7 @@ def test_trans_coeffs_index_tuples_has_endogenous_factors() -> None:
         ("transition", 3, "fac3", "fac2"),
         ("transition", 3, "fac3", "fac3"),
         ("transition", 3, "fac3", "phi"),
-    ]
+    )
 
     calculated = get_transition_index_tuples(
         transition_info=trans_info,

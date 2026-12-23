@@ -26,7 +26,7 @@ def _logpdf(residual: float, variance: float) -> float:
 
 def _inputs_and_params(
     model: ModelSpec, data: pd.DataFrame
-) -> tuple[dict, pd.DataFrame]:
+) -> tuple[frozendict, pd.DataFrame]:
     """Return the inputs and parameters with unit scales and all else at zero."""
     options = CHSEstimationOptions(start_params_strategy="none")
     inputs = get_maximization_inputs(model, data, chs_options=options)
@@ -201,7 +201,7 @@ def test_projection_does_not_depend_on_scale_of_constraint(scale, total) -> None
         weights=np.array([scale, scale]),
         value=scale * total,
     )
-    projected = project_start_to_linear_equalities(_start([0.0, 0.0]), [constraint])
+    projected = project_start_to_linear_equalities(_start([0.0, 0.0]), (constraint,))
     assert_allclose(projected["value"], total / 2, rtol=1e-12)
 
 
@@ -212,7 +212,7 @@ def test_pooled_start_respects_bound_of_one_member(side, bound) -> None:
     start = _start([bound, 0.0])
     start.loc[start.index[0], side] = bound
     tie = om.EqualityConstraint(selector=partial(select_by_loc, loc=start.index))
-    pooled = project_start_to_linear_equalities(start, [tie])
+    pooled = project_start_to_linear_equalities(start, (tie,))
     assert pooled["value"].tolist() == [bound, bound]
 
 

@@ -22,7 +22,6 @@ measurements compose with the shared measurement kernel without a second calenda
 
 import enum
 import math
-from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, SupportsFloat, cast
 
@@ -33,7 +32,7 @@ from skillmodels.common.model_spec import ModelSpec
 
 # A term's role: a free, this-step target density vs a fixed, historical importance
 # reweighting density.
-AFTermRole = Literal["target", "importance"]
+type AFTermRole = Literal["target", "importance"]
 
 
 def model_uses_calendar_adapter(model_spec: ModelSpec) -> bool:
@@ -195,7 +194,7 @@ class HistoricalParams:
     """Concatenated per-step params with a unique MultiIndex and a `value` column."""
 
     @classmethod
-    def from_param_frames(cls, frames: Iterable[pd.DataFrame]) -> HistoricalParams:
+    def from_param_frames(cls, frames: tuple[pd.DataFrame, ...]) -> HistoricalParams:
         """Concatenate per-step param frames, rejecting duplicate index entries."""
         combined = pd.concat(list(frames))
         if combined.index.has_duplicates:
@@ -215,7 +214,7 @@ class HistoricalParams:
 def compile_target_measurement_index(
     layout: AFStepLayout,
     controls: tuple[str, ...],
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Build the free target measurement param index in the flat parser's global order.
 
     Emits all control rows, then all loading rows, then all measurement-SD rows (the
@@ -233,13 +232,13 @@ def compile_target_measurement_index(
             ind_tups.append(("loadings", term.param_period, term.measurement, factor))
     for term in targets:
         ind_tups.append(("meas_sds", term.param_period, term.measurement, "-"))
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def compile_af_step_layouts(
-    factor_infos: Sequence[AFFactorInfo],
+    factor_infos: tuple[AFFactorInfo, ...],
     n_periods: int,
-    families: Mapping[str, tuple[MeasurementFamily, float, float]] | None = None,
+    families: frozendict[str, tuple[MeasurementFamily, float, float]] | None = None,
 ) -> tuple[AFStepLayout, ...]:
     """Compile one `AFStepLayout` per transition step from contemporaneous declarations.
 
@@ -259,7 +258,9 @@ def compile_af_step_layouts(
         destination = source + 1
         terms: list[AFMeasurementTerm] = []
         for info in factor_infos:
-            terms.extend(_terms_for_factor(info, source, destination, fam_map))
+            terms.extend(
+                _terms_for_factor(info, source, destination, frozendict(fam_map))
+            )
         layouts.append(
             AFStepLayout(
                 source_period=source,
@@ -276,18 +277,28 @@ def _terms_for_factor(
     info: AFFactorInfo,
     source: int,
     destination: int,
-    fam_map: Mapping[str, tuple[MeasurementFamily, float, float]],
-) -> list[AFMeasurementTerm]:
+    fam_map: frozendict[str, tuple[MeasurementFamily, float, float]],
+) -> tuple[AFMeasurementTerm, ...]:
     """Build the step's measurement terms contributed by one factor."""
     if info.role == AFFactorRole.DYNAMIC:
-        return [
+        return (
             *_terms_at(
-                info, destination, AFEval.THETA_DEST, "target", free=True, fam=fam_map
+                info,
+                destination,
+                AFEval.THETA_DEST,
+                "target",
+                free=True,
+                fam=fam_map,
             ),
             *_terms_at(
-                info, source, AFEval.THETA_SRC, "importance", free=False, fam=fam_map
+                info,
+                source,
+                AFEval.THETA_SRC,
+                "importance",
+                free=False,
+                fam=fam_map,
             ),
-        ]
+        )
     if info.role == AFFactorRole.ENDOGENOUS:
         # @pro: THE calendar fix. The endogenous (investment) indicators are sourced
         # from the SOURCE period s and scored on I_s -- the investment that drives the
@@ -311,8 +322,8 @@ def _terms_at(
     role: AFTermRole,
     *,
     free: bool,
-    fam: Mapping[str, tuple[MeasurementFamily, float, float]],
-) -> list[AFMeasurementTerm]:
+    fam: frozendict[str, tuple[MeasurementFamily, float, float]],
+) -> tuple[AFMeasurementTerm, ...]:
     """Build terms for one factor's measurements at a single calendar period."""
     measures = (
         info.measurements_by_period[period]
@@ -339,4 +350,4 @@ def _terms_at(
                 free=free,
             )
         )
-    return terms
+    return tuple(terms)

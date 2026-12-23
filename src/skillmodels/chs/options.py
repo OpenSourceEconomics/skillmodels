@@ -61,7 +61,7 @@ class CHSEstimationOptions:
     `estimate_chs` forwards it as `estimate_ml`'s
     `optimize_options["algorithm"]` (e.g. `"scipy_lbfgsb"`, `"fides"`)."""
 
-    optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)
+    optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)  # noqa: PAN002 - options of optimagic and estimagic
     """Algorithm-specific options (`optimize_options["algo_options"]`).
 
     Forwarded by `estimate_chs` to `estimate_ml` (e.g. convergence
@@ -75,7 +75,7 @@ class CHSEstimationOptions:
     point by a penalty worse than the start value, so a trust-region step into
     a numerically explosive region is rejected and the radius shrinks."""
 
-    estimate_ml_options: FrozenMapping[str, Any] = field(default_factory=frozendict)
+    estimate_ml_options: FrozenMapping[str, Any] = field(default_factory=frozendict)  # noqa: PAN002 - options of optimagic and estimagic
     """Extra keyword arguments forwarded verbatim to `estimagic.estimate_ml`.
 
     The generic estimagic pass-through for everything beyond the optimiser

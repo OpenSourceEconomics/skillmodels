@@ -21,7 +21,6 @@ The three families:
 
 import enum
 import math
-from collections.abc import Mapping, Sequence
 
 import jax
 import jax.numpy as jnp
@@ -83,7 +82,7 @@ class TobitMeasurement:
 
 
 # A measurement's observation model, attached per variable on `ModelSpec`.
-MeasurementModel = GaussianMeasurement | ProbitMeasurement | TobitMeasurement
+type MeasurementModel = GaussianMeasurement | ProbitMeasurement | TobitMeasurement
 
 
 class MeasurementFamily(enum.IntEnum):
@@ -117,8 +116,8 @@ def resolve_measurement_family(
 
 
 def measurement_family_arrays(
-    measurement_models: Mapping[str, MeasurementModel],
-    measure_names: Sequence[str],
+    measurement_models: frozendict[str, MeasurementModel],
+    measure_names: tuple[str, ...],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return `(family_codes, lowers, uppers)` aligned to `measure_names`.
 

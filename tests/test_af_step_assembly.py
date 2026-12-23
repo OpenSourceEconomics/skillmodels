@@ -35,13 +35,15 @@ def _layouts():
 
 def _frames():
     # age-7 investment lives at period 0; age-9 at period 1. MC measured at period 0.
-    return {
-        0: pd.DataFrame(
-            {"sk": [1.0, 2.0], "mc": [7.0, 8.0], "inv": [0.1, 0.2]}, index=[1, 2]
-        ),
-        1: pd.DataFrame({"sk": [3.0, 4.0], "inv": [0.3, 0.4]}, index=[1, 2]),
-        2: pd.DataFrame({"sk": [5.0, 6.0]}, index=[1, 2]),
-    }
+    return frozendict(
+        {
+            0: pd.DataFrame(
+                {"sk": [1.0, 2.0], "mc": [7.0, 8.0], "inv": [0.1, 0.2]}, index=[1, 2]
+            ),
+            1: pd.DataFrame({"sk": [3.0, 4.0], "inv": [0.3, 0.4]}, index=[1, 2]),
+            2: pd.DataFrame({"sk": [5.0, 6.0]}, index=[1, 2]),
+        }
+    )
 
 
 def _historical():
@@ -98,16 +100,23 @@ def test_step_1_to_2_importance_includes_static_mc_from_period0() -> None:
 def _frames_with_control():
     # A non-constant measurement control `x` whose value differs by period, so a row
     # sourced from the wrong period is detectable.
-    return {
-        0: pd.DataFrame(
-            {"sk": [1.0, 2.0], "mc": [7.0, 8.0], "inv": [0.1, 0.2], "x": [10.0, 20.0]},
-            index=[1, 2],
-        ),
-        1: pd.DataFrame(
-            {"sk": [3.0, 4.0], "inv": [0.3, 0.4], "x": [100.0, 200.0]}, index=[1, 2]
-        ),
-        2: pd.DataFrame({"sk": [5.0, 6.0], "x": [1000.0, 2000.0]}, index=[1, 2]),
-    }
+    return frozendict(
+        {
+            0: pd.DataFrame(
+                {
+                    "sk": [1.0, 2.0],
+                    "mc": [7.0, 8.0],
+                    "inv": [0.1, 0.2],
+                    "x": [10.0, 20.0],
+                },
+                index=[1, 2],
+            ),
+            1: pd.DataFrame(
+                {"sk": [3.0, 4.0], "inv": [0.3, 0.4], "x": [100.0, 200.0]}, index=[1, 2]
+            ),
+            2: pd.DataFrame({"sk": [5.0, 6.0], "x": [1000.0, 2000.0]}, index=[1, 2]),
+        }
+    )
 
 
 def _historical_with_control():
@@ -151,13 +160,16 @@ def test_importance_control_contrib_sources_each_row_from_its_control_period() -
 
 def _frames_with_string_ids():
     # Same data as `_frames`, but individuals keyed by non-integer (string) IDs.
-    return {
-        0: pd.DataFrame(
-            {"sk": [1.0, 2.0], "mc": [7.0, 8.0], "inv": [0.1, 0.2]}, index=["a", "b"]
-        ),
-        1: pd.DataFrame({"sk": [3.0, 4.0], "inv": [0.3, 0.4]}, index=["a", "b"]),
-        2: pd.DataFrame({"sk": [5.0, 6.0]}, index=["a", "b"]),
-    }
+    return frozendict(
+        {
+            0: pd.DataFrame(
+                {"sk": [1.0, 2.0], "mc": [7.0, 8.0], "inv": [0.1, 0.2]},
+                index=["a", "b"],
+            ),
+            1: pd.DataFrame({"sk": [3.0, 4.0], "inv": [0.3, 0.4]}, index=["a", "b"]),
+            2: pd.DataFrame({"sk": [5.0, 6.0]}, index=["a", "b"]),
+        }
+    )
 
 
 def test_assemble_preserves_non_integer_ids() -> None:

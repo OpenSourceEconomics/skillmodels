@@ -36,7 +36,7 @@ from skillmodels.common.process_model import process_model
 from skillmodels.common.state_ranges import create_state_ranges
 
 
-def _to_float(value: object) -> float:
+def _to_float(value: object) -> float:  # noqa: PAN001 - pandas scalar or DataFrame
     """Coerce a pandas `.loc` scalar to `float`.
 
     `DataFrame.loc[(...), col]` is typed by pandas-stubs as a broad `Scalar`
@@ -51,7 +51,7 @@ def _to_float(value: object) -> float:
 def get_amn_posterior_states(  # noqa: C901, PLR0912, PLR0915
     amn_result: AMNEstimationResult,
     data: pd.DataFrame,
-) -> dict[str, dict[str, Any]]:
+) -> frozendict[str, frozendict[str, Any]]:  # noqa: PAN002 - pandas scalar or DataFrame
     """Compute the per-observation latent factor posteriors.
 
     Args:
@@ -180,7 +180,7 @@ def get_amn_posterior_states(  # noqa: C901, PLR0912, PLR0915
     rows = []
     for row_idx, caseid in enumerate(complete_caseids):
         for period in periods:
-            row: dict[str, Any] = {"id": caseid, "period": int(period)}
+            row: dict[str, Any] = {"id": caseid, "period": int(period)}  # noqa: PAN002 - pandas scalar or DataFrame
             for factor in latent_factors:
                 col_idx = slot_to_id.get((int(period), factor))
                 row[factor] = (
@@ -196,9 +196,13 @@ def get_amn_posterior_states(  # noqa: C901, PLR0912, PLR0915
         factors=latent_factors,
     )
 
-    return {
-        "unanchored_states": {
-            "states": states_df,
-            "state_ranges": state_ranges,
-        },
-    }
+    return frozendict(
+        {
+            "unanchored_states": frozendict(
+                {
+                    "states": states_df,
+                    "state_ranges": state_ranges,
+                }
+            ),
+        }
+    )

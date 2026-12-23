@@ -7,6 +7,20 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 ## Unreleased
 
 - Require Python 3.15.
+- **Breaking:** public functions return `frozendict` and `tuple` where they returned
+  `dict` and `list`, and model specifications store `frozendict` in place of
+  `MappingProxyType`. A `frozendict` is not an instance of `dict`; copy it with
+  `dict(...)` to change it. The `constraints` of `get_maximization_inputs` are still a
+  list, as optimagic requires. `register_params` stores a tuple of names.
+- Public functions take any mapping or sequence where they took only a `dict`, `list` or
+  `tuple`.
+- Equality and probability constraints whose `loc` is a tuple of parameter names, and not
+  a list, now also apply to the start values and to the constraints within an AF step.
+  They were skipped without a message.
+- A selector that lists two to four parameters as a tuple of tuples selects these
+  parameters. pandas read it as one label per index level, which raised an error in
+  anchored CHS models with two to four periods.
+- **Breaking:** the arrays in estimation results are read-only.
 - **Breaking:** CHS individual states for endogenous models now have one row per
   person and represented calendar period. Each factor uses its own measurement
   half. Investment is missing when the last period has no investment step.

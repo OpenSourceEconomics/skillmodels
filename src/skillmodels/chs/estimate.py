@@ -11,6 +11,8 @@ inputs. `get_maximization_inputs` stays public as the power-user escape
 hatch for callers who want to drive the optimiser themselves.
 """
 
+from collections.abc import Sequence
+
 import numpy as np
 import optimagic as om
 import pandas as pd
@@ -39,7 +41,7 @@ def estimate_chs(
     options: CHSEstimationOptions | None = None,
     start_params: pd.DataFrame | None = None,
     fixed_params: pd.DataFrame | None = None,
-    constraints: list[om.constraints.Constraint] | None = None,
+    constraints: Sequence[om.constraints.Constraint] | None = None,
     lower_bounds: pd.Series | None = None,
     upper_bounds: pd.Series | None = None,
     *,
@@ -97,8 +99,10 @@ def estimate_chs(
     """
     options = options or CHSEstimationOptions()
     if require_initial_anchors:
-        fail_if_initial_state_unanchored(model_spec, fixed_params, constraints)
-        warn_if_overrestricted(model_spec, fixed_params, constraints)
+        fail_if_initial_state_unanchored(
+            model_spec, fixed_params, tuple(constraints or ())
+        )
+        warn_if_overrestricted(model_spec, fixed_params, tuple(constraints or ()))
 
     max_inputs = get_maximization_inputs(
         model_spec=model_spec,
@@ -129,7 +133,7 @@ def estimate_chs(
             start.loc[locs, "value"], start.loc[locs, "upper_bound"]
         )
 
-    all_constraints = [*max_inputs["constraints"], *(constraints or [])]
+    all_constraints = (*max_inputs["constraints"], *(constraints or ()))
 
     # Write every `FixedConstraintWithValue`'s target into the start vector.
     # optimagic's plain "fixed" constraint pins a parameter at its *start* value,
@@ -173,7 +177,7 @@ def estimate_chs(
         params=start[["value"]],
         optimize_options=optimize_options,
         bounds=om.Bounds(lower=start["lower_bound"], upper=start["upper_bound"]),
-        constraints=all_constraints,
+        constraints=list(all_constraints),
         **estimate_ml_kwargs,
     )
 

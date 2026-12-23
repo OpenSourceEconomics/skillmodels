@@ -1,7 +1,5 @@
 """Debug versions of Kalman filter operations that return intermediate results."""
 
-from typing import Any
-
 import jax
 import jax.numpy as jnp
 from jax import Array
@@ -20,7 +18,7 @@ def kalman_update(
     measurements: Array,
     controls: Array,
     log_mixture_weights: Array,
-) -> tuple[Array, Array, Array, Array, dict[str, Any]]:
+) -> tuple[Array, Array, Array, Array, frozendict[str, Array]]:
     """Perform a Kalman update with likelihood evaluation, returning debug info on top.
 
     Args:
@@ -143,5 +141,5 @@ def kalman_update(
         new_upper_chols,
         new_log_mixture_weights,
         new_loglikes,
-        debug_info,
+        frozendict(debug_info),
     )

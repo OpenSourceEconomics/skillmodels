@@ -3,17 +3,19 @@
 import functools
 import itertools
 import warnings
-from collections.abc import Callable, Iterable, Mapping
-from typing import Any
+from collections.abc import Callable
 
 import numpy as np
 import optimagic as om
 import pandas as pd
+from scipy import sparse
+from scipy.sparse import csgraph
 
 import skillmodels.common.transition_functions as t_f_module
+from skillmodels._typing import ParamsKey
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
 from skillmodels.common.params_index import get_investment_eq_index_tuples
-from skillmodels.common.selector import align_index_names, select_by_loc
+from skillmodels.common.selector import align_index_names, as_row_keys, select_by_loc
 from skillmodels.common.types import (
     Anchoring,
     ControlFunctionInfo,
@@ -50,13 +52,22 @@ def _equality_constraint_loc(c: om.constraints.Constraint) -> pd.MultiIndex | No
     keywords = getattr(c.selector, "keywords", None)
     if not keywords:
         return None
-    loc = keywords.get("loc")
-    return loc if isinstance(loc, pd.MultiIndex) else None
+    return _as_multi_index(keywords.get("loc"))
+
+
+def _as_multi_index(loc: object) -> pd.MultiIndex | None:  # noqa: PAN001 - loc of a selector of the user
+    """Return a `loc` that lists full parameter names as a `MultiIndex`."""
+    if isinstance(loc, pd.MultiIndex):
+        return loc
+    loc = as_row_keys(loc)
+    if isinstance(loc, list) and loc and all(isinstance(tup, tuple) for tup in loc):
+        return pd.MultiIndex.from_tuples(loc)
+    return None
 
 
 def _pairwise_equality_locs(
     c: om.constraints.Constraint,
-) -> list[pd.MultiIndex] | None:
+) -> tuple[pd.MultiIndex, ...] | None:
     """Return the aligned `select_by_loc` locs of a `PairwiseEqualityConstraint`.
 
     Each selector ties its members element-wise to the others, so the returned
@@ -77,13 +88,13 @@ def _pairwise_equality_locs(
         locs.append(loc)
     if len({len(loc) for loc in locs}) != 1:
         return None
-    return locs
+    return tuple(locs)
 
 
 def filter_within_step_constraints(
-    user_constraints: list[om.constraints.Constraint] | None,
+    user_constraints: tuple[om.constraints.Constraint, ...] | None,
     params_index: pd.Index,
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """Return user equality constraints fully contained in `params_index`.
 
     Used by AF's per-step optimizers to forward only those user-supplied
@@ -94,19 +105,19 @@ def filter_within_step_constraints(
     `skillmodels.af.estimate`.
     """
     if not user_constraints:
-        return []
+        return ()
     idx_set = set(params_index)
     out: list[om.constraints.Constraint] = []
     for c in user_constraints:
         loc = _equality_constraint_loc(c)
         if loc is not None and all(tup in idx_set for tup in loc):
             out.append(c)
-    return out
+    return tuple(out)
 
 
 def _fixed_loc_values(
-    constraints: Iterable[om.constraints.Constraint],
-) -> dict[tuple[Any, ...], float]:
+    constraints: tuple[om.constraints.Constraint, ...],
+) -> frozendict[ParamsKey, float]:
     """Map every `FixedConstraintWithValue.loc` tuple to its target `value`.
 
     The companion of `collect_fixed_locs` that keeps the value, so the
@@ -115,7 +126,7 @@ def _fixed_loc_values(
     (single 4-tuple, list/tuple of 4-tuples, `pd.MultiIndex`); string
     `loc`s are skipped as in `collect_fixed_locs`.
     """
-    out: dict[tuple[Any, ...], float] = {}
+    out: dict[ParamsKey, float] = {}
     for c in constraints:
         if not isinstance(c, FixedConstraintWithValue) or c.value is None:
             continue
@@ -130,13 +141,13 @@ def _fixed_loc_values(
             for sub in loc:
                 if isinstance(sub, tuple):
                     out[sub] = value
-    return out
+    return frozendict(out)
 
 
 def _pooled_equality_value(
-    members: list[tuple[Any, ...]],
+    members: tuple[ParamsKey, ...],
     params: pd.DataFrame,
-    fixed_values: dict[tuple[Any, ...], float],
+    fixed_values: frozendict[ParamsKey, float],
 ) -> float:
     """Return the shared value an equality group's members must take.
 
@@ -159,7 +170,7 @@ def _pooled_equality_value(
 
 def reconcile_start_to_equality(
     params: pd.DataFrame,
-    equality_constraints: list[om.constraints.Constraint],
+    equality_constraints: tuple[om.constraints.Constraint, ...],
 ) -> pd.DataFrame:
     """Pool each equality group's `value` so the start point satisfies it.
 
@@ -183,7 +194,7 @@ def reconcile_start_to_equality(
         if loc is not None and all(tup in out.index for tup in loc):
             members = list(loc)
             out.loc[members, "value"] = _pooled_equality_value(
-                members, out, fixed_values
+                tuple(members), out, fixed_values
             )
             continue
         pairwise = _pairwise_equality_locs(c)
@@ -193,14 +204,14 @@ def reconcile_start_to_equality(
             members = [m for m in group if m in out.index]
             if len(members) > 1:
                 out.loc[members, "value"] = _pooled_equality_value(
-                    members, out, fixed_values
+                    tuple(members), out, fixed_values
                 )
     return out
 
 
 def project_start_to_linear_equalities(
     params: pd.DataFrame,
-    constraints: Iterable[om.constraints.Constraint],
+    constraints: tuple[om.constraints.Constraint, ...],
 ) -> pd.DataFrame:
     """Pool CHS equality components, then project onto the linear equations.
 
@@ -209,7 +220,6 @@ def project_start_to_linear_equalities(
     minimize squared displacement across the original coordinates. As before,
     reject an affine projection outside the box even if a different point fits.
     """
-    constraints = list(constraints)
     linear = [
         c
         for c in constraints
@@ -223,7 +233,7 @@ def project_start_to_linear_equalities(
     for c in constraints:
         if isinstance(c, om.FixedConstraint):
             fixed[_selected_positions(c.selector, params)] = True
-    group = _component_indices(len(params), ties)
+    group = _component_indices(len(params), tuple(ties))
     x, pinned, bounds = _pool_components(params, group, fixed)
     if not linear:
         return params.assign(value=x[group])
@@ -243,20 +253,12 @@ def project_start_to_linear_equalities(
     return out
 
 
-def _component_indices(size: int, ties: list[tuple[int, ...]]) -> np.ndarray:
+def _component_indices(size: int, ties: tuple[tuple[int, ...], ...]) -> np.ndarray:
     """Number connected equality groups, including singleton parameters."""
-    parent = list(range(size))
-
-    def root(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    for members in ties:
-        for i, j in itertools.pairwise(members):
-            parent[root(j)] = root(i)
-    return np.unique([root(i) for i in range(size)], return_inverse=True)[1]
+    pairs = [pair for members in ties for pair in itertools.pairwise(members)]
+    rows, columns = np.array(pairs, dtype=int).reshape(-1, 2).T
+    graph = sparse.coo_array((np.ones(len(pairs)), (rows, columns)), (size, size))
+    return csgraph.connected_components(graph, directed=False)[1]
 
 
 def _pool_components(
@@ -351,9 +353,7 @@ def _fail_if_outside_bounds(moved: pd.DataFrame) -> None:
         raise ValueError(msg)
 
 
-def _selected_positions(
-    selector: Callable[[pd.DataFrame], Any], params: pd.DataFrame
-) -> np.ndarray:
+def _selected_positions(selector: Callable, params: pd.DataFrame) -> np.ndarray:
     """Return the row positions in `params` that an optimagic selector picks."""
     positions = pd.DataFrame(
         {"value": np.arange(len(params), dtype=float)}, index=params.index
@@ -363,21 +363,21 @@ def _selected_positions(
 
 def _tied_positions(
     constraint: om.constraints.Constraint, params: pd.DataFrame
-) -> list[tuple[int, ...]]:
+) -> tuple[tuple[int, ...], ...]:
     """Return the groups of row positions that `constraint` holds equal."""
     if isinstance(constraint, om.EqualityConstraint):
-        return [tuple(_selected_positions(constraint.selector, params).tolist())]
+        return (tuple(_selected_positions(constraint.selector, params).tolist()),)
     if isinstance(constraint, om.PairwiseEqualityConstraint):
         members = [
             _selected_positions(s, params).tolist() for s in constraint.selectors
         ]
-        return list(zip(*members, strict=True))
-    return []
+        return tuple(zip(*members, strict=True))
+    return ()
 
 
 def collect_fixed_locs(
-    constraints: Iterable[om.constraints.Constraint],
-) -> set[tuple[Any, ...]]:
+    constraints: tuple[om.constraints.Constraint, ...],
+) -> frozenset[ParamsKey]:
     """Flatten every `FixedConstraintWithValue.loc` into a single set of tuples.
 
     Used by `project_to_probability_constraints` to decide which
@@ -394,7 +394,7 @@ def collect_fixed_locs(
     a category prefix in the params index, not to a single
     parameter, and never belong to a probability fold.
     """
-    fixed_locs: set[tuple[Any, ...]] = set()
+    fixed_locs: set[ParamsKey] = set()
     for c in constraints:
         if not isinstance(c, FixedConstraintWithValue):
             continue
@@ -405,12 +405,12 @@ def collect_fixed_locs(
             fixed_locs.add(loc)
         elif isinstance(loc, (list, tuple)):
             fixed_locs.update(sub for sub in loc if isinstance(sub, tuple))
-    return fixed_locs
+    return frozenset(fixed_locs)
 
 
 def project_to_probability_constraints(
     params_template: pd.DataFrame,
-    constraints: Iterable[om.constraints.Constraint],
+    constraints: tuple[om.constraints.Constraint, ...],
 ) -> pd.DataFrame:
     """Project starting values onto each `ProbabilityConstraint`'s simplex.
 
@@ -426,12 +426,12 @@ def project_to_probability_constraints(
     """
     fixed_locs = collect_fixed_locs(constraints)
 
-    out = params_template
+    out = params_template.copy()
     for c in constraints:
         if not isinstance(c, om.ProbabilityConstraint):
             continue
         keywords = getattr(c.selector, "keywords", None)
-        loc = keywords.get("loc") if keywords else None
+        loc = as_row_keys(keywords.get("loc")) if keywords else None
         if not isinstance(loc, list):
             continue
 
@@ -452,8 +452,6 @@ def project_to_probability_constraints(
         if abs(free_total - target) < 1e-12:
             continue
 
-        if out is params_template:
-            out = params_template.copy()
         out.loc[free_loc, "value"] = free_values * (target / free_total)
     return out
 
@@ -463,10 +461,10 @@ def get_constraints(
     labels: Labels,
     anchoring_info: Anchoring,
     update_info: pd.DataFrame,
-    normalizations: Mapping[str, Normalizations],
+    normalizations: frozendict[str, Normalizations],
     endogenous_factors_info: EndogenousFactorsInfo,
     bounds_distance: float,
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """Generate constraints implied by the model specification.
 
     Args:
@@ -520,7 +518,7 @@ def get_constraints(
             bounds_distance=bounds_distance,
         )
 
-    return constraints
+    return tuple(constraints)
 
 
 def add_bounds(params: pd.DataFrame, bounds_distance: float) -> pd.DataFrame:
@@ -559,8 +557,8 @@ def add_bounds(params: pd.DataFrame, bounds_distance: float) -> pd.DataFrame:
     return df
 
 
-def _is_diagonal_entry(ind_tup: tuple[Any, ...]) -> bool:
-    name2 = ind_tup[-1]
+def _is_diagonal_entry(ind_tup: ParamsKey) -> bool:
+    name2 = str(ind_tup[-1])
     middle_pos = int(len(name2) // 2)
     if (
         len(name2) % 2 == 0
@@ -574,9 +572,9 @@ def _is_diagonal_entry(ind_tup: tuple[Any, ...]) -> bool:
 
 
 def _get_normalization_constraints(
-    normalizations: Mapping[str, Normalizations],
+    normalizations: frozendict[str, Normalizations],
     factors: tuple[str, ...],
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """List of constraints to enforce normalizations.
 
     Args:
@@ -599,27 +597,25 @@ def _get_normalization_constraints(
                 loc = ("controls", period, meas, "constant")
                 constraints.append(FixedConstraintWithValue(loc=loc, value=normval))
 
-    return constraints
+    return tuple(constraints)
 
 
 def _get_mixture_weights_constraints(
     n_mixtures: int,
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """Constrain mixture weights to be between 0 and 1 and sum to 1."""
     loc = "mixture_weights"
     if n_mixtures == 1:
-        return [
-            FixedConstraintWithValue(loc=loc, value=1.0),
-        ]
-    return [
-        om.ProbabilityConstraint(selector=functools.partial(select_by_loc, loc=loc))
-    ]
+        return (FixedConstraintWithValue(loc=loc, value=1.0),)
+    return (
+        om.ProbabilityConstraint(selector=functools.partial(select_by_loc, loc=loc)),
+    )
 
 
 def _get_stage_constraints(
     stagemap: tuple[int, ...],
     stages: tuple[int, ...],
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """Equality constraints for transition and shock parameters within stages.
 
     Args:
@@ -655,13 +651,13 @@ def _get_stage_constraints(
                 ),
             )
 
-    return constraints
+    return tuple(constraints)
 
 
 def _get_constant_factors_constraints(
     labels: Labels,
     endogenous_factors_info: EndogenousFactorsInfo,
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """Fix shock variances of constant factors to zero.
 
     Args:
@@ -688,13 +684,13 @@ def _get_constant_factors_constraints(
                 constraints.append(
                     FixedConstraintWithValue(loc=loc, value=0.0),
                 )
-    return constraints
+    return tuple(constraints)
 
 
 def _get_initial_states_constraints(
     n_mixtures: int,
     factors: tuple[str, ...],
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """Enforce that the x values of the first factor are increasing.
 
     Otherwise the model would only be identified up to the order of the start factors.
@@ -712,35 +708,37 @@ def _get_initial_states_constraints(
             ("initial_states", 0, f"mixture_{emf}", factors[0])
             for emf in range(n_mixtures)
         ]
-        return [
-            om.IncreasingConstraint(selector=functools.partial(select_by_loc, loc=locs))
-        ]
-    return []
+        return (
+            om.IncreasingConstraint(
+                selector=functools.partial(select_by_loc, loc=locs)
+            ),
+        )
+    return ()
 
 
 def _get_carry_forward_aug_periods(
     factor: str, endogenous_factors_info: EndogenousFactorsInfo
-) -> list[int]:
+) -> tuple[int, ...]:
     """Return the augmented periods out of which the factor moves unchanged.
 
     A state is measured in the first half of a period and changes after the second;
     for an endogenous factor it is the reverse.
     """
     if not endogenous_factors_info.has_endogenous_factors:
-        return []
+        return ()
     carried_from = (
         MeasurementType.STATES
         if endogenous_factors_info.factor_info[factor].is_state
         else MeasurementType.ENDOGENOUS_FACTORS
     )
     meas_types = endogenous_factors_info.aug_periods_to_aug_period_meas_types
-    return [k for k, v in meas_types.items() if v == carried_from]
+    return tuple(k for k, v in meas_types.items() if v == carried_from)
 
 
 def _get_transition_constraints(
     labels: Labels,
     endogenous_factors_info: EndogenousFactorsInfo,
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """Collect possible constraints on transition parameters.
 
     Args:
@@ -774,7 +772,7 @@ def _get_transition_constraints(
                         aug_period=aug_period,
                     )
                 )
-    return constraints
+    return tuple(constraints)
 
 
 def _get_anchoring_constraints(  # noqa: C901
@@ -782,7 +780,7 @@ def _get_anchoring_constraints(  # noqa: C901
     controls: tuple[str, ...],
     anchoring_info: Anchoring,
     periods: tuple[int, ...],
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """Constraints on anchoring parameters.
 
     Args:
@@ -834,14 +832,14 @@ def _get_anchoring_constraints(  # noqa: C901
                 FixedConstraintWithValue(loc=loc, value=1.0),
             )
 
-    return constraints
+    return tuple(constraints)
 
 
 def _get_instrument_exclusion_constraints(
     labels: Labels,
     control_function: ControlFunctionInfo,
     endogenous_factors_info: EndogenousFactorsInfo,
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Pin the instruments' coefficients in the production of all states to 0.
 
     A built-in transition enumerates a free coefficient for every observed factor
@@ -891,14 +889,14 @@ def _get_instrument_exclusion_constraints(
             for aug_period in production_aug_periods
             for name2 in leak_names
         )
-    return constraints
+    return tuple(constraints)
 
 
 def _get_constraints_for_augmented_periods(
     labels: Labels,
     endogenous_factors_info: EndogenousFactorsInfo,
     bounds_distance: float,
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """Constraints for augmented periods.
 
     - Carry forward states from uneven periods to even periods
@@ -992,12 +990,12 @@ def _get_constraints_for_augmented_periods(
             )
         )
 
-    return constraints
+    return tuple(constraints)
 
 
 def enforce_fixed_constraints(
     params_template: pd.DataFrame,
-    constraints: list[om.constraints.Constraint],
+    constraints: tuple[om.constraints.Constraint, ...],
 ) -> pd.DataFrame:
     """Enforce fixed constraints on params_template.
 

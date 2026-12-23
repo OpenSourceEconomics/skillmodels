@@ -15,18 +15,19 @@ same-period residual. The functions here are pure builders returning the node
 callables; the wiring into the DAG lives in `process_model`.
 """
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator
 
 import jax.numpy as jnp
 from jax import Array
 
 from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
+from skillmodels._typing import Names
 
 
 def build_prediction_node(
     beta_key: str,
-    predictor_positions: Sequence[int],
-) -> Callable[[Array, Mapping[str, Array]], Array]:
+    predictor_positions: tuple[int, ...],
+) -> Callable[[Array, frozendict[str, Array]], Array]:
     """Return the contemporaneous first-stage prediction node.
 
     The node reads the period-`t` anchored `states` row and the reserved
@@ -44,7 +45,7 @@ def build_prediction_node(
     """
     pos = jnp.array(tuple(predictor_positions), dtype=int)
 
-    def prediction(states: Array, params: Mapping[str, Array]) -> Array:
+    def prediction(states: Array, params: frozendict[str, Array]) -> Array:
         betas = params[beta_key]
         x = jnp.concatenate([states[pos], jnp.array([1.0])])
         return jnp.dot(x, betas)
@@ -100,9 +101,9 @@ def build_cf_node(inv_pos: int) -> Callable[[Array, Array], Array]:
 
 
 def build_kappa_term_evaluators(
-    kappa_terms: Sequence[str],
-    factor_positions: Mapping[str, int],
-) -> list[Callable[[Array, Array], Array]]:
+    kappa_terms: tuple[str, ...],
+    factor_positions: frozendict[str, int],
+) -> tuple[Callable[[Array, Array], Array], ...]:
     """Return one evaluator per kappa term.
 
     Each evaluator maps `(cf, states) -> term value`: `"cf"` -> `cf`,
@@ -120,12 +121,14 @@ def build_kappa_term_evaluators(
         ValueError: If a kappa term is not one of the supported forms.
 
     """
-    return [_make_monomial_evaluator(term, factor_positions) for term in kappa_terms]
+    return tuple(
+        _make_monomial_evaluator(term, factor_positions) for term in kappa_terms
+    )
 
 
 def _parse_kappa_term(
     term: str,
-    factor_positions: Mapping[str, int],
+    factor_positions: frozendict[str, int],
 ) -> tuple[int, tuple[tuple[int, int], ...]]:
     """Parse a kappa monomial into its cf power and `(position, power)` factors.
 
@@ -157,7 +160,7 @@ def _parse_kappa_term(
 
 def _make_monomial_evaluator(
     term: str,
-    factor_positions: Mapping[str, int],
+    factor_positions: frozendict[str, int],
 ) -> Callable[[Array, Array], Array]:
     cf_power, factor_powers = _parse_kappa_term(term, factor_positions)
 
@@ -172,7 +175,7 @@ def _make_monomial_evaluator(
 
 @entry_point(ESTIMATION_CONF)
 def generate_kappa_terms(
-    factors: Sequence[str],
+    factors: Names,
     max_degree: int,
     max_cf_power: int | None = None,
 ) -> tuple[str, ...]:
@@ -216,8 +219,8 @@ def _bounded_power_tuples(n_factors: int, total: int) -> Iterator[tuple[int, ...
 
 def _monomial_name(
     cf_power: int,
-    factor_powers: Sequence[int],
-    factors: Sequence[str],
+    factor_powers: tuple[int, ...],
+    factors: tuple[str, ...],
 ) -> str:
     parts = ["cf" if cf_power == 1 else f"cf ** {cf_power}"]
     for factor, power in zip(factors, factor_powers, strict=True):
@@ -230,8 +233,8 @@ def _monomial_name(
 
 def build_kappa_addition_node(
     kappa_key: str,
-    kappa_evaluators: Sequence[Callable[[Array, Array], Array]],
-) -> Callable[[Array, Mapping[str, Array], Array, Array], Array]:
+    kappa_evaluators: tuple[Callable[[Array, Array], Array], ...],
+) -> Callable[[Array, frozendict[str, Array], Array, Array], Array]:
     """Add `sum_k kappa_k * cf_term_k` to a target factor's base output.
 
     Kappa coefficients live in their own transition-coeffs key (a separate
@@ -256,7 +259,7 @@ def build_kappa_addition_node(
 
     def add_kappa(
         base_value: Array,
-        params: Mapping[str, Array],
+        params: frozendict[str, Array],
         cf: Array,
         states: Array,
     ) -> Array:

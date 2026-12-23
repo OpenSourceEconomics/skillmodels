@@ -38,7 +38,7 @@ def get_individual_states(
     result: CHSEstimationResult | AFEstimationResult | AMNEstimationResult,
     *,
     chs_options: CHSEstimationOptions | None = None,
-) -> dict[str, dict[str, Any]]:
+) -> frozendict[str, frozendict[str, Any]]:  # noqa: PAN002 - DataFrames and mappings of them
     """Compute per-individual latent state estimates from a fitted result.
 
     Dispatches on the concrete result type; the `ModelSpec` and parameters
@@ -110,7 +110,7 @@ def get_individual_states_from_params(
     params: pd.DataFrame,
     *,
     chs_options: CHSEstimationOptions,
-) -> dict[str, dict[str, Any]]:
+) -> frozendict[str, frozendict[str, Any]]:  # noqa: PAN002 - DataFrames and mappings of them
     """Compute CHS filtered states directly from raw parameters.
 
     The escape hatch behind `get_individual_states`'s CHS branch: it runs
@@ -175,13 +175,19 @@ def get_individual_states_from_params(
         factors=processed_model.labels.latent_factors,
     )
 
-    return {
-        "anchored_states": {
-            "states": anchored_states_df,
-            "state_ranges": anchored_ranges,
-        },
-        "unanchored_states": {
-            "states": unanchored_states_df,
-            "state_ranges": unanchored_ranges,
-        },
-    }
+    return frozendict(
+        {
+            "anchored_states": frozendict(
+                {
+                    "states": anchored_states_df,
+                    "state_ranges": anchored_ranges,
+                }
+            ),
+            "unanchored_states": frozendict(
+                {
+                    "states": unanchored_states_df,
+                    "state_ranges": unanchored_ranges,
+                }
+            ),
+        }
+    )

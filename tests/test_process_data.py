@@ -2,7 +2,6 @@
 
 import io
 import textwrap
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -42,7 +41,7 @@ def test_pre_process_data() -> None:
     exp = pd.DataFrame(data=data, columns=["__period__", "__id__", "var", "inv"])
     exp = exp.set_index(["__id__", "__period__"])
 
-    res = pre_process_data(df, [0, 1, 2, 3])
+    res = pre_process_data(df, (0, 1, 2, 3))
     assert res[["var", "inv"]].equals(exp[["var", "inv"]])
 
 
@@ -130,10 +129,10 @@ def test_generate_controls_array() -> None:
         stagemap=(0, 0),
         stages=(0,),
         aug_periods=(0, 1),
-        aug_periods_to_periods=MappingProxyType({0: 0, 1: 1}),
+        aug_periods_to_periods=frozendict({0: 0, 1: 1}),
         aug_stagemap=(0, 0),
         aug_stages=(0,),
-        aug_stages_to_stages=MappingProxyType({0: 0}),
+        aug_stages_to_stages=frozendict({0: 0}),
     )
 
     calculated = _generate_controls_array(data, labels, 2)
@@ -159,10 +158,10 @@ def test_generate_observed_factor_array() -> None:
         stagemap=(0, 0),
         stages=(0,),
         aug_periods=(0, 1),
-        aug_periods_to_periods=MappingProxyType({0: 0, 1: 1}),
+        aug_periods_to_periods=frozendict({0: 0, 1: 1}),
         aug_stagemap=(0, 0),
         aug_stages=(0,),
-        aug_stages_to_stages=MappingProxyType({0: 0}),
+        aug_stages_to_stages=frozendict({0: 0}),
     )
 
     calculated = _generate_observed_factor_array(data, labels, 2)

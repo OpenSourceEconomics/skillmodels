@@ -15,7 +15,7 @@ satisfy a `float` parameter there.
 
 import functools
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from types import UnionType
 from typing import Union, get_args, get_origin, get_type_hints
 
@@ -100,26 +100,26 @@ def entry_point[**P, R](
     return decorate
 
 
-def _members(hint: object) -> tuple[object, ...]:
+def _members(hint: object) -> tuple[object, ...]:  # noqa: PAN001 - any type hint or argument
     return get_args(hint) if get_origin(hint) in (Union, UnionType) else (hint,)
 
 
-def _numeric_types(hint: object) -> set[object]:
+def _numeric_types(hint: object) -> frozenset[object]:  # noqa: PAN001 - any type hint or argument
     """Return which of `bool`, `int` and `float` occur in a hint, at any depth."""
     if hint in (bool, int, float):
-        return {hint}
-    if get_origin(hint) not in (Union, UnionType, tuple, list):
-        return set()
-    return set().union(*(_numeric_types(arg) for arg in get_args(hint)))
+        return frozenset({hint})
+    if get_origin(hint) not in (Union, UnionType, tuple, list, Sequence):
+        return frozenset()
+    return frozenset(set().union(*(_numeric_types(arg) for arg in get_args(hint))))
 
 
-def _convert_numbers(value: object, hints: tuple[object, ...]) -> object:
+def _convert_numbers(value: object, hints: tuple[object, ...]) -> object:  # noqa: PAN001 - any type hint or argument
     """Return `value` with each `int` stored as the numeric type of the hints."""
     if type(value) is tuple or type(value) is list:
         inner = tuple(
             member
             for hint in hints
-            if get_origin(hint) is type(value)
+            if get_origin(hint) in (type(value), Sequence)
             for arg in get_args(hint)
             for member in _members(arg)
         )

@@ -5,8 +5,6 @@ noise (measurement error) components following Cunha, Heckman, Schennach (2010),
 Section 4.2.2.
 """
 
-from collections.abc import Mapping
-
 import pandas as pd
 
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
@@ -71,7 +69,7 @@ def decompose_measurement_variance(
 def _compute_variance_decomposition(
     filtered_states: pd.DataFrame,
     params: pd.DataFrame,
-    aug_periods_to_periods: Mapping[int, int],
+    aug_periods_to_periods: frozendict[int, int],
 ) -> pd.DataFrame:
     """Compute variance decomposition from filtered states and parameters.
 

@@ -79,7 +79,6 @@ schema would be misleading and is acceptable only behind a separately named API)
 """
 
 import math
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 
@@ -122,10 +121,10 @@ class CESPrimitiveScales:
 
 
 def recover_primitive_ces_scales(
-    coeffs: Sequence[CESTransformedCoeffs],
+    coeffs: tuple[CESTransformedCoeffs, ...],
     *,
     lambda_theta_0: float = 1.0,
-) -> list[CESPrimitiveScales]:
+) -> tuple[CESPrimitiveScales, ...]:
     """Recover primitive CES scales from transformed-form coefficients.
 
     Walks the periods forward from the scale anchor `lambda_theta_0`
@@ -171,4 +170,4 @@ def recover_primitive_ces_scales(
             )
         )
         lambda_theta = lambda_theta_next
-    return recovered
+    return tuple(recovered)
