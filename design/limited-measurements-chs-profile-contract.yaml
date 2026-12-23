@@ -59,12 +59,12 @@ profiles:
         source: design/limited-measurements-chs.md, section 6
         structural_bound:
           value: 0
-          source_digest: sha256:91f0ff73213c2cb43583c9feb3e7016a26f6200caf17fcbd5333ba677c5fc616
+          source_digest: sha256:1c04b3cf9ff58123fbafad159518c2bfee4d9fe0651b6f5ecadbe051d10a906f
           assumptions: >-
             the likelihood evaluates the probability or density of each observed
             event in closed form under the Gaussian predicted state; no maximum,
             argmax or selection over represented alternatives occurs
-          applies_to: CHS likelihood, shared measurement kernel, AF initial period
+          applies_to: CHS likelihood, shared measurement kernel
     resource:
       ci: >-
         the probit and Tobit tests add at most 60 s and the ordered-probit tests at
@@ -82,12 +82,12 @@ profiles:
         source: design/limited-measurements-chs.md, section 6
         structural_bound:
           value: 0
-          source_digest: sha256:91f0ff73213c2cb43583c9feb3e7016a26f6200caf17fcbd5333ba677c5fc616
+          source_digest: sha256:1c04b3cf9ff58123fbafad159518c2bfee4d9fe0651b6f5ecadbe051d10a906f
           assumptions: >-
             the likelihood evaluates the probability or density of each observed
             event in closed form under the Gaussian predicted state; no maximum,
             argmax or selection over represented alternatives occurs
-          applies_to: CHS likelihood, shared measurement kernel, AF initial period
+          applies_to: CHS likelihood, shared measurement kernel
     resource:
       warm_seconds: at most +10% vs. the same model with all measures Gaussian
       compile_seconds: at most +20%
