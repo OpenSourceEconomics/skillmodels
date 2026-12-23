@@ -128,14 +128,8 @@ c_k < y* ≤ c_{k+1}, with c_0 = −∞, c_K = +∞ and c_1 = 0 (the intercept a
   (`normal_interval_terms`: a Hermite series around the midpoint for narrow intervals,
   else the difference of the two half-lines with the tail machinery).
   K = 2 reproduces the probit model bitwise.
-- Shared kernel: `measurement_loglik` evaluates log(Φ(c_{k+1} − η) − Φ(c_k − η)) with
-  `log_normal_interval_mass` (`skillmodels.common.normal_terms`), which uses the log mass
-  of `normal_interval_terms` for two finite ends and log Φ for a half-line. A difference
-  of rounded endpoint log-CDFs is not used: for a category (0, 1e-17] both endpoint
-  log-CDFs round to the same binary64 value, while the series keeps the finite log mass
-  −40.0628851141 and its endpoint derivatives. Rows of other families pass finite
-  placeholder ends, so the unused ordered term cannot poison their gradients. AF
-  has no cutpoint parameters and rejects ordered measures.
+- The kernel of AF (`measurement_loglik`) does not cover ordered probit: AF has no
+  cutpoint parameters and rejects ordered measures.
 - `simulate_dataset` draws the number of cutpoints below η + N(0, 1).
 - Dispatch: in a model with limited measures one `lax.switch` selects the anchoring,
   Gaussian or limited update and the limited branch is rematerialized
