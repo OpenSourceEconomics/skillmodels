@@ -103,6 +103,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   the effect was scaled by the coefficient of the lag. Policies in the last period are
   applied; they were ignored. An unknown factor, or a period in which the factor has no
   value, raises `SimulationCallError`.
+- If `AnchoringSpec.outcomes` lists the factors in another order than the model, each
+  factor gets the loading of its own outcome; they were interchanged.
 - `ModelSpec.from_dict` also refuses unknown keys of factors, normalizations and
   measurement models. A misspelled key was ignored.
 - The likelihood functions accept an integer `value` column in the params and refuse
