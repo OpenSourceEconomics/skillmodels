@@ -291,7 +291,7 @@ def test_linear_kalman_predict_against_filterpy(seed) -> None:
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_linear_predict_matches_unscented_for_linear_model(seed) -> None:
-    """Linear predict should give identical results to unscented for linear models."""
+    """Both predict steps agree for linear models, also with anchoring."""
     rng = np.random.default_rng(seed)
     state, cov = _random_state_and_covariance(rng)
     dim = len(state)
@@ -315,8 +315,8 @@ def test_linear_predict_matches_unscented_for_linear_model(seed) -> None:
     trans_coeffs_linear = {
         f"fac{i}": jnp.array(np.append(trans_mat[i], 0.0)) for i in range(dim)
     }
-    anch_scaling = jnp.ones((2, dim))
-    anch_constants = jnp.zeros((2, dim))
+    anch_scaling = jnp.array(rng.uniform(low=0.5, high=2.5, size=(2, dim)))
+    anch_constants = jnp.array(rng.normal(size=(2, dim)))
     observed_factors = jnp.zeros((1, 0))
     latent_factors = tuple(f"fac{i}" for i in range(dim))
 
