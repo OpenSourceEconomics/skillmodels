@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 from numpy.testing import assert_allclose
 
+from skillmodels.af.estimate import estimate_af
 from skillmodels.chs.kalman_filters import (
     calculate_sigma_scaling_factor_and_weights,
     kalman_predict,
@@ -329,6 +330,11 @@ def test_missing_moment_column_raises() -> None:
     data = _data().drop(columns=["ob2_var"])
     with pytest.raises(ValueError, match=r"ob2_var[\s\S]*Variable is missing"):
         get_maximization_inputs(_model(1, moments=MOMENTS), data, chs_options=OPTIONS)
+
+
+def test_af_rejects_missing_observed_factors() -> None:
+    with pytest.raises(NotImplementedError, match=r"AF.*\['ob1', 'ob2'\]"):
+        estimate_af(_model(1, "linear", MOMENTS), _data())
 
 
 def test_missing_factor_without_declared_moments_raises() -> None:
