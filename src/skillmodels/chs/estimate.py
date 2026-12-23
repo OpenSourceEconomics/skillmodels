@@ -16,7 +16,7 @@ import numpy as np
 import optimagic as om
 import pandas as pd
 from estimagic import LikelihoodResult, estimate_ml
-from optimagic.algorithms import ALL_ALGORITHMS
+from optimagic.algorithms import ALL_ALGORITHMS, AVAILABLE_ALGORITHMS
 from optimagic.exceptions import InvalidConstraintError
 from optimagic.typing import AggregationLevel
 from scipy import optimize
@@ -252,6 +252,9 @@ def _fail_if_algorithm_is_unsupported(algorithm: str) -> None:
             "structure, which `estimate_chs` does not provide. Use an algorithm for "
             "scalar functions, such as 'scipy_lbfgsb' or 'fides'."
         )
+        raise ValueError(msg)
+    if algorithm not in AVAILABLE_ALGORITHMS:
+        msg = f"The package for the optimagic algorithm '{algorithm}' is not installed."
         raise ValueError(msg)
 
 

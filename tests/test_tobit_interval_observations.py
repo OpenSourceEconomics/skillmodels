@@ -16,11 +16,13 @@ scan.
 """
 
 import math
+from types import SimpleNamespace
 from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+import optimagic as om
 import pandas as pd
 import pytest
 from scipy.special import log_ndtr, ndtr
@@ -29,6 +31,7 @@ from test_chs_limited_measurements import _N_PERIODS, _TRUE, _shifted
 from test_chs_ordered_probit import _truncated_normal
 
 from skillmodels.af.estimate import estimate_af
+from skillmodels.chs.estimate import estimate_chs
 from skillmodels.chs.halfline import kalman_update_limited
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
@@ -473,6 +476,51 @@ def test_scores_equal_finite_differences(interval_inputs) -> None:
         rtol=1e-6,
         atol=1e-6,
     )
+
+
+def test_standard_errors_from_scores_equal_those_from_numerical_derivatives(
+    monkeypatch,
+) -> None:
+    """Compare them with tied and fixed parameters, which change the columns."""
+    monkeypatch.setattr(
+        "skillmodels.chs.estimate.om.maximize",
+        lambda **kwargs: SimpleNamespace(params=kwargs["params"], success=True),
+    )
+    model, data = _model(), _data(n_obs=300)
+    none = CHSEstimationOptions(start_params_strategy="none")
+    template = get_maximization_inputs(model, data, chs_options=none)["params_template"]
+    start = _params(template)
+    tied = [("meas_sds", t, "c1", "-") for t in range(_N_PERIODS)]
+    results = [
+        estimate_chs(
+            model,
+            data,
+            CHSEstimationOptions(
+                start_params_strategy="none", estimate_ml_options=options
+            ),
+            start_params=start,
+            fixed_params=start.query("category == 'meas_sds' and name1 == 'g2'")[
+                ["value"]
+            ],
+            constraints=[
+                om.EqualityConstraint(selector=lambda params: params.loc[tied])
+            ],
+        ).likelihood_result
+        for options in ({}, {"jacobian": None})
+    ]
+    by_scores, numerical = (result.se()["value"] for result in results)
+    # estimagic reports the standard error of tied parameters at the first one.
+    assert by_scores[tied].notna().tolist() == [True, False, False]
+    assert by_scores.notna().sum() > 15
+    pd.testing.assert_series_equal(by_scores, numerical, rtol=1e-4)
+
+
+def test_scores_warn_if_they_are_not_finite(interval_inputs) -> None:
+    _, inputs, params = interval_inputs
+    params = params.copy()
+    params.loc[("transition", 0, "skills", "skills"), "value"] = np.nan
+    with pytest.warns(UserWarning, match="Standard errors that are based on"):
+        inputs["scores"](params)
 
 
 def test_split_scores_sum_to_the_gradient(interval_inputs) -> None:
