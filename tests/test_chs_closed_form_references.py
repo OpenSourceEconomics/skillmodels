@@ -270,3 +270,43 @@ def _to_array(values) -> np.ndarray:
     if isinstance(values, dict):
         return np.frombuffer(base64.b64decode(values["bdata"]), dtype=values["dtype"])
     return np.asarray(values, dtype=float)
+
+
+@pytest.mark.parametrize("transition", ["linear", "translog"])
+@pytest.mark.parametrize("measured", [(1, 2), (0, 2, 3), (0, 3, 4), (3,)])
+def test_transitions_out_of_periods_without_measurements(measured, transition) -> None:
+    """The state is a random walk, also where no measurement is declared."""
+    n_periods = max(measured) + 2
+    model = ModelSpec(
+        factors={
+            "s": FactorSpec(
+                measurements=tuple(
+                    ("y",) if t in measured else () for t in range(n_periods)
+                ),
+                transition_function=transition,
+            )
+        }
+    )
+    rng = np.random.default_rng(0)
+    index = pd.MultiIndex.from_product(
+        [range(4), range(n_periods)], names=["id", "period"]
+    )
+    # Multiples of 1/4 are exact in the single precision of the processed data.
+    data = pd.DataFrame({"y": rng.integers(-8, 9, len(index)) / 4}, index=index)
+    inputs, params = _inputs_and_params(model, data)
+    own_slope = params.index.get_level_values("name2") == "s"
+    params.loc[params.index.isin(["transition"], level=0) & own_slope, "value"] = 1.0
+
+    times = np.array(measured)
+    cov = 1.0 + np.minimum.outer(times, times) + np.eye(len(times))
+    y = data["y"].to_numpy().reshape(4, n_periods)[:, times]
+    expected = -0.5 * (
+        len(times) * log(2 * pi)
+        + np.linalg.slogdet(cov)[1]
+        + np.einsum("ij,jk,ik->i", y, np.linalg.inv(cov), y)
+    )
+    assert_allclose(inputs["loglikeobs"](params), expected, rtol=1e-10)
+    debug = inputs["debug_loglike"](params)
+    assert_allclose(debug["contributions"], expected, rtol=1e-10)
+    assert set(debug["filtered_states"]["aug_period"]) == set(measured)
+    assert np.isfinite(inputs["loglike_and_gradient"](params)[1]).all()

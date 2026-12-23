@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
+from numpy.typing import NDArray
 
 from skillmodels.chs.clipping import soft_clipping
 from skillmodels.chs.kalman_filters import kalman_update
@@ -32,6 +33,7 @@ def log_likelihood(
     dimensions: Dimensions,
     labels: Labels,
     chs_estimation_options: CHSEstimationOptions,
+    iteration_to_update: NDArray[np.integer],
     is_measurement_iteration: Array | np.ndarray,
     is_predict_iteration: Array | np.ndarray,
     iteration_to_period: Array | np.ndarray,
@@ -60,6 +62,8 @@ def log_likelihood(
         labels: Labels for the model quantities like factors, periods, controls,
             stagemap and stages.
         chs_estimation_options: Options for estimation including clipping bounds.
+        iteration_to_update: Array mapping iteration index to the row of
+            `measurements`, or to -1 in periods without any update.
         is_measurement_iteration: Boolean array indicating which iterations are
             measurement updates.
         is_predict_iteration: Boolean array indicating which iterations are predict
@@ -86,6 +90,7 @@ def log_likelihood(
         dimensions=dimensions,
         labels=labels,
         chs_estimation_options=chs_estimation_options,
+        iteration_to_update=iteration_to_update,
         is_measurement_iteration=is_measurement_iteration,
         is_predict_iteration=is_predict_iteration,
         iteration_to_period=iteration_to_period,
@@ -105,6 +110,7 @@ def log_likelihood_obs(
     dimensions: Dimensions,
     labels: Labels,
     chs_estimation_options: CHSEstimationOptions,
+    iteration_to_update: NDArray[np.integer],
     is_measurement_iteration: Array | np.ndarray,
     is_predict_iteration: Array | np.ndarray,
     iteration_to_period: Array | np.ndarray,
@@ -142,6 +148,8 @@ def log_likelihood_obs(
         labels: Dict of lists with labels for the model quantities like
             factors, periods, controls, stagemap and stages. See :ref:`labels`
         chs_estimation_options: Options for estimation including clipping bounds.
+        iteration_to_update: Array mapping iteration index to the row of
+            `measurements`, or to -1 in periods without any update.
         is_measurement_iteration: Boolean array indicating which
             iterations are measurement updates.
         is_predict_iteration: Boolean array indicating which
@@ -172,12 +180,16 @@ def log_likelihood_obs(
         "log_mixture_weights": log_mixture_weights,
     }
 
+    is_update = iteration_to_update >= 0
     loop_args = {
         "period": iteration_to_period,
-        "loadings": parsed_params.loadings,
-        "control_params": parsed_params.controls,
-        "meas_sds": parsed_params.meas_sds,
-        "measurements": measurements,
+        # Iterations without update get any parameters and only missing measurements.
+        "loadings": parsed_params.loadings[iteration_to_update],
+        "control_params": parsed_params.controls[iteration_to_update],
+        "meas_sds": parsed_params.meas_sds[iteration_to_update],
+        "measurements": jnp.where(
+            is_update[:, None], measurements[iteration_to_update], jnp.nan
+        ),
         "is_measurement_iteration": is_measurement_iteration,
         "is_predict_iteration": is_predict_iteration,
     }
@@ -194,11 +206,12 @@ def log_likelihood_obs(
     )
     _body = jax.checkpoint(_body, prevent_cse=False)
     static_out = jax.lax.scan(_body, carry, loop_args, unroll=False)[1]
+    loglikes = static_out["loglikes"][is_update]
 
     # clip contributions before aggregation to preserve as much information as
     # possible.
     return soft_clipping(
-        arr=static_out["loglikes"],
+        arr=loglikes,
         lower=chs_estimation_options.clipping_lower_bound,
         upper=chs_estimation_options.clipping_upper_bound,
         lower_hardness=chs_estimation_options.clipping_lower_hardness,
