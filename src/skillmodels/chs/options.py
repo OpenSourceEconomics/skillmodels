@@ -24,7 +24,8 @@ class CHSEstimationOptions:
     """Number of slices of the individuals for the gradient and the scores.
 
     More slices lower the peak memory; the result is the same. The scores that give
-    the standard errors need about 1.4 times the memory of the gradient."""
+    the standard errors need more memory than the gradient (1.4 times in a large
+    translog model)."""
     clipping_lower_bound: float = -1e30
     """Lower bound for soft clipping."""
     clipping_upper_bound: float | None = None
@@ -53,21 +54,20 @@ class CHSEstimationOptions:
     optimizer_algorithm: str = "scipy_lbfgsb"
     """`optimagic` algorithm name for the maximisation.
 
-    `estimate_chs` forwards it as `estimate_ml`'s
-    `optimize_options["algorithm"]` (e.g. `"scipy_lbfgsb"`, `"fides"`). Algorithms
-    that need a least-squares or likelihood structure, such as `"bhhh"`, are
-    rejected."""
+    `estimate_chs` forwards it to `optimagic.maximize` (e.g. `"scipy_lbfgsb"`,
+    `"fides"`). Algorithms that are not installed or that need a
+    least-squares or likelihood structure, such as `"bhhh"`, are rejected."""
 
     optimizer_options: Mapping[str, Any] = field(
         default_factory=lambda: MappingProxyType({})
     )
-    """Algorithm-specific options (`optimize_options["algo_options"]`).
+    """Algorithm-specific options.
 
-    Forwarded by `estimate_chs` to `estimate_ml` (e.g. convergence
+    `estimate_chs` forwards them to `optimagic.maximize` (e.g. convergence
     tolerances, trust-region settings for `fides`)."""
 
     error_handling: Literal["raise", "continue"] = "raise"
-    """What `optimagic` does when the criterion raises (`optimize_options`).
+    """What `optimagic` does when the criterion raises.
 
     The criterion raises whenever the log-likelihood or its gradient is
     non-finite. `"raise"` aborts the estimation. `"continue"` replaces that

@@ -105,9 +105,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - `get_maximization_inputs` returns `scores`, the derivatives of the per-observation
   log-likelihoods. `estimate_chs` uses them for the standard errors in place of
   numerical derivatives. Set `estimate_ml_options={"jacobian": None}` for the latter.
-- `estimate_chs` returns standard errors also for data on one person.
 - `estimate_chs` raises an error for optimizers that need a least-squares or likelihood
-  structure.
+  structure or are not installed, before it computes start values.
 - Errors about invalid values of limited measurements name the measurement and the
   period.
 - CHS start values of models with limited measurements: a period without any observation

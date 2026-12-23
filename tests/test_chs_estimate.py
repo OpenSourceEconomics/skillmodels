@@ -181,6 +181,23 @@ def test_estimate_chs_rejects_unsupported_algorithms(
         )
 
 
+def test_estimate_chs_rejects_algorithms_that_are_not_installed(
+    model2_data, monkeypatch
+):
+    def fail(*_args, **_kwargs):
+        raise AssertionError
+
+    monkeypatch.setattr("skillmodels.chs.estimate.AVAILABLE_ALGORITHMS", {})
+    monkeypatch.setattr("skillmodels.chs.estimate.get_maximization_inputs", fail)
+    with pytest.raises(ValueError, match="'fides' is not installed"):
+        estimate_chs(
+            MODEL2,
+            model2_data,
+            CHSEstimationOptions(optimizer_algorithm="fides"),
+            require_initial_anchors=False,
+        )
+
+
 @pytest.mark.parametrize(
     ("estimate_ml_options", "uses_scores"),
     [({}, True), ({"jacobian": None}, False)],
