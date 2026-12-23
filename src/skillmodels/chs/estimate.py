@@ -22,6 +22,7 @@ from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.chs.types import CHSEstimationResult
 from skillmodels.common.constraints import (
     enforce_fixed_constraints,
+    get_fixed_and_tied_positions,
     get_probit_scale_constraints,
     project_start_to_linear_equalities,
     reconcile_start_to_equality,
@@ -30,7 +31,9 @@ from skillmodels.common.identification import (
     fail_if_initial_state_unanchored,
     warn_if_overrestricted,
 )
+from skillmodels.common.measurement_models import OrderedProbitMeasurement
 from skillmodels.common.model_spec import ModelSpec
+from skillmodels.common.process_data import pre_process_data
 from skillmodels.common.process_model import process_model
 from skillmodels.common.types import to_plain_dict
 
@@ -134,6 +137,7 @@ def estimate_chs(
 
     _fail_if_bounds_exclude_probit_scale(start, model_spec)
     all_constraints = [*max_inputs["constraints"], *(constraints or [])]
+    _fail_if_empty_category_is_unidentified(model_spec, data, start, all_constraints)
 
     # Write every `FixedConstraintWithValue`'s target into the start vector.
     # optimagic's plain "fixed" constraint pins a parameter at its *start* value,
@@ -193,6 +197,81 @@ def estimate_chs(
         optimize_result=optimize_result,
         likelihood_result=res,
     )
+
+
+def _fail_if_empty_category_is_unidentified(
+    model_spec: ModelSpec,
+    data: pd.DataFrame,
+    params: pd.DataFrame,
+    constraints: list[om.constraints.Constraint],
+) -> None:
+    """Raise if the data do not determine the cutpoints of an empty category.
+
+    A category without observations in a period needs cutpoints that are fixed or tied
+    to a period in which the category is observed. Otherwise the estimates drift: the
+    last cutpoint grows without bound, neighbouring cutpoints collapse, or, for the
+    first category, the intercept grows together with all cutpoints. Two-category
+    measurements are not checked, as they are probits.
+    """
+    ordered = {
+        var: model.n_categories
+        for var, model in model_spec.measurement_models.items()
+        if isinstance(model, OrderedProbitMeasurement) and model.n_categories > 2
+    }
+    if not ordered:
+        return
+    processed_model = process_model(model_spec)
+    labels = processed_model.labels
+    panel = pre_process_data(df=data, periods=labels.periods)
+    panel = panel.dropna(subset=[c for c in labels.controls if c in panel.columns])
+    period_of_row = panel.index.get_level_values(1)
+
+    observed = {
+        (aug_period, var): set(
+            panel.loc[
+                period_of_row == labels.aug_periods_to_periods[aug_period], var
+            ].dropna()
+        )
+        for aug_period, var in processed_model.update_info.index
+        if var in ordered
+    }
+    is_fixed, group = get_fixed_and_tied_positions(params, constraints)
+
+    def is_determined(loc: tuple[str, int, str, str], category: int) -> bool:
+        tied = group == group[params.index.get_loc(loc)]
+        return bool(is_fixed[tied].any()) or any(
+            category in observed.get((aug_period, var), set())
+            for _, aug_period, var, _ in params.index[tied]
+        )
+
+    problems = []
+    for (aug_period, var), codes in observed.items():
+        n_categories = ordered[var]
+        cutpoints = [
+            ("cutpoints", aug_period, var, f"cutpoint_{k}")
+            for k in range(1, n_categories)
+        ]
+        for category in set(range(n_categories)) - codes:
+            if category == 0:
+                location = [("controls", aug_period, var, "constant"), *cutpoints[1:]]
+                ok = any(is_determined(loc, category) for loc in location)
+            else:
+                ok = all(
+                    is_determined(loc, category)
+                    for loc in cutpoints[category - 1 : category + 1]
+                )
+            if not ok:
+                period = labels.aug_periods_to_periods[aug_period]
+                problems.append(f"  - '{var}', period {period}: category {category}")
+    if problems:
+        msg = (
+            "The data do not determine the cutpoints of these ordered-probit "
+            "categories, which have no observations:\n"
+            + "\n".join(problems)
+            + "\nTie the cutpoints to those of a period in which the category is "
+            "observed (`om.EqualityConstraint`), fix them, or merge categories."
+        )
+        raise ValueError(msg)
 
 
 def _allow_rounding_error(
