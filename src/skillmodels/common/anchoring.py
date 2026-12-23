@@ -36,7 +36,7 @@ def anchor_states_df(
     "aug_period" when `use_aug_period=True`) as well as one column for
     each latent factor. All other columns are not affected.
 
-    This is a bit difficult because we need to re-use `parse_params`
+    This is a bit difficult because we need to reuse `parse_params`
     (which was meant as an internal function that only works with jax
     objects).
     """

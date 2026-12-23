@@ -320,23 +320,6 @@ def measurement_loglik(
     )
 
 
-def ordered_interval_ends(
-    y: Array, family: Array, lower: Array, upper: Array, cut_table: Array
-) -> tuple[Array, Array]:
-    """Return the `(lower, upper)` arguments of `measurement_loglik` for code `y`.
-
-    For an ordered-probit measurement the ends are `cut_table[y]` and
-    `cut_table[y + 1]` of its table `[-inf, c_1, ..., c_{K-1}, +inf, ...]`; other
-    families keep their bounds. A missing `y` reads category 0.
-    """
-    is_ordered = family == int(MeasurementFamily.ORDERED_PROBIT)
-    code = jnp.where(is_ordered & jnp.isfinite(y), y, 0.0).astype(jnp.int32)
-    return (
-        jnp.where(is_ordered, cut_table[code], lower),
-        jnp.where(is_ordered, cut_table[code + 1], upper),
-    )
-
-
 def _tobit_loglik(
     y: Array, eta: Array, sigma: Array, lower: Array, upper: Array
 ) -> Array:

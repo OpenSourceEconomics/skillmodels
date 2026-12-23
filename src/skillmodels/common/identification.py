@@ -1,4 +1,4 @@
-"""Transition-aware identification anchor diagnostics (audit F6/F7/F8).
+"""Transition-aware identification anchor diagnostics.
 
 The initial-period latent distribution is not produced by any transition, so
 its affine orbit (scale + location) must be pinned directly. `check_initial_anchors`

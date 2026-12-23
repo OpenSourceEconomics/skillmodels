@@ -120,6 +120,12 @@ product. However, they carry no uncertainty: their columns are excluded from the
 covariance propagation. This is why $G$ uses only the first $n_\text{latent}$ columns of
 $F$ rather than the full matrix.
 
+A missing observed factor is the exception: with fill moments $(m, v)$ it enters as
+$N(m, v)$, independent of the latent states. The mean uses $m$, and $S$ gets one more
+row per such factor, $\sqrt{v}\, F_{\cdot, x}^\top / s^{\text{out}}$, where
+$F_{\cdot, x}$ is the column of the factor in $F$. The row is zero where the factor is
+observed.
+
 ## Practical impact
 
 Benchmarks on a 4-factor linear model (`health-cognition`,

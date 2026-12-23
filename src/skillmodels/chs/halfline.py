@@ -42,7 +42,10 @@ import numpy as np
 import pandas as pd
 from jax import Array
 
-from skillmodels.chs.kalman_filters import reset_negligible_mixture_components
+from skillmodels.chs.kalman_filters import (
+    array_qr_jax,
+    reset_negligible_mixture_components,
+)
 from skillmodels.common.measurement_models import (
     MeasurementFamily,
     MeasurementModel,
@@ -78,12 +81,9 @@ class LimitedUpdates:
     is_limited: np.ndarray
     """Boolean array of length n_updates; True for probit, Tobit and ordered-probit
     updates."""
-    is_unit_scale: np.ndarray
-    """Boolean array of length n_updates; True for probit and ordered-probit updates,
-    whose latent error SD is 1."""
     codes_from_values: np.ndarray
     """Boolean array of length n_updates; True if the observed value is the code
-    (probit and ordered probit)."""
+    (probit and ordered probit). The latent error SD of these updates is 1."""
     base_table: np.ndarray
     """Array of shape (n_updates, n_columns) with the fixed entries of each table."""
     cut_positions: np.ndarray
@@ -121,6 +121,9 @@ def get_limited_updates(
     base_table[:, 1] = np.where(is_tobit & np.isfinite(lowers), lowers, 0.0)
     base_table[:, 2] = np.where(is_tobit & np.isfinite(uppers), uppers, 0.0)
     cut_positions = np.full((len(families), n_columns), -1, dtype=np.int64)
+    positions = {
+        loc: i for i, loc in enumerate([] if params_index is None else params_index)
+    }
     for row, ((aug_period, var), model) in enumerate(
         zip(update_info.index, models, strict=True)
     ):
@@ -129,12 +132,11 @@ def get_limited_updates(
                 msg = "Ordered-probit updates need the params index."
                 raise ValueError(msg)
             for k in range(1, model.n_categories):
-                cut_positions[row, k] = params_index.get_loc(
+                cut_positions[row, k] = positions[
                     ("cutpoints", aug_period, var, f"cutpoint_{k}")
-                )
+                ]
     return LimitedUpdates(
         is_limited=is_limited,
-        is_unit_scale=(families == int(MeasurementFamily.PROBIT)) | is_ordered,
         codes_from_values=(families == int(MeasurementFamily.PROBIT)) | is_ordered,
         base_table=base_table,
         cut_positions=cut_positions,
@@ -303,7 +305,7 @@ def kalman_update_limited(
     b = d / (1.0 + c)
     w_u = jnp.einsum("nkj,nkji->nki", w, safe_chols)
     factor = safe_chols - b[..., None, None] * w[..., :, None] * w_u[..., None, :]
-    _new_upper_chols = jnp.linalg.qr(factor)[1]
+    _new_upper_chols = array_qr_jax(factor)[1]
 
     if n_mixtures >= 2:
         weighted = loglikes_per_dist + log_mixture_weights

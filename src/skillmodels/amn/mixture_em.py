@@ -13,7 +13,6 @@ minimum-distance recovery (`skillmodels.amn.minimum_distance`).
 
 import warnings
 from collections.abc import Mapping
-from itertools import chain
 from typing import Literal
 
 import numpy as np
@@ -81,15 +80,13 @@ def build_augmented_measure_layout(
     # via labels.aug_periods_to_periods so the layout metadata is in
     # AMN-paper terms (calendar period).
     factor_columns = [c for c in update_info.columns if c != "purpose"]
-    for index, row in update_info.iterrows():
-        aug_period, meas_name = index  # ty: ignore[not-iterable]
+    for (aug_period, meas_name), row in update_info.to_dict("index").items():  # ty: ignore[not-iterable]
         purpose = row.get("purpose", "measurement")
         if purpose != "measurement":
             continue
-        loadings = row[factor_columns].astype(bool)
-        if not loadings.any():
+        factor = next((f for f in factor_columns if row[f]), None)
+        if factor is None:
             continue
-        factor = next(f for f in factor_columns if loadings[f])
         period = int(aug_to_period[int(aug_period)])
         slot = len(columns)
         columns.append(f"meas[{period}|{factor}|{meas_name}]")
@@ -374,15 +371,4 @@ def fit_mixture_em(
         n_iter=n_iter,
         converged=converged,
         layout=layout,
-    )
-
-
-def _all_slot_ids(layout: AugmentedMeasureLayout) -> tuple[int, ...]:
-    """Return the union of all slot id tuples in canonical order."""
-    return tuple(
-        chain(
-            layout.measurement_slots,
-            layout.observed_factor_slots,
-            layout.control_slots,
-        )
     )

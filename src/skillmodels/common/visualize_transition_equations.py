@@ -18,7 +18,7 @@ from skillmodels._beartype_conf import DIAGNOSTICS_CONF
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.params_index import get_params_index
 from skillmodels.common.parse_params import create_parsing_info, parse_params
-from skillmodels.common.process_data import process_data
+from skillmodels.common.process_data import pre_process_data
 from skillmodels.common.process_model import process_model
 from skillmodels.common.state_ranges import create_state_ranges
 from skillmodels.common.types import ParsedParams, ProcessedModel
@@ -615,38 +615,16 @@ def _get_states_data(
                 "'get_transition_plots' via the keyword 'data'."
             )
             raise TypeError(msg)
-        _observed_arr = process_data(
-            df=data,
-            has_endogenous_factors=model.endogenous_factors_info.has_endogenous_factors,
-            labels=model.labels,
-            update_info=model.update_info,
-            anchoring_info=model.anchoring,
-        )["observed_factors"]
-        # convert from jax to numpy
-        _observed_arr = np.array(_observed_arr)
-        if model.endogenous_factors_info.has_endogenous_factors:
-            both_aug_periods = [
-                aug_p
-                for aug_p, p in model.labels.aug_periods_to_periods.items()
-                if p == period
-            ]
-            to_concat = []
-            for aug_p in both_aug_periods:
-                df = pd.DataFrame(
-                    data=_observed_arr[aug_p],
-                    columns=observed_factors,
-                )
-                df["id"] = df.index
-                df["aug_period"] = aug_p
-                to_concat.append(df)
-            observed_data = pd.concat(to_concat)
-        else:
-            observed_data = pd.DataFrame(
-                data=_observed_arr[period],
-                columns=observed_factors,
-            )
-            observed_data["id"] = observed_data.index
-            observed_data["aug_period"] = period
+        # Read the data directly: `process_data` puts fill means where an observed
+        # factor is missing, which are not draws from its distribution.
+        balanced = pre_process_data(data, periods=model.labels.periods)
+        observed_data = pd.concat(
+            balanced.xs(period, level="period")[list(observed_factors)]
+            .reset_index()
+            .assign(aug_period=aug_p)
+            for aug_p, p in model.labels.aug_periods_to_periods.items()
+            if p == period
+        )
         # Do a left merge because we need all periods for the ranges
         states_data = states.merge(
             observed_data,

@@ -277,8 +277,8 @@ def test_af_estimate_single_factor() -> None:
         # m1 loading on skill should be fixed at 1.0
         # m2 loading should be roughly 0.8
         # m3 loading should be roughly 1.2
-        for _, row in af_loadings.iterrows():
-            assert np.isfinite(row["value"]), "Loadings should be finite"
+        for loading in af_loadings["value"]:
+            assert np.isfinite(loading), "Loadings should be finite"
 
 
 @pytest.mark.end_to_end
@@ -383,9 +383,7 @@ def test_af_vs_chs_measurement_params_agree() -> None:
         )
 
 
-# ---------------------------------------------------------------------------
 # TDD tests for transition likelihood and parameter recovery
-# ---------------------------------------------------------------------------
 
 
 def _simulate_linear_transition_data(
@@ -702,7 +700,7 @@ def test_af_vs_chs_both_estimated_on_model2(model2_af, model2_data) -> None:
     print("=" * 70)
     print(f"{'Parameter':40s} {'AF':>10s} {'CHS':>10s}")
     print("-" * 70)
-    for idx, row in af_trans.iterrows():
+    for idx, row in af_trans.to_dict("index").items():
         ix = tuple(idx)  # ty: ignore[invalid-argument-type]
         chs_loc = ("transition", ix[1], ix[2], ix[3])
         chs_v = (
@@ -714,7 +712,7 @@ def test_af_vs_chs_both_estimated_on_model2(model2_af, model2_data) -> None:
             f"  trans {ix[2]:6s} {ix[3]:12s}       {row['value']:10.4f} {chs_v:10.4f}"
         )
     af_shocks = af_p1.query("category == 'shock_sds'")
-    for idx, row in af_shocks.iterrows():
+    for idx, row in af_shocks.to_dict("index").items():
         ix = tuple(idx)  # ty: ignore[invalid-argument-type]
         chs_loc = ("shock_sds", ix[1], ix[2], ix[3])
         chs_v = (
@@ -726,9 +724,7 @@ def test_af_vs_chs_both_estimated_on_model2(model2_af, model2_data) -> None:
     print("-" * 70)
 
 
-# ---------------------------------------------------------------------------
 # Investment equation tests
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.end_to_end
@@ -1621,9 +1617,7 @@ def test_af_joint_halton_recovers_sigma_prod_with_chain_link() -> None:  # noqa:
     )
 
 
-# ---------------------------------------------------------------------------
 # Posterior states tests
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.end_to_end

@@ -267,18 +267,18 @@ def _simulate_dataset(
 
     weights = np.exp(log_weights)[0]
     loadings_df = pd.DataFrame(
-        data=parsed_params.loadings,
+        data=np.asarray(parsed_params.loadings),
         index=update_info.index,
         columns=labels.latent_factors,
     )
 
     control_params_df = pd.DataFrame(
-        data=parsed_params.controls,
+        data=np.asarray(parsed_params.controls),
         index=update_info.index,
         columns=labels.controls,
     )
     meas_sds = pd.DataFrame(
-        data=parsed_params.meas_sds.reshape(-1, 1),
+        data=np.asarray(parsed_params.meas_sds).reshape(-1, 1),
         index=update_info.index,
     )
 
@@ -356,17 +356,21 @@ def _simulate_dataset(
             measure_names, measurement_families
         )
         meas = pd.DataFrame(
-            data=measurements_from_states(
-                rng=rng,
-                states=latent_states[t],
-                controls=control_data[t],
-                loadings=loadings_df.loc[t].to_numpy(),
-                control_params=control_params_df.loc[t].to_numpy(),
-                sds=meas_sds.loc[t].to_numpy().flatten(),
-                families=families,
-                lowers=lowers,
-                uppers=uppers,
-                cutpoints=[(cutpoints or {}).get((t, name)) for name in measure_names],
+            data=np.asarray(
+                measurements_from_states(
+                    rng=rng,
+                    states=latent_states[t],
+                    controls=control_data[t],
+                    loadings=loadings_df.loc[t].to_numpy(),
+                    control_params=control_params_df.loc[t].to_numpy(),
+                    sds=meas_sds.loc[t].to_numpy().flatten(),
+                    families=families,
+                    lowers=lowers,
+                    uppers=uppers,
+                    cutpoints=[
+                        (cutpoints or {}).get((t, name)) for name in measure_names
+                    ],
+                )
             ),
             columns=loadings_df.loc[t].index,
         )
@@ -379,7 +383,9 @@ def _simulate_dataset(
 
     latent_data_by_period = []
     for t in range(n_aug_periods):
-        lat = pd.DataFrame(data=latent_states[t], columns=labels.latent_factors)
+        lat = pd.DataFrame(
+            data=np.asarray(latent_states[t]), columns=labels.latent_factors
+        )
         lat["aug_period"] = t
         latent_data_by_period.append(lat)
 
@@ -641,7 +647,7 @@ def _draw_by_family(
             out[:, j] = np.clip(latent, lower, upper)
         elif family == int(MeasurementFamily.ORDERED_PROBIT):
             cuts = None if cutpoints is None else cutpoints[j]
-            if cuts is None:
+            if cuts is None or np.isnan(cuts).any():
                 msg = "Simulating an ordered-probit measure needs its cutpoints."
                 raise ValueError(msg)
             latent = eta[:, j] + rng.standard_normal(n_obs)

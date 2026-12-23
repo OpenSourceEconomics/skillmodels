@@ -23,6 +23,7 @@ from skillmodels.common.control_function import (
     generate_kappa_terms,
 )
 from skillmodels.common.decorators import extract_params, jax_array_output
+from skillmodels.common.measurement_models import GaussianMeasurement
 from skillmodels.common.model_spec import FactorSpec, ModelSpec
 from skillmodels.common.types import (
     Anchoring,
@@ -438,7 +439,7 @@ def _get_transition_info(
 
     # `extract_params` preserves `__name__` via `functools.wraps`, but `ty` only
     # sees the `Callable` return type, which does not expose it.
-    function_names = [f.__name__ for f in func_list]  # ty: ignore[unresolved-attribute]
+    function_names = [f.__name__ for f in func_list]  # ty: ignore[missing-attribute]
 
     functions = {
         f"__next_{fac}__": func
@@ -649,6 +650,7 @@ def _get_update_info(
 
     Returns:
         DataFrame with one row per Kalman update needed in the likelihood function.
+        Within a period, limited measurements follow the Gaussian ones.
 
     """
     index = pd.MultiIndex(
@@ -675,6 +677,16 @@ def _get_update_info(
             name = f"{outcome}_{factor}"
             uinfo.loc[(aug_period, name), factor] = True
             uinfo.loc[(aug_period, name), "purpose"] = "anchoring"
+
+    # The update for limited measurements approximates the filtered state, the Gaussian
+    # update is exact. Gaussian first makes the likelihood more accurate and
+    # independent of whether a limited measurement is listed before a Gaussian one.
+    is_limited = [
+        not isinstance(model_spec.measurement_model(var), GaussianMeasurement)
+        for var in uinfo.index.get_level_values("variable")
+    ]
+    aug_periods = uinfo.index.get_level_values("aug_period").to_numpy(dtype=int)
+    uinfo = uinfo.iloc[np.lexsort(np.array([is_limited, aug_periods]))]
 
     for col in [c for c in uinfo.columns if c != "purpose"]:
         uinfo[col] = uinfo[col].fillna(value=False).astype(bool)
