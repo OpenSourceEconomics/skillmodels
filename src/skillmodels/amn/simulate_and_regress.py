@@ -17,7 +17,7 @@ but generalises beyond the paper's CES-only case.
 
 import inspect
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import jax
@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import least_squares
 
+from skillmodels._typing import ReadOnlyArray, read_only
 from skillmodels.amn.types import (
     MinimumDistanceResult,
     ProductionFitResult,
@@ -80,9 +81,9 @@ def _slot_column(period: int, factor: str) -> str:
 def _fit_linear(
     y: np.ndarray,
     x_design: np.ndarray,
-    regressor_names: list[str],
-    fixed: Mapping[str, float] | None = None,
-) -> tuple[dict[str, float], float]:
+    regressor_names: tuple[str, ...],
+    fixed: frozendict[str, float] = frozendict(),
+) -> tuple[frozendict[str, float], float]:
     """OLS regression with an intercept (added as the last column).
 
     When ``fixed`` pins some coefficients to values, those columns are
@@ -96,7 +97,6 @@ def _fit_linear(
         the trailing parameter.
 
     """
-    fixed = fixed or {}
     n = x_design.shape[0]
     full_design = np.column_stack([x_design, np.ones(n)])
     names = [*regressor_names, "constant"]
@@ -117,14 +117,14 @@ def _fit_linear(
 
     pred = full_design @ np.array([out[name] for name in names])
     sd = float(np.sqrt(np.mean((y - pred) ** 2)))
-    return out, sd
+    return frozendict(out), sd
 
 
 def _fit_investment_residual(
     y_invest: np.ndarray,
     x_determinants: np.ndarray,
-    determinant_names: list[str],
-) -> tuple[dict[str, float], float, np.ndarray]:
+    determinant_names: tuple[str, ...],
+) -> tuple[frozendict[str, float], float, np.ndarray]:
     """First-stage investment equation for the control-function correction.
 
     OLS of the (latent) log-investment factor on its contemporaneous
@@ -145,17 +145,17 @@ def _fit_investment_residual(
     resid = y_invest - full_design @ coefs
     sd = float(np.sqrt(np.mean(resid**2)))
     out = dict(zip([*determinant_names, "constant"], coefs.tolist(), strict=True))
-    return out, sd, resid
+    return frozendict(out), sd, resid
 
 
 def _fit_log_ces(
     y: np.ndarray,
     x_design: np.ndarray,
-    regressor_names: list[str],
+    regressor_names: tuple[str, ...],
     *,
     with_constant: bool,
     cf: np.ndarray | None = None,
-) -> tuple[dict[str, float], float]:
+) -> tuple[frozendict[str, float], float]:
     """Fit log_ces (or log_ces_with_constant) via Levenberg-Marquardt.
 
     Parametrises ``y = delta + (1/rho) * log(sum_i gamma_i * exp(X_i * rho))``
@@ -207,7 +207,7 @@ def _fit_log_ces(
         out["constant"] = constant
     if has_cf:
         out["cf"] = float(theta[kappa_idx])
-    return out, sd
+    return frozendict(out), sd
 
 
 def _make_user_transition_callable(
@@ -240,7 +240,7 @@ def _resolve_transition_callable(
     factor: str,
     processed_model: ProcessedModel,
     model_spec: ModelSpec,
-    regressor_names: list[str],
+    regressor_names: tuple[str, ...],
 ) -> tuple[Callable[[jnp.ndarray, jnp.ndarray], jnp.ndarray], tuple[str, ...]]:
     """Return a ``(states, params) -> scalar`` callable plus param names.
 
@@ -293,7 +293,7 @@ def _is_elasticity_param(name: str) -> bool:
 
 def _seed_generic_nls_theta0(
     param_names: tuple[str, ...],
-    init_overrides: dict[str, float],
+    init_overrides: frozendict[str, float],
     *,
     n_unknowns: int,
 ) -> np.ndarray:
@@ -336,10 +336,10 @@ def _fit_generic_nls(
     y: np.ndarray,
     states_panel: np.ndarray,
     *,
-    init_overrides: dict[str, float] | None = None,
+    init_overrides: frozendict[str, float] = frozendict(),
     cf: np.ndarray | None = None,
-    fixed: Mapping[str, float] | None = None,
-) -> tuple[dict[str, float], float]:
+    fixed: frozendict[str, float] = frozendict(),
+) -> tuple[frozendict[str, float], float]:
     """Generic Levenberg-Marquardt NLS via `jax.vmap` over the panel.
 
     Works for any `(states, params) -> scalar` callable, including
@@ -369,8 +369,6 @@ def _fit_generic_nls(
             evaluation so the free fit is conditional on the pins.
 
     """
-    init_overrides = init_overrides or {}
-    fixed = fixed or {}
     has_cf = cf is not None
     free_names = [n for n in param_names if n not in fixed]
     n_free = len(free_names)
@@ -438,7 +436,7 @@ def _fit_generic_nls(
         out[n] = float(free_linear[i])
     if has_cf:
         out["cf"] = float(result.x[kappa_idx])
-    return out, sd
+    return frozendict(out), sd
 
 
 def _fit_transition(
@@ -448,11 +446,11 @@ def _fit_transition(
     model_spec: ModelSpec,
     y: np.ndarray,
     x_design: np.ndarray,
-    regressor_names: list[str],
+    regressor_names: tuple[str, ...],
     *,
     cf: np.ndarray | None = None,
-    fixed: Mapping[str, float] | None = None,
-) -> tuple[dict[str, float], float]:
+    fixed: frozendict[str, float] = frozendict(),
+) -> tuple[frozendict[str, float], float]:
     """Dispatch to the right per-transition fitter.
 
     `linear` and `log_ces`-family functions get specialised fitters for
@@ -472,11 +470,10 @@ def _fit_transition(
     only the remaining coefficients are fit. The `log_ces`-family fitters do
     not yet support pinning and raise if asked to.
     """
-    fixed = dict(fixed) if fixed else {}
     if transition_name == "linear":
         if cf is not None:
             x_design = np.column_stack([x_design, cf])
-            regressor_names = [*regressor_names, "cf"]
+            regressor_names = (*regressor_names, "cf")
         return _fit_linear(y, x_design, regressor_names, fixed=fixed)
     # log_ces_af shares log_ces's math (CES over production factors only), so it
     # routes to the same specialised fitter (Pro F6); without this it would fall
@@ -503,7 +500,7 @@ def _fit_transition(
 def _transition_fixes_for_period(
     fixed_params: pd.DataFrame | None,
     period: int,
-) -> dict[str, dict[str, float]]:
+) -> frozendict[str, frozendict[str, float]]:
     """Collect ``transition`` pins for ``period`` as ``{factor: {regname: value}}``.
 
     Reads the rows of ``fixed_params`` whose category is ``"transition"`` and
@@ -512,7 +509,7 @@ def _transition_fixes_for_period(
     when there is nothing to pin.
     """
     if fixed_params is None or fixed_params.empty:
-        return {}
+        return frozendict({})
     idx = fixed_params.index
     mask = (idx.get_level_values(0) == "transition") & (
         idx.get_level_values(1) == period
@@ -521,7 +518,7 @@ def _transition_fixes_for_period(
     for label, value in fixed_params.loc[mask, "value"].items():
         _cat, _p, factor, regname = label  # ty: ignore[not-iterable]
         out.setdefault(factor, {})[regname] = float(value)
-    return out
+    return frozendict({factor: frozendict(pins) for factor, pins in out.items()})
 
 
 def _factors_at_period(processed_model: ProcessedModel) -> tuple[str, ...]:
@@ -536,10 +533,12 @@ def _fit_first_stage_investment(
     panel: pd.DataFrame,
     period: int,
     *,
-    present_investment: list[str],
-    state_predictors: list[str],
-    present_observed: list[str],
-) -> tuple[dict[str, np.ndarray], list[tuple[str, int, str, str, float]]]:
+    present_investment: tuple[str, ...],
+    state_predictors: tuple[str, ...],
+    present_observed: tuple[str, ...],
+) -> tuple[
+    frozendict[str, ReadOnlyArray], tuple[tuple[str, int, str, str, float], ...]
+]:
     """Fit the contemporaneous investment equation(s) (AMN eq. 7).
 
     For each present investment factor, regress its (latent) log-investment
@@ -577,7 +576,7 @@ def _fit_first_stage_investment(
         )
         raise NotImplementedError(msg)
 
-    cf_by_factor: dict[str, np.ndarray] = {}
+    cf_by_factor: dict[str, ReadOnlyArray] = {}
     investment_rows: list[tuple[str, int, str, str, float]] = []
     for inv_factor in present_investment:
         if not present_observed:
@@ -594,32 +593,32 @@ def _fit_first_stage_investment(
             [_slot_column(period, f) for f in determinant_names]
         ].to_numpy()
         coefs, inv_sd, residual = _fit_investment_residual(
-            y_invest, x_determinants, determinant_names
+            y_invest, x_determinants, tuple(determinant_names)
         )
-        cf_by_factor[inv_factor] = residual
+        cf_by_factor[inv_factor] = read_only(residual)
         for name, value in coefs.items():
             investment_rows.append(
                 ("investment_eq", period, inv_factor, name, float(value))
             )
         investment_rows.append(("investment_sds", period, inv_factor, "-", inv_sd))
-    return cf_by_factor, investment_rows
+    return frozendict(cf_by_factor), tuple(investment_rows)
 
 
 @dataclass(frozen=True)
 class _ProductionContext:
     """Per-period design context for the Stage-3 production regressions."""
 
-    x_design: np.ndarray
+    x_design: ReadOnlyArray
     """All-present-factor design (non-control-function path, registered functions)."""
-    present_factor_names: list[str]
+    present_factor_names: tuple[str, ...]
     """Names matching `x_design`'s columns."""
-    x_design_production: np.ndarray
+    x_design_production: ReadOnlyArray
     """Production design under the control-function path: present factors with the
     excluded *instruments* removed. Latent factors and any non-instrument observed
     factors (genuine production controls) are kept."""
-    production_factor_names: list[str]
+    production_factor_names: tuple[str, ...]
     """Names matching `x_design_production`'s columns."""
-    cf_by_factor: dict[str, np.ndarray]
+    cf_by_factor: frozendict[str, ReadOnlyArray]
     """Investment factor -> control-function residual for this period."""
 
 
@@ -630,12 +629,12 @@ def _fit_period_production(
     processed_model: ProcessedModel,
     model_spec: ModelSpec,
     *,
-    factor_to_function_name: dict[str, str],
+    factor_to_function_name: frozendict[str, str],
     context: _ProductionContext,
     run_cf: bool,
-    targets: list[str],
-    fixed_by_factor: Mapping[str, Mapping[str, float]] | None = None,
-) -> list[tuple[str, int, str, str, float]]:
+    targets: tuple[str, ...],
+    fixed_by_factor: frozendict[str, frozendict[str, float]] | None = None,
+) -> tuple[tuple[str, int, str, str, float], ...]:
     """Run the production regressions for every latent outcome at `period`.
 
     Under `run_cf` the production inputs are the present factors with the excluded
@@ -696,14 +695,14 @@ def _fit_period_production(
             fit_x_design,
             fit_names,
             cf=cf,
-            fixed=fixed_by_factor.get(factor) if fixed_by_factor else None,
+            fixed=(fixed_by_factor or frozendict()).get(factor, frozendict()),
         )
         for regname, value in params.items():
             transition_rows.append(
                 ("transition", period, factor, regname, float(value))
             )
         transition_rows.append(("shock_sds", period, factor, "-", sd))
-    return transition_rows
+    return tuple(transition_rows)
 
 
 def simulate_and_regress(
@@ -821,29 +820,29 @@ def simulate_and_regress(
 
         # First stage: fit the contemporaneous investment equation(s) and
         # cache the control-function residual(s) for the production step.
-        cf_by_factor: dict[str, np.ndarray] = {}
+        cf_by_factor: frozendict[str, ReadOnlyArray] = frozendict()
         if run_cf:
             cf_by_factor, period_investment_rows = _fit_first_stage_investment(
                 panel,
                 t,
-                present_investment=[
+                present_investment=tuple(
                     f for f in present_factor_names if f in investment_factors
-                ],
-                state_predictors=[
+                ),
+                state_predictors=tuple(
                     f for f in cf_predictors if f in present_factor_names
-                ],
-                present_observed=[
+                ),
+                present_observed=tuple(
                     f for f in cf_instruments if f in present_factor_names
-                ],
+                ),
             )
             investment_rows.extend(period_investment_rows)
 
         context = _ProductionContext(
-            x_design=x_design,
-            present_factor_names=present_factor_names,
-            x_design_production=x_design_production,
-            production_factor_names=production_factor_names,
-            cf_by_factor=cf_by_factor,
+            x_design=read_only(x_design),
+            present_factor_names=tuple(present_factor_names),
+            x_design_production=read_only(x_design_production),
+            production_factor_names=tuple(production_factor_names),
+            cf_by_factor=frozendict(cf_by_factor),
         )
         transition_rows.extend(
             _fit_period_production(
@@ -852,16 +851,16 @@ def simulate_and_regress(
                 t_next,
                 processed_model,
                 model_spec,
-                factor_to_function_name=factor_to_function_name,
+                factor_to_function_name=frozendict(factor_to_function_name),
                 context=context,
                 run_cf=run_cf,
-                targets=cf_targets,
+                targets=tuple(cf_targets),
                 fixed_by_factor=_transition_fixes_for_period(fixed_params, t),
             )
         )
 
     def _rows_to_df(
-        rows: list[tuple[str, int, str, str, float]],
+        rows: tuple[tuple[str, int, str, str, float], ...],
     ) -> pd.DataFrame:
         if not rows:
             return pd.DataFrame(
@@ -878,8 +877,8 @@ def simulate_and_regress(
         return pd.DataFrame({"value": values}, index=index)
 
     return ProductionFitResult(
-        production_params=_rows_to_df(transition_rows),
-        investment_params=_rows_to_df(investment_rows),
+        production_params=_rows_to_df(tuple(transition_rows)),
+        investment_params=_rows_to_df(tuple(investment_rows)),
         n_draws=n_draws,
         seed=seed,
     )

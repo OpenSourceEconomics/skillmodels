@@ -246,8 +246,20 @@ These are not in `__all__` but are imported directly by application projects:
 ### Immutability Conventions
 
 - All model configuration and internal data structures use frozen dataclasses
-- Dict fields on internal dataclasses hold a `MappingProxyType`; wrap at the call site
-  with `MappingProxyType(...)`
+- Loose at the boundary, strictly immutable inside: the parameters of public functions
+  and the constructor fields of configuration records admit any `Mapping` or `Sequence`.
+  Convert them there (`frozendict(x or {})`, `tuple(x)`). A `str` is a sequence, too:
+  annotate several names as `Names`, which refuses it, and convert `Names | str` with
+  `as_names`, both from `skillmodels._typing`. All other annotations, returns included,
+  name `frozendict`, `tuple` and `frozenset`. Local variables may be mutable
+- A function does not change its arguments, DataFrames included; it returns a new object
+- Records store NumPy arrays as `ReadOnlyArray`; `read_only(array)` from
+  `skillmodels._typing` returns one. Stored pandas objects must not be changed either,
+  but nothing enforces it
+- optimagic is the exception: it refuses other containers than `dict` and `list`, so
+  convert with `to_plain_dict` and `list` in the call
+- The hooks `immutability` and `precise-annotations` check this. An exemption needs a
+  reason: `# noqa: PAN002 - <reason>`
 - User-facing configuration records (`ModelSpec`, `FactorSpec`, `CorrectionSpec`,
   `AnchoringSpec`, `Normalizations`, measurement models, estimation options) are
   Pydantic dataclasses with `STRICT_CONFIG` and the field types of
@@ -258,9 +270,8 @@ These are not in `__all__` but are imported directly by application projects:
 - Public functions use `@entry_point(<CONF>)` from `skillmodels._beartype_conf`, not
   bare `@beartype`. Internal code gets no numeric tower in the test claw: pass `1.0`,
   not `1`, to a `float` parameter
-- List fields use `tuple`, set fields use `frozenset`
-- `ensure_containers_are_immutable()` recursively converts dict→MappingProxyType,
-  list→tuple, set→frozenset
+- `ensure_containers_are_immutable()` recursively converts dict→frozendict, list→tuple,
+  set→frozenset
 
 ### Period vs Aug_period
 

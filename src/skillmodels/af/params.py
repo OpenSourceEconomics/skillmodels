@@ -1,7 +1,5 @@
 """Parameter index construction and parsing for AF estimation."""
 
-from collections.abc import Mapping
-
 import numpy as np
 import optimagic as om
 import pandas as pd
@@ -15,7 +13,7 @@ def get_initial_period_params_index(
     *,
     n_mixture_components: int,
     latent_factors: tuple[str, ...],
-    measurements_period_0: dict[str, tuple[str, ...]],
+    measurements_period_0: frozendict[str, tuple[str, ...]],
     controls: tuple[str, ...],
     observed_factors: tuple[str, ...] = (),
     reconstructed_factors: tuple[str, ...] = (),
@@ -100,7 +98,7 @@ def get_initial_period_params_index(
         _measurement_index_tuples(
             period=0,
             latent_factors=state_latent_factors,
-            measurements=measurements_period_0_filtered,
+            measurements=frozendict(measurements_period_0_filtered),
             controls=controls,
         )
     )
@@ -116,12 +114,12 @@ def get_transition_period_params_index(
     period: int,
     latent_factors: tuple[str, ...],
     transition_info: TransitionInfo,
-    measurements_at_period: dict[str, tuple[str, ...]],
+    measurements_at_period: frozendict[str, tuple[str, ...]],
     controls: tuple[str, ...],
     endogenous_factors: tuple[str, ...] = (),
     observed_factors: tuple[str, ...] = (),
     shock_factors: tuple[str, ...] | None = None,
-    measurement_index_tuples: list[tuple[str, int, str, str]] | None = None,
+    measurement_index_tuples: tuple[tuple[str, int, str, str], ...] | None = None,
 ) -> pd.MultiIndex:
     """Build parameter index for a transition period (Step t, t >= 1).
 
@@ -190,7 +188,7 @@ def get_transition_period_params_index(
             _measurement_index_tuples(
                 period=period,
                 latent_factors=all_latent,
-                measurements=all_factor_measurements,
+                measurements=frozendict(all_factor_measurements),
                 controls=controls,
             )
         )
@@ -205,9 +203,9 @@ def _measurement_index_tuples(
     *,
     period: int,
     latent_factors: tuple[str, ...],
-    measurements: dict[str, tuple[str, ...]],
+    measurements: frozendict[str, tuple[str, ...]],
     controls: tuple[str, ...],
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Generate index tuples for measurement system parameters.
 
     Includes controls (intercept/control coefficients), loadings, and
@@ -241,13 +239,13 @@ def _measurement_index_tuples(
     for meas in all_measures:
         ind_tups.append(("meas_sds", period, meas, "-"))
 
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def get_measurements_per_factor(
-    factors: Mapping[str, FactorSpec],
+    factors: frozendict[str, FactorSpec],
     period: int,
-) -> dict[str, tuple[str, ...]]:
+) -> frozendict[str, tuple[str, ...]]:
     """Extract measurement variable names per factor for a given period.
 
     Args:
@@ -262,13 +260,13 @@ def get_measurements_per_factor(
     for name, spec in factors.items():
         if period < len(spec.measurements) and len(spec.measurements[period]) > 0:
             result[name] = spec.measurements[period]
-    return result
+    return frozendict(result)
 
 
 def get_normalizations_for_period(
-    factors: Mapping[str, FactorSpec],
+    factors: frozendict[str, FactorSpec],
     period: int,
-) -> dict[str, dict[tuple[str, str], float]]:
+) -> frozendict[str, frozendict[tuple[str, str], float]]:
     """Extract normalization constraints for a given period.
 
     Return:
@@ -293,12 +291,17 @@ def get_normalizations_for_period(
                 # intercept normalizations fix the constant control
                 intercept_fixes[(meas, "constant")] = value
 
-    return {"loadings": loading_fixes, "intercepts": intercept_fixes}
+    return frozendict(
+        {
+            "loadings": frozendict(loading_fixes),
+            "intercepts": frozendict(intercept_fixes),
+        }
+    )
 
 
 def create_af_params_template(
     params_index: pd.MultiIndex,
-    normalizations: dict[str, dict[tuple[str, str], float]],
+    normalizations: frozendict[str, frozendict[tuple[str, str], float]],
     period: int,
     *,
     bounds_distance: float = 0.001,
@@ -383,17 +386,17 @@ def create_af_params_template(
 def apply_start_params(
     params_template: pd.DataFrame,
     start_params: pd.DataFrame,
-) -> None:
+) -> pd.DataFrame:
     """Override heuristic defaults with user-supplied starting values.
 
     Match on the 4-level MultiIndex. Only free (non-fixed) parameters whose
     index appears in `start_params` are updated. Fixed parameters and
-    parameters not in `start_params` are left unchanged. Modifies
-    `params_template` in place.
+    parameters not in `start_params` are left unchanged.
     """
+    params_template = params_template.copy()
     common = params_template.index.intersection(start_params.index)
     if common.empty:
-        return
+        return params_template
     free = (
         params_template.loc[common, "lower_bound"]
         != params_template.loc[common, "upper_bound"]
@@ -401,12 +404,13 @@ def apply_start_params(
     to_update = common[free]
     if not to_update.empty:
         params_template.loc[to_update, "value"] = start_params.loc[to_update, "value"]
+    return params_template
 
 
 def apply_fixed_params(
     params_template: pd.DataFrame,
     fixed_params: pd.DataFrame,
-) -> None:
+) -> pd.DataFrame:
     """Set template values to match user-provided fixed values.
 
     Used to pin parameters that would otherwise be free -- e.g., identity
@@ -414,18 +418,20 @@ def apply_fixed_params(
     pinning itself is enforced through `FixedConstraintWithValue` objects
     emitted by `build_optimagic_inputs`; this helper only aligns the
     template's starting values with the fixes so early likelihood evaluations
-    use the correct values. Modifies `params_template` in place.
+    use the correct values.
     """
+    params_template = params_template.copy()
     common = params_template.index.intersection(fixed_params.index)
     if common.empty:
-        return
+        return params_template
     params_template.loc[common, "value"] = fixed_params.loc[common, "value"]
+    return params_template
 
 
 def build_optimagic_inputs(
     params_template: pd.DataFrame,
     fixed_params: pd.DataFrame | None,
-) -> tuple[pd.DataFrame, list[om.constraints.Constraint]]:
+) -> tuple[pd.DataFrame, tuple[om.constraints.Constraint, ...]]:
     """Prepare the params DataFrame and fixed-constraint list for `om.minimize`.
 
     The AF template encodes normalization fixes by clamping
@@ -484,4 +490,4 @@ def build_optimagic_inputs(
     params.loc[pinned_idx, "lower_bound"] = -np.inf
     params.loc[pinned_idx, "upper_bound"] = np.inf
 
-    return params, constraints
+    return params, tuple(constraints)

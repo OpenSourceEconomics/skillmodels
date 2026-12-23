@@ -11,7 +11,7 @@ with:
 - `ExactInt` admits a builtin `int` only. Booleans, floats and NumPy integers are
   refused. `PositiveInt` also refuses zero and negative numbers.
 - `Tuple[T]` and `Pair[T]` admit a `tuple` or a `list` and store a `tuple`.
-- `FrozenMapping[K, V]` admits any `Mapping` and stores a `MappingProxyType` whose
+- `FrozenMapping[K, V]` admits any `Mapping` and stores a `frozendict` whose
   nested dicts, lists and sets are frozen too (`ensure_containers_are_immutable`).
 
 `translate_validation_errors` maps a record's `pydantic.ValidationError` to a
@@ -25,8 +25,7 @@ import functools
 import inspect
 import math
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import AfterValidator, BeforeValidator, ConfigDict, Field, ValidationError
 from pydantic_core import PydanticCustomError
@@ -41,7 +40,7 @@ STRICT_CONFIG = ConfigDict(
 )
 
 
-def _admit_builtin_real(value: object) -> float:
+def _admit_builtin_real(value: object) -> float:  # noqa: PAN001 - any value before its validation
     if type(value) is int or type(value) is float:
         with contextlib.suppress(OverflowError):
             number = float(value)
@@ -53,24 +52,24 @@ def _admit_builtin_real(value: object) -> float:
     )
 
 
-def _admit_exact_int(value: object) -> int:
+def _admit_exact_int(value: object) -> int:  # noqa: PAN001 - any value before its validation
     if type(value) is int:
         return value
     raise PydanticCustomError("exact_int_type", "Input should be a Python int")
 
 
-def _list_to_tuple(value: object) -> object:
+def _list_to_tuple(value: object) -> object:  # noqa: PAN001 - any value before its validation
     return tuple(value) if isinstance(value, list) else value
 
 
-def _mapping_to_dict(value: object) -> object:
+def _mapping_to_dict(value: object) -> object:  # noqa: PAN001 - any value before its validation
     return dict(value) if isinstance(value, Mapping) else value
 
 
-def _make_immutable(value: Any) -> Any:  # noqa: ANN401
+def _make_immutable(value: Any) -> Any:  # noqa: ANN401, PAN002 - any value before its validation
     """Recursively convert a value to its immutable equivalent."""
     if isinstance(value, Mapping):
-        return MappingProxyType({k: _make_immutable(v) for k, v in value.items()})
+        return frozendict({k: _make_immutable(v) for k, v in value.items()})
     if isinstance(value, set):
         return frozenset(_make_immutable(v) for v in value)
     if isinstance(value, list) or type(value) is tuple:
@@ -79,26 +78,26 @@ def _make_immutable(value: Any) -> Any:  # noqa: ANN401
 
 
 def ensure_containers_are_immutable[K, V](
-    value: Mapping[K, V],
-) -> MappingProxyType[K, V]:
+    value: Mapping[K, V],  # noqa: IMM001 - input of users, stored as `frozendict`
+) -> frozendict[K, V]:
     """Recursively convert mutable containers to immutable equivalents.
 
     Conversions:
-        - dict/Mapping -> MappingProxyType
+        - dict/Mapping -> frozendict
         - list -> tuple
         - set -> frozenset
 
-    Containers inside tuples and MappingProxyTypes are converted too.
+    Containers inside tuples and frozendicts are converted too.
 
     Args:
         value: Any Mapping to convert.
 
     Returns:
-        A MappingProxyType with all nested containers converted to their
+        A frozendict with all nested containers converted to their
         immutable equivalents.
 
     """
-    return cast("MappingProxyType[K, V]", _make_immutable(value))
+    return frozendict({k: _make_immutable(v) for k, v in value.items()})
 
 
 if TYPE_CHECKING:
@@ -107,7 +106,7 @@ if TYPE_CHECKING:
     type PositiveInt = int
     type Tuple[T] = tuple[T, ...]
     type Pair[T] = tuple[T, T]
-    type FrozenMapping[K, V] = Mapping[K, V]
+    type FrozenMapping[K, V] = Mapping[K, V]  # noqa: IMM001 - input of users, stored as `frozendict`
 else:
     type ConfigFloat = Annotated[float, BeforeValidator(_admit_builtin_real)]
     type ExactInt = Annotated[int, BeforeValidator(_admit_exact_int)]
@@ -115,7 +114,7 @@ else:
     type Tuple[T] = Annotated[tuple[T, ...], BeforeValidator(_list_to_tuple)]
     type Pair[T] = Annotated[tuple[T, T], BeforeValidator(_list_to_tuple)]
     type FrozenMapping[K, V] = Annotated[
-        dict[K, V],
+        dict[K, V],  # noqa: IMM001 - input of users, stored as `frozendict`
         BeforeValidator(_mapping_to_dict),
         AfterValidator(ensure_containers_are_immutable),
     ]
@@ -155,7 +154,7 @@ def translate_validation_errors[T](
         @functools.wraps(
             validating_init, assigned=WRAPPER_ASSIGNMENTS_WITHOUT_ANNOTATIONS
         )
-        def __init__(self: object, *args: object, **kwargs: object) -> None:  # noqa: N807
+        def __init__(self: object, *args: object, **kwargs: object) -> None:  # noqa: N807, PAN001 - any value before its validation
             try:
                 validating_init(self, *args, **kwargs)
             except ValidationError as error:

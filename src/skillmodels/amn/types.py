@@ -10,7 +10,6 @@ production-function regression); each stage's output is held in
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Literal
 
-import numpy as np
 import pandas as pd
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
@@ -22,6 +21,7 @@ from skillmodels._input_validation import (
     PositiveInt,
     translate_validation_errors,
 )
+from skillmodels._typing import ReadOnlyArray
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.exceptions import OptionsInitializationError
 
@@ -56,7 +56,7 @@ class AMNEstimationOptions:
     optimizer_algorithm: str = "scipy_lbfgsb"
     """optimagic algorithm name for Stage 2 minimum-distance optimization."""
 
-    optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)
+    optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)  # noqa: PAN002 - options of optimagic
     """Additional kwargs forwarded to optimagic in Stage 2."""
 
     _: KW_ONLY
@@ -148,13 +148,13 @@ class MixtureFitResult:
     augmented measure vector. Matches AMN eq. (11)-(14).
     """
 
-    weights: np.ndarray
+    weights: ReadOnlyArray
     """Mixture weights, shape ``(n_components,)``."""
 
-    means: np.ndarray
+    means: ReadOnlyArray
     """Per-component mean vectors, shape ``(n_components, n_aug)``."""
 
-    covariances: np.ndarray
+    covariances: ReadOnlyArray
     """Per-component covariance matrices, shape
     ``(n_components, n_aug, n_aug)``."""
 
@@ -192,11 +192,11 @@ class MinimumDistanceResult:
     """Recovered measurement-error SDs, MultiIndexed by (period,
     measurement)."""
 
-    factor_mixture_means: np.ndarray
+    factor_mixture_means: ReadOnlyArray
     """Per-component means of the latent factors stacked across periods,
     shape ``(n_components, n_factor_period_slots)``."""
 
-    factor_mixture_covariances: np.ndarray
+    factor_mixture_covariances: ReadOnlyArray
     """Per-component covariances of the same stacked factor vector, shape
     ``(n_components, n_factor_period_slots, n_factor_period_slots)``."""
 

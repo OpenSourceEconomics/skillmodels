@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from skillmodels._typing import read_only
 from skillmodels.amn.minimum_distance import (
     _build_structure,
     _initial_guess,
@@ -55,7 +56,7 @@ def _model_implied_moments(
 def _objective(
     flat: np.ndarray,
     struct: _Structure,
-    slices: dict[str, slice],
+    slices: frozendict[str, slice],
     *,
     n_components: int,
     mixture_weights: np.ndarray,
@@ -66,7 +67,7 @@ def _objective(
     sigma2, omegas, mu, lam, inter = _unpack(
         flat,
         struct,
-        slices,
+        frozendict(slices),
         n_components=n_components,
         mixture_weights=mixture_weights,
     )
@@ -150,9 +151,9 @@ def _build_oracle_mixture(
     weights = np.array([0.5, 0.5])
 
     return MixtureFitResult(
-        weights=weights,
-        means=means,
-        covariances=covs,
+        weights=read_only(weights),
+        means=read_only(means),
+        covariances=read_only(covs),
         loglikelihood=-100.0,
         n_iter=10,
         converged=True,
@@ -324,7 +325,7 @@ def test_solve_minimum_distance_respects_maxiter_cap():
     mixture, _ = _build_oracle_mixture(layout=layout)
 
     result = solve_minimum_distance(
-        mixture, processed, algo_options={"stopping_maxiter": 2}
+        mixture, processed, algo_options=frozendict({"stopping_maxiter": 2})
     )
 
     assert isinstance(result.objective_value, float)
@@ -387,9 +388,9 @@ def _nonzero_initial_mean_oracle(
         covs[m] = truth_lambda @ truth_omega[m] @ truth_lambda.T + np.diag(truth_sigma2)
 
     return MixtureFitResult(
-        weights=np.array([0.5, 0.5]),
-        means=means,
-        covariances=covs,
+        weights=read_only(np.array([0.5, 0.5])),
+        means=read_only(means),
+        covariances=read_only(covs),
         loglikelihood=-100.0,
         n_iter=10,
         converged=True,
@@ -516,9 +517,9 @@ def test_minimum_distance_recovers_observed_factor_level():
         covs[m] = truth_lambda @ truth_omega[m] @ truth_lambda.T + np.diag(truth_sigma2)
 
     mixture = MixtureFitResult(
-        weights=np.array([0.5, 0.5]),
-        means=means,
-        covariances=covs,
+        weights=read_only(np.array([0.5, 0.5])),
+        means=read_only(means),
+        covariances=read_only(covs),
         loglikelihood=-1.0,
         n_iter=1,
         converged=True,

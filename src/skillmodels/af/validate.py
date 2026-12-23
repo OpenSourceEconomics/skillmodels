@@ -60,7 +60,7 @@ _RECOMMENDED_MEASURES_PER_FACTOR = 3
 def validate_af_model(
     model_spec: ModelSpec,
     fixed_params: pd.DataFrame | None = None,
-    constraints: list[om.constraints.Constraint] | None = None,
+    constraints: tuple[om.constraints.Constraint, ...] | None = None,
 ) -> None:
     """Validate that a ModelSpec is compatible with AF estimation.
 
@@ -136,7 +136,7 @@ def validate_af_model(
         raise ValueError(msg)
 
 
-def _validate_factor(factor_name: str, factor_spec: FactorSpec) -> list[str]:
+def _validate_factor(factor_name: str, factor_spec: FactorSpec) -> tuple[str, ...]:
     """Return a list of error messages for a single factor."""
     errors: list[str] = []
 
@@ -210,7 +210,7 @@ def _validate_factor(factor_name: str, factor_spec: FactorSpec) -> list[str]:
     # adapter as the free target of the 0->1 step, scored against I_0. So period-0
     # reconstructed-factor measurements are allowed and not an error here.
 
-    return errors
+    return tuple(errors)
 
 
 def _warn_on_observed_factor_leakage(model_spec: ModelSpec) -> None:
@@ -255,7 +255,7 @@ def _warn_on_observed_factor_leakage(model_spec: ModelSpec) -> None:
 def fail_if_unsupported_kappa_params(
     start_params: pd.DataFrame | None,
     fixed_params: pd.DataFrame | None,
-    constraints: list | None,  # noqa: ARG001
+    constraints: tuple | None,  # noqa: ARG001
 ) -> None:
     """Raise if any supplied params reference an unimplemented kappa category.
 

@@ -2,7 +2,8 @@
 
 import copy
 import pickle
-from types import MappingProxyType
+from collections.abc import Sequence
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -10,7 +11,6 @@ import pytest
 
 from skillmodels import (
     AFEstimationOptions,
-    AnchoringSpec,
     CHSEstimationOptions,
     CorrectionSpec,
     FactorSpec,
@@ -22,6 +22,7 @@ from skillmodels.chs.maximization_inputs import _get_jnp_params_vec
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
 from skillmodels.common.process_model import process_model
 from skillmodels.common.simulate_data import _convert_policy_periods
+from skillmodels.common.state_ranges import create_state_ranges
 from skillmodels.common.types import Normalizations
 from skillmodels.exceptions import (
     DiagnosticsCallError,
@@ -43,14 +44,14 @@ def test_records_store_one_type_per_field() -> None:
     assert spec.factors["fac"].measurements == (("y1",), ("y1",))
     assert spec.controls == ("x",)
     assert spec.stagemap == (0,)
-    assert isinstance(spec.factors, MappingProxyType)
+    assert isinstance(spec.factors, frozendict)
     norm = Normalizations(loadings=[{"y1": 1}], intercepts=[{"y1": 0}])  # ty: ignore
     assert type(norm.loadings[0]["y1"]) is float
-    assert isinstance(norm.loadings[0], MappingProxyType)
+    assert isinstance(norm.loadings[0], frozendict)
     assert type(TobitMeasurement(lower=0, upper=1).upper) is float
     options = CHSEstimationOptions(sigma_points_scale=2, optimizer_options={"a": [1]})
     assert type(options.sigma_points_scale) is float
-    assert options.optimizer_options == MappingProxyType({"a": (1,)})
+    assert options.optimizer_options == frozendict({"a": (1,)})
 
 
 @pytest.mark.parametrize(
@@ -81,7 +82,12 @@ def test_records_store_one_type_per_field() -> None:
         ),
         (
             lambda: ModelSpec.from_dict(
-                {"factors": {"f": {"measurements": [["y"]]}}, "observed_factors": "xy"}
+                frozendict(
+                    {
+                        "factors": {"f": {"measurements": [["y"]]}},
+                        "observed_factors": "xy",
+                    }
+                )
             ),
             ModelSpecInitializationError,
         ),
@@ -134,7 +140,7 @@ def test_mutable_values_in_nested_containers_are_frozen() -> None:
     options = CHSEstimationOptions(
         optimizer_options={
             "a": (inner,),
-            "b": MappingProxyType({"c": inner}),
+            "b": frozendict({"c": inner}),
             "d": other,
         }
     )
@@ -145,14 +151,22 @@ def test_mutable_values_in_nested_containers_are_frozen() -> None:
     assert options.optimizer_options["b"]["c"] == (1,)
 
 
-def test_model_spec_restores_pickles_of_older_releases() -> None:
-    spec = ModelSpec(factors={"fac": FactorSpec(measurements=(("y1",),))})
-    state = dict(spec.__dict__)
-    state["_factors"] = state.pop("factors")
-    restored = ModelSpec.__new__(ModelSpec)
-    restored.__setstate__(state)
-    assert restored == spec
-    assert pickle.loads(pickle.dumps(AnchoringSpec())) == AnchoringSpec()  # noqa: S301
+def test_model_spec_restores_a_pickle_of_an_older_release() -> None:
+    path = Path(__file__).parent / "regression_vault" / "model_spec_0.1.2.pkl"
+    restored = pickle.loads(path.read_bytes())  # noqa: S301
+    expected = ModelSpec(
+        factors={
+            "f": FactorSpec(
+                measurements=(("y",),),
+                normalizations=Normalizations(
+                    loadings=({"y": 1.0},), intercepts=({"y": 0.0},)
+                ),
+                transition_function="linear",
+            )
+        }
+    )
+    assert restored == expected
+    assert process_model(restored).labels == process_model(expected).labels
 
 
 @pytest.mark.parametrize("value", [2, np.float64(2.0), np.int64(2)])
@@ -176,19 +190,19 @@ def test_fixed_constraint_refuses_a_bool() -> None:
     ],
 )
 def test_policies_refuse_wrong_fields(change) -> None:
-    policy = {
-        "period": np.int64(7),
-        "factor": "fac1",
-        "effect_size": np.float64(1),
-        "standard_deviation": 0,
-    }
+    policy = frozendict(
+        period=np.int64(7),
+        factor="fac1",
+        effect_size=np.float64(1),
+        standard_deviation=0,
+    )
     model = process_model(MODEL2)
     info = model.endogenous_factors_info
-    converted = _convert_policy_periods([policy], info)[0]
+    converted = _convert_policy_periods((policy,), info)[0]
     assert type(converted["effect_size"]) is float
     assert converted["aug_period"] == 7
     with pytest.raises(SimulationCallError):
-        _convert_policy_periods([policy | change], info)
+        _convert_policy_periods((policy | change,), info)
 
 
 @pytest.mark.parametrize(
@@ -212,9 +226,9 @@ def test_policies_refuse_wrong_fields(change) -> None:
 )
 def test_from_dict_refuses_unknown_and_missing_nested_keys(factor, change) -> None:
     valid = {"factors": {"f": {"measurements": [["y"]]}}}
-    ModelSpec.from_dict(valid)
+    ModelSpec.from_dict(frozendict(valid))
     with pytest.raises(ModelSpecInitializationError):
-        ModelSpec.from_dict(valid | {factor: change})
+        ModelSpec.from_dict(frozendict(valid | {factor: change}))
 
 
 def test_from_dict_leaves_its_input_unchanged() -> None:
@@ -231,7 +245,7 @@ def test_from_dict_leaves_its_input_unchanged() -> None:
         "measurement_models": {"y": {"family": "tobit", "lower": 1}},
     }
     before = copy.deepcopy(d)
-    ModelSpec.from_dict(d)
+    ModelSpec.from_dict(frozendict(d))
     assert d == before
 
 
@@ -251,3 +265,20 @@ def test_likelihood_refuses_params_that_are_not_numbers(dtype) -> None:
     assert _get_jnp_params_vec(params, index).tolist() == [1.0]
     with pytest.raises(TypeError, match="must be numeric"):
         _get_jnp_params_vec(params.astype(dtype), index)
+
+
+def test_several_names_are_not_given_as_str(model2) -> None:
+    with pytest.raises(ModelSpecInitializationError):
+        model2.with_controls("age")
+    with pytest.raises(DiagnosticsCallError):
+        create_state_ranges(pd.DataFrame({"period": [0], "fac1": [0.0]}), "fac1")
+
+
+def test_entry_point_converts_numbers_in_a_sequence() -> None:
+    @entry_point(DIAGNOSTICS_CONF)
+    def func(values: Sequence[float] | float | None) -> str:
+        return repr(values)
+
+    assert func([0, 1]) == "[0.0, 1.0]"
+    with pytest.raises(DiagnosticsCallError, match="bool"):
+        func([True, 0.5])

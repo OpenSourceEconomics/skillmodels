@@ -19,9 +19,8 @@ moments parameterized by structural quantities.
 # no pandas `.at` usage, so the rule is disabled file-wide.
 # ruff: noqa: PD008
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -29,6 +28,7 @@ import numpy as np
 import optimagic as om
 import pandas as pd
 
+from skillmodels._typing import KeywordArguments, ReadOnlyArray, read_only
 from skillmodels.amn.types import (
     AugmentedMeasureLayout,
     MinimumDistanceResult,
@@ -133,19 +133,19 @@ class _Structure:
     n_aug: int
     """Number of rows in the augmented measure vector."""
 
-    lambda_value: np.ndarray
+    lambda_value: ReadOnlyArray
     """Initial Lambda matrix (zeros + normalized 1s where pinned)."""
 
-    lambda_free_mask: np.ndarray
+    lambda_free_mask: ReadOnlyArray
     """Boolean (n_aug, n_factor_slots): True where Lambda is free."""
 
-    intercept_value: np.ndarray
+    intercept_value: ReadOnlyArray
     """Initial intercept vector (zeros + normalized values where pinned)."""
 
-    intercept_free_mask: np.ndarray
+    intercept_free_mask: ReadOnlyArray
     """Boolean (n_aug,): True where the intercept is free."""
 
-    sigma2_free_mask: np.ndarray
+    sigma2_free_mask: ReadOnlyArray
     """Boolean (n_aug,): True where the measurement-error variance is free.
     False for observed-factor / control slots (zero by construction)."""
 
@@ -298,16 +298,18 @@ def _build_structure(  # noqa: C901, PLR0912, PLR0915
         factor_period_slots=tuple(slots),
         n_factor_slots=n_slots,
         n_aug=n_aug,
-        lambda_value=lambda_value,
-        lambda_free_mask=lambda_free_mask,
-        intercept_value=intercept_value,
-        intercept_free_mask=intercept_free_mask,
-        sigma2_free_mask=sigma2_free_mask,
+        lambda_value=read_only(lambda_value),
+        lambda_free_mask=read_only(lambda_free_mask),
+        intercept_value=read_only(intercept_value),
+        intercept_free_mask=read_only(intercept_free_mask),
+        sigma2_free_mask=read_only(sigma2_free_mask),
         baseline_mean_zero_slots=baseline_slot_ids,
     )
 
 
-def _pack_layout(struct: _Structure, n_components: int) -> tuple[int, dict[str, slice]]:
+def _pack_layout(
+    struct: _Structure, n_components: int
+) -> tuple[int, frozendict[str, slice]]:
     """Decide the layout of the flat optimizer parameter vector.
 
     Returns:
@@ -357,13 +359,13 @@ def _pack_layout(struct: _Structure, n_components: int) -> tuple[int, dict[str, 
     slices["intercept"] = slice(cursor, cursor + n_intercept_free)
     cursor += n_intercept_free
 
-    return cursor, slices
+    return cursor, frozendict(slices)
 
 
 def _unpack(
     flat: np.ndarray,
     struct: _Structure,
-    slices: dict[str, slice],
+    slices: frozendict[str, slice],
     *,
     n_components: int,
     mixture_weights: np.ndarray,
@@ -414,7 +416,7 @@ def _unpack(
 
 def _make_objective_and_grad(
     struct: _Structure,
-    slices: dict[str, slice],
+    slices: frozendict[str, slice],
     *,
     n_components: int,
     mixture_weights: np.ndarray,
@@ -520,7 +522,7 @@ def _make_objective_and_grad(
 
 def _initial_guess(
     struct: _Structure,
-    slices: dict[str, slice],
+    slices: frozendict[str, slice],
     *,
     n_components: int,
     n_total: int,
@@ -566,7 +568,7 @@ def _initial_guess(
 
 def _lower_bounds(
     struct: _Structure,  # noqa: ARG001
-    slices: dict[str, slice],
+    slices: frozendict[str, slice],
     n_total: int,
 ) -> np.ndarray:
     bounds = np.full(n_total, -np.inf)
@@ -584,7 +586,7 @@ _STAGE2_FIXED_CATEGORIES = frozenset({"loadings", "controls", "meas_sds"})
 def _free_flat_index(
     rank: int,
     slice_start: int,
-    label: object,
+    label: object,  # noqa: PAN001 - any label for a message
     what: str,
     *,
     is_free: bool,
@@ -609,8 +611,8 @@ def _stage2_fixed_indices(
     fixed_params: pd.DataFrame | None,
     struct: _Structure,
     layout: AugmentedMeasureLayout,
-    slices: dict[str, slice],
-) -> list[tuple[int, float]]:
+    slices: frozendict[str, slice],
+) -> tuple[tuple[int, float], ...]:
     """Map Stage-2 ``fixed_params`` rows to ``(flat_index, value)`` pairs.
 
     Handles the structural measurement categories: ``loadings`` (a free entry
@@ -622,7 +624,7 @@ def _stage2_fixed_indices(
     normalizes/pins (hence not a free Stage-2 parameter).
     """
     if fixed_params is None or fixed_params.empty:
-        return []
+        return ()
 
     meas_slot = {
         (int(period), meas): aug
@@ -687,7 +689,7 @@ def _stage2_fixed_indices(
                 is_free=bool(struct.sigma2_free_mask[aug]),
             )
             out.append((flat_i, float(value) ** 2))
-    return out
+    return tuple(out)
 
 
 def solve_minimum_distance(
@@ -697,7 +699,7 @@ def solve_minimum_distance(
     weighting: str = "identity",
     algorithm: str = "scipy_lbfgsb",
     allow_overnormalization: bool = False,
-    algo_options: Mapping[str, Any] | None = None,
+    algo_options: KeywordArguments | None = None,
     fixed_params: pd.DataFrame | None = None,
 ) -> MinimumDistanceResult:
     """Recover structural parameters from the reduced-form mixture.
@@ -817,8 +819,8 @@ def solve_minimum_distance(
         loadings=loadings_df,
         measurement_intercepts=intercepts_df,
         measurement_sds=meas_sds_df,
-        factor_mixture_means=mu,
-        factor_mixture_covariances=omegas,
+        factor_mixture_means=read_only(mu),
+        factor_mixture_covariances=read_only(omegas),
         factor_period_slots=struct.factor_period_slots,
         objective_value=float(result.fun),
         success=success,

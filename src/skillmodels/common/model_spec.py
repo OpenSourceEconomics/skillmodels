@@ -2,13 +2,12 @@
 
 This module provides frozen dataclasses for defining model specifications
 in a type-safe, immutable manner. All collections use immutable types
-(tuples, MappingProxyType) to ensure the specification cannot be accidentally
+(`tuple`, `frozendict`) to ensure the specification cannot be accidentally
 modified.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import field, replace
-from types import MappingProxyType
 from typing import Any, Literal, Self
 
 from pydantic.dataclasses import dataclass
@@ -45,7 +44,7 @@ _ALLOWED_MODEL_SPEC_KEYS = frozenset(
 )
 
 
-_MEASUREMENT_FAMILIES = MappingProxyType(
+_MEASUREMENT_FAMILIES = frozendict(
     {
         "gaussian": GaussianMeasurement,
         "probit": ProbitMeasurement,
@@ -55,8 +54,8 @@ _MEASUREMENT_FAMILIES = MappingProxyType(
 
 
 def _parse_measurement_models(
-    spec: Mapping[str, Mapping[str, Any]] | None,
-) -> dict[str, MeasurementModel]:
+    spec: Mapping[str, Mapping[str, Any]] | None,  # noqa: IMM001, PAN002 - raw input of users
+) -> frozendict[str, MeasurementModel]:
     """Build `MeasurementModel` instances from a `from_dict` measurement_models map.
 
     Each entry has the key `family` (default `"gaussian"`) and the fields of the
@@ -73,7 +72,7 @@ def _parse_measurement_models(
             raise ValueError(msg)
         fields = {key: value for key, value in cfg.items() if key != "family"}
         models[name] = _MEASUREMENT_FAMILIES[family](**fields)
-    return models
+    return frozendict(models)
 
 
 @translate_validation_errors(ModelSpecInitializationError)
@@ -272,26 +271,30 @@ class ModelSpec:
             )
             raise ValueError(msg)
 
-    def __setstate__(self, state: dict[str, Any]) -> None:
-        """Restore a pickle, also of releases that stored `factors` as `_factors`."""
-        state = {("factors" if k == "_factors" else k): v for k, v in state.items()}
-        self.__dict__.update(state)
+    def __setstate__(self, state: Mapping[str, Any]) -> None:  # noqa: PAN002 - raw input or fields of unrelated types
+        """Restore a pickle, also of releases up to 0.1.2, which had other fields."""
+        self.__dict__["missing_observed_factor_moments"] = frozendict()
+        self.__dict__.update(
+            {("factors" if k == "_factors" else k): v for k, v in state.items()}
+        )
 
-    def _measurement_names(self) -> set[str]:
+    def _measurement_names(self) -> frozenset[str]:
         """Return every measurement-variable name across all factors and periods."""
-        return {
-            meas
-            for spec in self.factors.values()
-            for period in spec.measurements
-            for meas in period
-        }
+        return frozenset(
+            {
+                meas
+                for spec in self.factors.values()
+                for period in spec.measurements
+                for meas in period
+            }
+        )
 
     def measurement_model(self, name: str) -> MeasurementModel:
         """Return the observation model for a measurement (Gaussian if unlisted)."""
         return self.measurement_models.get(name, GaussianMeasurement())
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> Self:
+    def from_dict(cls, d: Mapping[str, Any]) -> Self:  # noqa: PAN002 - raw input or fields of unrelated types
         """Create a ModelSpec from a dictionary (e.g. loaded from YAML).
 
         Args:
@@ -356,13 +359,13 @@ class ModelSpec:
             ),
         )
 
-    def _replace(self, **changes: Any) -> Self:  # noqa: ANN401
+    def _replace(self, **changes: Any) -> Self:  # noqa: ANN401, PAN002 - raw input or fields of unrelated types
         """Return a new ModelSpec with the specified fields replaced."""
         return replace(self, **changes)
 
     def with_transition_functions(
         self,
-        transition_functions: dict[str, str | Callable],
+        transition_functions: Mapping[str, str | Callable],
     ) -> Self:
         """Return a new ModelSpec with transition functions added to factors.
 
@@ -487,7 +490,7 @@ class ModelSpec:
 
     def with_controls(
         self,
-        controls: tuple[str, ...],
+        controls: Sequence[str],
     ) -> Self:
         """Return a new ModelSpec with the given controls.
 
@@ -502,7 +505,7 @@ class ModelSpec:
 
     def with_stagemap(
         self,
-        stagemap: tuple[int, ...],
+        stagemap: Sequence[int],
     ) -> Self:
         """Return a new ModelSpec with the given stagemap.
 
@@ -513,4 +516,4 @@ class ModelSpec:
             New ModelSpec with the updated stagemap.
 
         """
-        return self._replace(stagemap=stagemap)
+        return self._replace(stagemap=tuple(stagemap))

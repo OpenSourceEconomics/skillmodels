@@ -11,11 +11,11 @@ dataclasses conform structurally and a single conformance test guards the
 contract.
 """
 
-from collections.abc import Mapping
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 import pandas as pd
 
+from skillmodels._typing import KeywordArguments
 from skillmodels.common.model_spec import ModelSpec
 
 
@@ -60,5 +60,5 @@ class CommonEstimationOptions(Protocol):
     optimizer_algorithm: str
     """`optimagic` algorithm name passed to `minimize`/`maximize`."""
 
-    optimizer_options: Mapping[str, Any]
+    optimizer_options: KeywordArguments
     """Extra keyword arguments forwarded to the `optimagic` call."""

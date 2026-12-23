@@ -38,19 +38,21 @@ def test_factor_spec_rejects_unknown_af_state_role() -> None:
 
 def test_from_dict_parses_af_state_role() -> None:
     model = ModelSpec.from_dict(
-        {
-            "factors": {
-                "MC": {
-                    "measurements": [["mc_1"], []],
-                    "normalizations": {
-                        "loadings": [{"mc_1": 1}, {}],
-                        "intercepts": [{"mc_1": 0}, {}],
+        frozendict(
+            {
+                "factors": {
+                    "MC": {
+                        "measurements": [["mc_1"], []],
+                        "normalizations": {
+                            "loadings": [{"mc_1": 1}, {}],
+                            "intercepts": [{"mc_1": 0}, {}],
+                        },
+                        "transition_function": "linear",
+                        "af_state_role": "static_persistent",
                     },
-                    "transition_function": "linear",
-                    "af_state_role": "static_persistent",
                 },
-            },
-        }
+            }
+        )
     )
     assert model.factors["MC"].af_state_role == "static_persistent"
 

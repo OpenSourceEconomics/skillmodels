@@ -21,7 +21,7 @@ def test_process_residuals_ids_with_mixtures() -> None:
     """ID column should repeat observation ids, not be sequential."""
     n_obs = 3
     n_mixtures = 2
-    residuals = [np.ones((n_obs, n_mixtures)) * i for i in range(2)]
+    residuals = np.array([np.ones((n_obs, n_mixtures)) * i for i in range(2)])
     update_info = pd.DataFrame(
         index=pd.MultiIndex.from_tuples([(0, "m1"), (0, "m2")]),
     )

@@ -2,7 +2,6 @@
 
 import functools
 from collections.abc import Callable
-from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -40,7 +39,7 @@ def log_likelihood(
     iteration_to_period: Array | np.ndarray,
     observed_factors: Array | np.ndarray,
     observed_factor_vars: Array | np.ndarray,
-) -> dict[str, Any]:
+) -> frozendict[str, Array | np.ndarray]:
     """Log likelihood of a skill formation model, returning debug data on top.
 
     This function is jax-differentiable and jax-jittable as long as all but the first
@@ -89,11 +88,13 @@ def log_likelihood(
         n_obs=n_obs,
     )
 
-    carry = {
-        "states": states,
-        "upper_chols": upper_chols,
-        "log_mixture_weights": log_mixture_weights,
-    }
+    carry = frozendict(
+        {
+            "states": states,
+            "upper_chols": upper_chols,
+            "log_mixture_weights": log_mixture_weights,
+        }
+    )
 
     is_update = iteration_to_update >= 0
     # Iterations without update get any parameters and only missing measurements.
@@ -103,16 +104,18 @@ def log_likelihood(
     observed_later, observed_from_period = get_observation_masks(
         measurements, iteration_to_period
     )
-    loop_args = {
-        "period": iteration_to_period,
-        "loadings": parsed_params.loadings[iteration_to_update],
-        "control_params": parsed_params.controls[iteration_to_update],
-        "meas_sds": parsed_params.meas_sds[iteration_to_update],
-        "measurements": measurements,
-        "is_measurement_iteration": is_measurement_iteration,
-        "is_predict_iteration": is_predict_iteration,
-        "observed_later": observed_later,
-    }
+    loop_args = frozendict(
+        {
+            "period": iteration_to_period,
+            "loadings": parsed_params.loadings[iteration_to_update],
+            "control_params": parsed_params.controls[iteration_to_update],
+            "meas_sds": parsed_params.meas_sds[iteration_to_update],
+            "measurements": measurements,
+            "is_measurement_iteration": is_measurement_iteration,
+            "is_predict_iteration": is_predict_iteration,
+            "observed_later": observed_later,
+        }
+    )
 
     _body = functools.partial(
         _scan_body,
@@ -166,12 +169,12 @@ def log_likelihood(
     )
     out["log_mixture_weights"] = static_out["log_mixture_weights"]
 
-    return out
+    return frozendict(out)
 
 
 def _scan_body(
-    carry: dict[str, Array],
-    loop_args: dict[str, Array | np.ndarray],
+    carry: frozendict[str, Array],
+    loop_args: frozendict[str, Array | np.ndarray],
     controls: Array,
     parsed_params: ParsedParams,
     sigma_scaling_factor: float | Array,
@@ -179,23 +182,25 @@ def _scan_body(
     predict_func: Callable[..., tuple[Array, Array]],
     observed_factors: Array | np.ndarray,
     observed_factor_vars: Array | np.ndarray,
-) -> tuple[dict[str, Array], dict[str, Any]]:
+) -> tuple[frozendict[str, Array], frozendict[str, Array]]:
     # create arguments needed for update
     t = loop_args["period"]
     states = carry["states"]
     upper_chols = carry["upper_chols"]
     log_mixture_weights = carry["log_mixture_weights"]
 
-    update_kwargs = {
-        "states": states,
-        "upper_chols": upper_chols,
-        "loadings": loop_args["loadings"],
-        "control_params": loop_args["control_params"],
-        "meas_sd": loop_args["meas_sds"],
-        "measurements": loop_args["measurements"],
-        "controls": controls[t],
-        "log_mixture_weights": log_mixture_weights,
-    }
+    update_kwargs = frozendict(
+        {
+            "states": states,
+            "upper_chols": upper_chols,
+            "loadings": loop_args["loadings"],
+            "control_params": loop_args["control_params"],
+            "meas_sd": loop_args["meas_sds"],
+            "measurements": loop_args["measurements"],
+            "controls": controls[t],
+            "log_mixture_weights": log_mixture_weights,
+        }
+    )
 
     # do a measurement or anchoring update
     states, upper_chols, log_mixture_weights, loglikes, info = jax.lax.cond(
@@ -206,20 +211,26 @@ def _scan_body(
     )
 
     # create arguments needed for predict step
-    predict_kwargs = {
-        "states": states,
-        "upper_chols": upper_chols,
-        "sigma_scaling_factor": sigma_scaling_factor,
-        "sigma_weights": sigma_weights,
-        "trans_coeffs": {k: arr[t] for k, arr in parsed_params.transition.items()},
-        "shock_sds": parsed_params.shock_sds[t],
-        "anchoring_scaling_factors": parsed_params.anchoring_scaling_factors[
-            jnp.array([t, t + 1])
-        ],
-        "anchoring_constants": parsed_params.anchoring_constants[jnp.array([t, t + 1])],
-        "observed_factors": observed_factors[t],
-        "observed_factor_vars": observed_factor_vars[t],
-    }
+    predict_kwargs = frozendict(
+        {
+            "states": states,
+            "upper_chols": upper_chols,
+            "sigma_scaling_factor": sigma_scaling_factor,
+            "sigma_weights": sigma_weights,
+            "trans_coeffs": frozendict(
+                {k: arr[t] for k, arr in parsed_params.transition.items()}
+            ),
+            "shock_sds": parsed_params.shock_sds[t],
+            "anchoring_scaling_factors": parsed_params.anchoring_scaling_factors[
+                jnp.array([t, t + 1])
+            ],
+            "anchoring_constants": parsed_params.anchoring_constants[
+                jnp.array([t, t + 1])
+            ],
+            "observed_factors": observed_factors[t],
+            "observed_factor_vars": observed_factor_vars[t],
+        }
+    )
 
     # Do a predict step for persons observed later; freeze all others
     filtered_states = states
@@ -230,25 +241,27 @@ def _scan_body(
         predict_func=predict_func,
     )
 
-    new_state = {
-        "states": states,
-        "upper_chols": upper_chols,
-        "log_mixture_weights": log_mixture_weights,
-    }
+    new_state = frozendict(
+        {
+            "states": states,
+            "upper_chols": upper_chols,
+            "log_mixture_weights": log_mixture_weights,
+        }
+    )
 
     static_out = {"loglikes": loglikes, **info, "states": filtered_states}
-    return new_state, static_out
+    return new_state, frozendict(static_out)
 
 
 def _one_arg_measurement_update(
-    kwargs: dict[str, Any],
-) -> tuple[Array, Array, Array, Array, dict[str, Any]]:
+    kwargs: frozendict[str, Array],
+) -> tuple[Array, Array, Array, Array, frozendict[str, Array]]:
     return kalman_update(**kwargs)
 
 
 def _one_arg_anchoring_update(
-    kwargs: dict[str, Any],
-) -> tuple[Array, Array, Array, Array, dict[str, Any]]:
+    kwargs: frozendict[str, Array],
+) -> tuple[Array, Array, Array, Array, frozendict[str, Array]]:
     _, _, new_log_mixture_weights, new_loglikes, debug_info = kalman_update(**kwargs)
     return (
         kwargs["states"],

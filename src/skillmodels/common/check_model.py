@@ -70,7 +70,7 @@ def check_stagemap(
     n_periods: int,
     *,
     is_augmented: bool,
-) -> list[str]:
+) -> tuple[str, ...]:
     """Validate the stagemap configuration against model dimensions."""
     report: list[str] = []
     step_size = 2 if is_augmented else 1
@@ -89,10 +89,10 @@ def check_stagemap(
             report.append(
                 "Consecutive entries in stagemap must be equal or increase by 1."
             )
-    return report
+    return tuple(report)
 
 
-def _check_anchoring(anchoring: Any) -> list[str]:  # noqa: ANN401
+def _check_anchoring(anchoring: Any) -> tuple[str, ...]:  # noqa: ANN401, PAN002 - checks it
     """Validate anchoring attributes.
 
     Runtime-typed because callers may pass duck-typed namespaces or
@@ -116,13 +116,13 @@ def _check_anchoring(anchoring: Any) -> list[str]:  # noqa: ANN401
         report.append("anchoring.free_constant must be a bool.")
     if not isinstance(anchoring.free_loadings, bool):
         report.append("anchoring.free_loadings must be a bool.")
-    return report
+    return tuple(report)
 
 
 def _check_measurements(
     model_spec: ModelSpec,
     factors: tuple[str, ...],
-) -> list[str]:
+) -> tuple[str, ...]:
     report: list[str] = []
     for factor in factors:
         candidate = model_spec.factors[factor].measurements
@@ -139,12 +139,12 @@ def _check_measurements(
                             "Measurements need to be valid pandas column names. Check "
                             f"{meas} for {factor} in period {period}.",
                         )
-    return report
+    return tuple(report)
 
 
 def _check_no_overlap_in_measurements_of_states_and_inv(
     model_spec: ModelSpec, labels: Labels
-) -> list[str]:
+) -> tuple[str, ...]:
     """Reject measurement-name collisions across latent factors of split halves.
 
     With augmented periods, state factors are measured at the even aug-periods and
@@ -188,13 +188,13 @@ def _check_no_overlap_in_measurements_of_states_and_inv(
                     f"Check measurements {overlap} shared by {factor_a} and "
                     f"{factor_b} in period {period}.",
                 )
-    return report
+    return tuple(report)
 
 
 def _check_normalizations(
     model_spec: ModelSpec,
     factors: tuple[str, ...],
-) -> list[str]:
+) -> tuple[str, ...]:
     report: list[str] = []
     for factor in factors:
         fspec = model_spec.factors[factor]
@@ -202,32 +202,32 @@ def _check_normalizations(
             continue
         for norm_type in ["loadings", "intercepts"]:
             norms = getattr(fspec.normalizations, norm_type)
-            candidate = [dict(m) for m in norms]
-            if not _is_sequence_of(candidate=candidate, type_=dict):
+            candidate = [frozendict(m) for m in norms]
+            if not _is_sequence_of(candidate=tuple(candidate), type_=frozendict):
                 report.append(
                     f"normalizations must be sequences of dicts. Check {norm_type} "
                     f"normalizations for {factor}.",
                 )
             else:
                 report += _check_normalized_variables_are_present(
-                    list_of_normdicts=candidate,
+                    list_of_normdicts=tuple(candidate),
                     model_spec=model_spec,
                     factor=factor,
                 )
 
                 if norm_type == "loadings":
                     report += _check_loadings_are_not_normalized_to_zero(
-                        list_of_normdicts=candidate,
+                        list_of_normdicts=tuple(candidate),
                         factor=factor,
                     )
-    return report
+    return tuple(report)
 
 
 def _check_normalized_variables_are_present(
-    list_of_normdicts: list[dict],
+    list_of_normdicts: tuple[frozendict, ...],
     model_spec: ModelSpec,
     factor: str,
-) -> list[str]:
+) -> tuple[str, ...]:
     report: list[str] = []
     for period, norm_dict in enumerate(list_of_normdicts):
         for var in norm_dict:
@@ -238,13 +238,13 @@ def _check_normalized_variables_are_present(
                     f"{period}.",
                 )
 
-    return report
+    return tuple(report)
 
 
 def _check_loadings_are_not_normalized_to_zero(
-    list_of_normdicts: list[dict],
+    list_of_normdicts: tuple[frozendict, ...],
     factor: str,
-) -> list[str]:
+) -> tuple[str, ...]:
     report: list[str] = []
     for period, norm_dict in enumerate(list_of_normdicts):
         for var, val in norm_dict.items():
@@ -253,10 +253,10 @@ def _check_loadings_are_not_normalized_to_zero(
                     f"loadings cannot be normalized to 0. Check measurement {var} "
                     f"of {factor} in period {period}.",
                 )
-    return report
+    return tuple(report)
 
 
-def _is_sequence_of(candidate: object, type_: type) -> bool:
+def _is_sequence_of(candidate: object, type_: type) -> bool:  # noqa: PAN001 - checks the type itself
     """Check if candidate is a sequence that only contains elements of type.
 
     Works with both lists and tuples.

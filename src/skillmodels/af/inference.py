@@ -35,10 +35,7 @@ error.
 
 """
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from types import MappingProxyType
-from typing import Any
+from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -47,6 +44,7 @@ import pandas as pd
 from jax import Array
 
 from skillmodels._beartype_conf import INFERENCE_CONF, entry_point
+from skillmodels._typing import KeywordArguments, ParamsKey
 from skillmodels.af.batching import auto_n_obs_per_batch
 from skillmodels.af.estimate import _extract_period_data
 from skillmodels.af.halton import create_halton_nodes_and_weights
@@ -236,7 +234,9 @@ def compute_af_standard_errors(
     # Hessian (AF §4.2). The bootstrap then resamples caseid ROWS of PSI
     # with a single SHARED index per replicate, so cross-period covariances
     # in the resulting vcov are non-zero and correct.
-    psi, free_global_cols = _build_influence_matrix(result, metas, pos_lookup)
+    psi, free_global_cols = _build_influence_matrix(
+        result, metas, frozendict(pos_lookup)
+    )
     psi = np.asarray(psi)
     free_global_cols_arr = np.asarray(free_global_cols, dtype=np.int64)
 
@@ -284,11 +284,11 @@ class _PeriodMeta:
     slice_start: int
     slice_stop: int
     params_df: pd.DataFrame
-    loglike_kwargs: MappingProxyType[str, Any]
+    loglike_kwargs: KeywordArguments
     """Keyword arguments forwarded to ``af_per_obs_loglike_initial`` (if
     ``is_initial``) or ``af_per_obs_loglike_transition`` otherwise.
     """
-    parse_kwargs: MappingProxyType[str, Any]
+    parse_kwargs: frozendict[str, int]
     """Keyword arguments forwarded to ``_parse_initial_params`` or
     ``_parse_transition_params`` respectively. Used by the Phase 2 chain.
     """
@@ -320,9 +320,7 @@ class _PeriodMeta:
     """Initial-period only: positions of observed factors within
     `joint_factors`. Empty for transition-period metas.
     """
-    propagation: MappingProxyType[str, Any] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    propagation: KeywordArguments = frozendict()
     """Extra JAX-pure bits for propagation of the conditional distribution
     through this period's transition. Only populated for transition
     periods. Keys: ``joint_nodes``, ``combined_transition``,
@@ -333,7 +331,7 @@ class _PeriodMeta:
 def _build_period_metas(
     *,
     result: AFEstimationResult,
-    period_data: dict[int, dict[str, Array]],
+    period_data: frozendict[int, frozendict[str, Array]],
     model_spec: ModelSpec,
     processed_model: ProcessedModel,
     af_options: AFEstimationOptions,
@@ -391,7 +389,7 @@ def _build_initial_period_meta(
     model_spec: ModelSpec,
     processed_model: ProcessedModel,
     af_options: AFEstimationOptions,
-    data_at_period: Mapping[str, Array],
+    data_at_period: frozendict[str, Array],
     observed_factors: tuple[str, ...],
     endogenous_factors: tuple[str, ...] = (),
 ) -> _PeriodMeta:
@@ -419,12 +417,14 @@ def _build_initial_period_meta(
     obs_idx_in_joint = tuple(joint_factors.index(f) for f in observed_factors)
     n_state_target = len(target_factors)
 
-    measurements_p0 = get_measurements_per_factor(model_spec.factors, period=0)
+    measurements_p0 = get_measurements_per_factor(
+        frozendict(model_spec.factors), period=0
+    )
     measurements_p0_filtered = {
         f: m for f, m in measurements_p0.items() if f in state_latent_factors
     }
     all_measures_full = _get_ordered_measures(measurements_p0)
-    all_measures = _get_ordered_measures(measurements_p0_filtered)
+    all_measures = _get_ordered_measures(frozendict(measurements_p0_filtered))
 
     measurements = data_at_period["measurements"]
     if len(all_measures) != len(all_measures_full):
@@ -434,7 +434,7 @@ def _build_initial_period_meta(
         measurements = measurements[:, col_indices]
 
     loading_mask = _build_loading_mask(
-        all_measures, state_latent_factors, measurements_p0_filtered
+        all_measures, state_latent_factors, frozendict(measurements_p0_filtered)
     )
 
     nodes, weights = create_halton_nodes_and_weights(
@@ -485,8 +485,8 @@ def _build_initial_period_meta(
         slice_start=slice_start,
         slice_stop=slice_stop,
         params_df=period_result_params,
-        loglike_kwargs=MappingProxyType(loglike_kwargs),
-        parse_kwargs=MappingProxyType(parse_kwargs),
+        loglike_kwargs=frozendict(loglike_kwargs),
+        parse_kwargs=frozendict(parse_kwargs),
         n_components=n_components,
         n_factors_joint=n_joint,
         n_state=n_state_target,
@@ -496,7 +496,7 @@ def _build_initial_period_meta(
         state_factor_indices_in_joint=state_factor_indices_in_joint,
         target_idx_in_joint=target_idx_in_joint,
         obs_idx_in_joint=obs_idx_in_joint,
-        propagation=MappingProxyType({}),
+        propagation=frozendict({}),
     )
 
 
@@ -511,8 +511,8 @@ def _build_transition_period_meta(
     model_spec: ModelSpec,
     processed_model: ProcessedModel,
     af_options: AFEstimationOptions,
-    data_at_period: Mapping[str, Array],
-    prev_data_at_period: Mapping[str, Array],
+    data_at_period: frozendict[str, Array],
+    prev_data_at_period: frozendict[str, Array],
     endogenous_factors: tuple[str, ...],
     observed_factors: tuple[str, ...],
 ) -> _PeriodMeta:
@@ -534,7 +534,9 @@ def _build_transition_period_meta(
         [factors.index(f) for f in state_factors], dtype=jnp.int32
     )
 
-    measurements_pt = get_measurements_per_factor(model_spec.factors, period=period)
+    measurements_pt = get_measurements_per_factor(
+        frozendict(model_spec.factors), period=period
+    )
     all_measures = _get_ordered_measures(measurements_pt)
     loading_mask = _build_loading_mask(all_measures, factors, measurements_pt)
 
@@ -675,8 +677,8 @@ def _build_transition_period_meta(
         slice_start=slice_start,
         slice_stop=slice_stop,
         params_df=period_result_params,
-        loglike_kwargs=MappingProxyType(loglike_kwargs),
-        parse_kwargs=MappingProxyType(parse_kwargs),
+        loglike_kwargs=frozendict(loglike_kwargs),
+        parse_kwargs=frozendict(parse_kwargs),
         n_components=len(prev_cond_dist.components),
         n_factors_joint=0,
         n_state=n_state,
@@ -684,7 +686,7 @@ def _build_transition_period_meta(
         n_shock=n_shock,
         n_observed_factors=len(observed_factors),
         state_factor_indices_in_joint=tuple(range(n_state)),
-        propagation=MappingProxyType(propagation),
+        propagation=frozendict(propagation),
     )
 
 
@@ -693,25 +695,25 @@ def _build_transition_period_meta(
 
 def _free_positions_for_period(
     params_df: pd.DataFrame,
-) -> tuple[list[int], list[tuple[Any, ...]]]:
+) -> tuple[tuple[int, ...], tuple[ParamsKey, ...]]:
     """Return positions and locs of free (unpinned, non-simplex) params."""
     _, fixed_constraints = build_optimagic_inputs(params_df, None)
-    fixed_locs: set[Any] = set()
-    for constraint in fixed_constraints:
-        if isinstance(constraint, FixedConstraintWithValue):
-            loc = constraint.loc
-            fixed_locs.add(tuple(loc) if isinstance(loc, tuple) else loc)
+    fixed_locs = {
+        constraint.loc
+        for constraint in fixed_constraints
+        if isinstance(constraint, FixedConstraintWithValue)
+    }
 
     all_locs = list(params_df.index)
     positions: list[int] = []
-    locs: list[tuple[Any, ...]] = []
+    locs: list[ParamsKey] = []
     for i, loc in enumerate(all_locs):
         loc_t = tuple(loc)
         if loc_t in fixed_locs or loc[0] == "mixture_weights":
             continue
         positions.append(i)
         locs.append(loc_t)
-    return positions, locs
+    return tuple(positions), tuple(locs)
 
 
 # Full cross-period sandwich (Phase 2).
@@ -854,7 +856,7 @@ def _extract_chain_link_jax(
 def _extract_prev_meas_info_jax(
     flat_params_prev: Array,
     meta: _PeriodMeta,
-) -> dict[str, Array]:
+) -> frozendict[str, Array]:
     """JAX-pure extraction of ``prev_meas_info`` from a period's flat params."""
     if meta.is_initial:
         parsed = _parse_initial_params(
@@ -864,11 +866,13 @@ def _extract_prev_meas_info_jax(
             meta.parse_kwargs["n_measures"],
             meta.parse_kwargs["n_controls"],
         )
-        return {
-            "loadings_flat": parsed["loadings"],
-            "control_params": parsed["control_params"],
-            "meas_sds": parsed["meas_sds"],
-        }
+        return frozendict(
+            {
+                "loadings_flat": parsed["loadings"],
+                "control_params": parsed["control_params"],
+                "meas_sds": parsed["meas_sds"],
+            }
+        )
     parsed = _parse_transition_params(
         flat_params_prev,
         meta.parse_kwargs["n_state_factors"],
@@ -880,18 +884,20 @@ def _extract_prev_meas_info_jax(
         meta.parse_kwargs["n_inv_eq_params_per"],
         n_shock_factors=meta.parse_kwargs["n_shock_factors"],
     )
-    return {
-        "loadings_flat": parsed["loadings_flat"],
-        "control_params": parsed["control_params"],
-        "meas_sds": parsed["meas_sds"],
-    }
+    return frozendict(
+        {
+            "loadings_flat": parsed["loadings_flat"],
+            "control_params": parsed["control_params"],
+            "meas_sds": parsed["meas_sds"],
+        }
+    )
 
 
 def _build_prev_dist_arrays(
     flat_super: Array,
     target_t: int,
     metas: tuple[_PeriodMeta, ...],
-) -> tuple[dict[str, Array], tuple[ChainLink, ...], Array]:
+) -> tuple[frozendict[str, Array], tuple[ChainLink, ...], Array]:
     """Build the period-0 conditional payload and chain history for period ``t``.
 
     Replaces the previous static-sample carry-over with the joint-Halton
@@ -942,7 +948,7 @@ def _build_prev_dist_arrays(
             [link.obs_factor_values for link in chain_links], axis=1
         )
 
-    return prev_dist_arrays, tuple(chain_links), obs_factor_values_chain
+    return frozendict(prev_dist_arrays), tuple(chain_links), obs_factor_values_chain
 
 
 def _period_t_per_obs_loglike_full(
@@ -986,8 +992,8 @@ def _period_t_per_obs_loglike_full(
 def _build_influence_matrix(
     result: AFEstimationResult,
     metas: tuple[_PeriodMeta, ...],
-    pos_lookup: Mapping[tuple[Any, ...], int],
-) -> tuple[np.ndarray, list[int]]:
+    pos_lookup: frozendict[ParamsKey, int],
+) -> tuple[np.ndarray, tuple[int, ...]]:
     """Build the per-observation influence matrix PSI for the AF score bootstrap.
 
     Implements the sequential-estimator influence-function form of the AF
@@ -1015,7 +1021,7 @@ def _build_influence_matrix(
     flat_super = jnp.asarray(result.params["value"].to_numpy())
 
     free_positions: list[int] = []
-    free_locs: list[tuple[Any, ...]] = []
+    free_locs: list[ParamsKey] = []
     period_own_cols: list[np.ndarray] = []
     for meta in metas:
         pos, locs = _free_positions_for_period(meta.params_df)
@@ -1052,7 +1058,7 @@ def _build_influence_matrix(
         psi[:, own] = rhs @ a_inv.T
 
     free_global_cols = [pos_lookup[loc] for loc in free_locs]
-    return psi, free_global_cols
+    return psi, tuple(free_global_cols)
 
 
 __all__ = [

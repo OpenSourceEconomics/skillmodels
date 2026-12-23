@@ -16,14 +16,15 @@ imported it across the subpackage boundary, which motivated the move.
 import pandas as pd
 
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
+from skillmodels._typing import Names
 
 
 @entry_point(DIAGNOSTICS_CONF)
 def create_state_ranges(
     filtered_states: pd.DataFrame,
-    factors: tuple[str, ...] | list[str],
+    factors: Names,
     quantile_cutoff: float | None = None,
-) -> dict[str, pd.DataFrame]:
+) -> frozendict[str, pd.DataFrame]:
     """Compute minimum and maximum state values for each factor by period.
 
     Args:
@@ -57,4 +58,4 @@ def create_state_ranges(
         df = pd.concat([minima[factor], maxima[factor]], axis=1)
         df.columns = pd.Index(["minimum", "maximum"])
         ranges[factor] = df
-    return ranges
+    return frozendict(ranges)

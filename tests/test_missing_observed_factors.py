@@ -352,11 +352,13 @@ def test_model_spec_rejects_moments_for_unknown_observed_factor() -> None:
 
 def test_model_spec_from_dict_reads_moments() -> None:
     spec = ModelSpec.from_dict(
-        {
-            "factors": {"fac1": {"measurements": [["y1"], ["y1"]]}},
-            "observed_factors": ["ob1"],
-            "missing_observed_factor_moments": {"ob1": ["ob1_mean", "ob1_var"]},
-        }
+        frozendict(
+            {
+                "factors": {"fac1": {"measurements": [["y1"], ["y1"]]}},
+                "observed_factors": ["ob1"],
+                "missing_observed_factor_moments": {"ob1": ["ob1_mean", "ob1_var"]},
+            }
+        )
     )
     assert dict(spec.missing_observed_factor_moments) == {
         "ob1": ("ob1_mean", "ob1_var")
@@ -426,10 +428,12 @@ def _analytic_prediction(inp):
 
 
 def _linear_trans_coeffs(inp):
-    return {
-        f: jnp.array([*inp["f_lat"][j], *inp["f_obs"][j], inp["const"][j]])
-        for j, f in enumerate(LATENT)
-    }
+    return frozendict(
+        {
+            f: jnp.array([*inp["f_lat"][j], *inp["f_obs"][j], inp["const"][j]])
+            for j, f in enumerate(LATENT)
+        }
+    )
 
 
 @pytest.mark.parametrize("variance_dtype", [jnp.float64, jnp.float32])

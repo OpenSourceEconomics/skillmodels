@@ -52,7 +52,7 @@ def _period0_trans_coeffs(processed):
     _, _, _, parsed = parse_params(
         params_vec, parsing_info, processed.dimensions, processed.labels, n_obs=5
     )
-    return {key: value[0] for key, value in parsed.transition.items()}
+    return frozendict({key: value[0] for key, value in parsed.transition.items()})
 
 
 def test_transition_adds_kappa_times_cf_to_target_output() -> None:
@@ -72,9 +72,8 @@ def test_transition_adds_kappa_times_cf_to_target_output() -> None:
     individual = processed.transition_info.individual_functions[target]
 
     out_full = individual(trans, states[None, :])
-    trans_zero_kappa = {
-        **trans,
-        "__kappa_fac2__": jnp.zeros_like(trans["__kappa_fac2__"]),
+    trans_zero_kappa = trans | {
+        "__kappa_fac2__": jnp.zeros_like(trans["__kappa_fac2__"])
     }
     out_base = individual(trans_zero_kappa, states[None, :])
 
@@ -100,7 +99,7 @@ def test_prediction_node_is_contemporaneous_linear_combination() -> None:
     states = jnp.array([2.0, 3.0, 99.0, 5.0])  # ln_inv value (99) must be ignored
     params = {"__first_stage_ln_inv__": jnp.array([1.0, 0.5, 2.0, 0.1])}
     # 1.0*2 + 0.5*3 + 2.0*5 + 0.1(constant) = 2 + 1.5 + 10 + 0.1
-    assert_allclose(float(prediction(states, params)), 13.6)
+    assert_allclose(float(prediction(states, frozendict(params))), 13.6)
 
 
 def test_cf_node_is_investment_minus_prediction() -> None:
@@ -113,7 +112,7 @@ def test_cf_node_is_investment_minus_prediction() -> None:
 def test_kappa_term_evaluators_cover_cf_square_and_interaction() -> None:
     evals = build_kappa_term_evaluators(
         kappa_terms=("cf", "cf ** 2", "cf * health_mom"),
-        factor_positions={"health_mom": 0, "health_kid": 1},
+        factor_positions=frozendict({"health_mom": 0, "health_kid": 1}),
     )
     states = jnp.array([2.0, 3.0, 7.0])
     cf_val = jnp.array(4.0)
@@ -125,7 +124,7 @@ def test_kappa_term_evaluators_cover_cf_square_and_interaction() -> None:
 def test_kappa_term_evaluators_handle_higher_order_monomials() -> None:
     evals = build_kappa_term_evaluators(
         kappa_terms=("cf ** 2 * health_mom * health_kid", "cf * health_mom ** 2"),
-        factor_positions={"health_mom": 0, "health_kid": 1},
+        factor_positions=frozendict({"health_mom": 0, "health_kid": 1}),
     )
     states = jnp.array([2.0, 3.0])
     cf_val = jnp.array(4.0)
@@ -138,7 +137,7 @@ def test_kappa_term_evaluators_handle_higher_order_monomials() -> None:
 def test_kappa_term_evaluators_reject_term_without_cf() -> None:
     with pytest.raises(ValueError, match="cf"):
         build_kappa_term_evaluators(
-            kappa_terms=("health_mom",), factor_positions={"health_mom": 0}
+            kappa_terms=("health_mom",), factor_positions=frozendict({"health_mom": 0})
         )
 
 
@@ -168,7 +167,7 @@ def test_generate_kappa_terms_includes_higher_order_and_squares() -> None:
 def test_kappa_addition_node_adds_kappa_times_cf_to_base_output() -> None:
     # Kappa lives in its own key; the base node's output is passed in unchanged.
     evals = build_kappa_term_evaluators(
-        kappa_terms=("cf", "cf ** 2"), factor_positions={}
+        kappa_terms=("cf", "cf ** 2"), factor_positions=frozendict({})
     )
     add_kappa = build_kappa_addition_node(
         kappa_key="__kappa_health_mom__", kappa_evaluators=evals
@@ -179,7 +178,7 @@ def test_kappa_addition_node_adds_kappa_times_cf_to_base_output() -> None:
     cf_val = jnp.array(4.0)
     # base unchanged + kappa = 5.5 + 0.2*4 + 0.3*16
     expected = 5.5 + 0.2 * 4.0 + 0.3 * 16.0
-    out = add_kappa(base_value, params, cf_val, states)
+    out = add_kappa(base_value, frozendict(params), cf_val, states)
     assert_allclose(float(out), expected)
 
 
@@ -201,10 +200,14 @@ def test_investment_residual_sds_recovers_known_noise_sd() -> None:
 
 
 def test_kappa_addition_node_is_identity_when_kappa_is_zero() -> None:
-    evals = build_kappa_term_evaluators(kappa_terms=("cf",), factor_positions={})
+    evals = build_kappa_term_evaluators(
+        kappa_terms=("cf",), factor_positions=frozendict({})
+    )
     add_kappa = build_kappa_addition_node(
         kappa_key="__kappa_health_mom__", kappa_evaluators=evals
     )
     params = {"__kappa_health_mom__": jnp.array([0.0])}
-    out = add_kappa(jnp.array(5.5), params, jnp.array(4.0), jnp.array([2.0, 3.0]))
+    out = add_kappa(
+        jnp.array(5.5), frozendict(params), jnp.array(4.0), jnp.array([2.0, 3.0])
+    )
     assert_allclose(float(out), 5.5)

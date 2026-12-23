@@ -28,7 +28,6 @@ should not be jitted yet.
 """
 
 import functools
-from collections.abc import Iterable
 from itertools import combinations
 
 import jax.numpy as jnp
@@ -46,28 +45,28 @@ def linear(states: Array, params: Array) -> Array:
     return jnp.dot(states, betas) + constant
 
 
-def params_linear(factors: tuple[str, ...]) -> list[str]:
+def params_linear(factors: tuple[str, ...]) -> tuple[str, ...]:
     """Index tuples for linear transition function."""
-    return [*factors, "constant"]
+    return (*factors, "constant")
 
 
 def _identity_constraints(
-    factor: str, aug_period: int, names: Iterable[str], ones: tuple[str, ...]
-) -> list[FixedConstraintWithValue]:
+    factor: str, aug_period: int, names: tuple[str, ...], ones: tuple[str, ...]
+) -> tuple[FixedConstraintWithValue, ...]:
     """Fix the parameters `ones` to 1 and all others to 0."""
-    return [
+    return tuple(
         FixedConstraintWithValue(
             loc=("transition", aug_period, factor, name), value=float(name in ones)
         )
         for name in names
-    ]
+    )
 
 
 def identity_constraints_linear(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Identity constraints for linear transition function."""
     return _identity_constraints(
         factor=factor,
@@ -106,9 +105,9 @@ def translog(states: Array, params: Array) -> Array:
     return res
 
 
-def params_translog(factors: tuple[str, ...]) -> list[str]:
+def params_translog(factors: tuple[str, ...]) -> tuple[str, ...]:
     """Index tuples for the translog production function."""
-    return (
+    return tuple(
         list(factors)
         + [f"{factor} ** 2" for factor in factors]
         + [f"{a} * {b}" for a, b in combinations(factors, 2)]
@@ -120,14 +119,14 @@ def identity_constraints_translog(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Identity constraints for translog transition function."""
     constraints: list[FixedConstraintWithValue] = []
     for regressor in params_translog(all_factors):
         val = 1.0 if factor == regressor else 0.0
         loc = ("transition", aug_period, factor, regressor)
         constraints.append(FixedConstraintWithValue(loc=loc, value=val))
-    return constraints
+    return tuple(constraints)
 
 
 def translog_af(states: Array, params: Array) -> Array:
@@ -153,9 +152,9 @@ def translog_af(states: Array, params: Array) -> Array:
     return res
 
 
-def params_translog_af(factors: tuple[str, ...]) -> list[str]:
+def params_translog_af(factors: tuple[str, ...]) -> tuple[str, ...]:
     """Index tuples for `translog_af` (linear + interactions + constant)."""
-    return (
+    return tuple(
         list(factors)
         + [f"{a} * {b}" for a, b in combinations(factors, 2)]
         + ["constant"]
@@ -166,14 +165,14 @@ def identity_constraints_translog_af(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Identity constraints for `translog_af` (carry-forward aug periods)."""
     constraints: list[FixedConstraintWithValue] = []
     for regressor in params_translog_af(all_factors):
         val = 1.0 if factor == regressor else 0.0
         loc = ("transition", aug_period, factor, regressor)
         constraints.append(FixedConstraintWithValue(loc=loc, value=val))
-    return constraints
+    return tuple(constraints)
 
 
 def _log_weighted_sum(weights: Array, exponents: Array) -> Array:
@@ -223,9 +222,9 @@ def log_ces(states: Array, params: Array) -> Array:
     return unscaled * scaling_factor
 
 
-def params_log_ces(factors: tuple[str, ...]) -> list[str]:
+def params_log_ces(factors: tuple[str, ...]) -> tuple[str, ...]:
     """Index tuples for the log_ces production function."""
-    return [*factors, "phi"]
+    return (*factors, "phi")
 
 
 def constraints_log_ces(
@@ -243,7 +242,7 @@ def identity_constraints_log_ces(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Identity constraints for log_ces: the factor has the full share."""
     return _identity_constraints(
         factor=factor,
@@ -263,7 +262,7 @@ def log_ces_af(states: Array, params: Array) -> Array:
     return log_ces(states, params)
 
 
-def params_log_ces_af(factors: tuple[str, ...]) -> list[str]:
+def params_log_ces_af(factors: tuple[str, ...]) -> tuple[str, ...]:
     """Index tuples for the `log_ces_af` production function."""
     return params_log_ces(factors)
 
@@ -281,7 +280,7 @@ def identity_constraints_log_ces_af(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Identity constraints for log_ces_af."""
     return identity_constraints_log_ces(
         factor=factor, aug_period=aug_period, all_factors=all_factors
@@ -318,9 +317,9 @@ def log_ces_with_constant(states: Array, params: Array) -> Array:
     return constant_term + unscaled * scaling_factor
 
 
-def params_log_ces_with_constant(factors: tuple[str, ...]) -> list[str]:
+def params_log_ces_with_constant(factors: tuple[str, ...]) -> tuple[str, ...]:
     """Index tuples for ``log_ces_with_constant``."""
-    return [*factors, "phi", "constant"]
+    return (*factors, "phi", "constant")
 
 
 def constraints_log_ces_with_constant(
@@ -339,7 +338,7 @@ def identity_constraints_log_ces_with_constant(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Identity constraints for log_ces_with_constant."""
     return _identity_constraints(
         factor=factor,
@@ -354,9 +353,9 @@ def constant(state: Array, params: Array) -> Array:  # noqa: ARG001
     return state
 
 
-def params_constant(factors: tuple[str, ...]) -> list[str]:  # noqa: ARG001
+def params_constant(factors: tuple[str, ...]) -> tuple[str, ...]:  # noqa: ARG001
     """Index tuples for the constant production function."""
-    return []
+    return ()
 
 
 def robust_translog(states: Array, params: Array) -> Array:
@@ -375,7 +374,7 @@ def robust_translog(states: Array, params: Array) -> Array:
     return translog(states=clipped_states, params=params)
 
 
-def params_robust_translog(factors: tuple[str, ...]) -> list[str]:
+def params_robust_translog(factors: tuple[str, ...]) -> tuple[str, ...]:
     """Return parameter names for robust translog transition function."""
     return params_translog(factors)
 
@@ -384,7 +383,7 @@ def identity_constraints_robust_translog(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Identity constraints for robust_translog."""
     return identity_constraints_translog(
         factor=factor, aug_period=aug_period, all_factors=all_factors
@@ -404,23 +403,25 @@ def linear_and_squares(states: Array, params: Array) -> Array:
     return res
 
 
-def params_linear_and_squares(factors: tuple[str, ...]) -> list[str]:
+def params_linear_and_squares(factors: tuple[str, ...]) -> tuple[str, ...]:
     """Index tuples for the linear_and_squares production function."""
-    return list(factors) + [f"{factor} ** 2" for factor in factors] + ["constant"]
+    return tuple(
+        list(factors) + [f"{factor} ** 2" for factor in factors] + ["constant"]
+    )
 
 
 def identity_constraints_linear_and_squares(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Identity constraints for linear_and_squares transition function."""
     constraints: list[FixedConstraintWithValue] = []
     for regressor in params_linear_and_squares(all_factors):
         val = 1.0 if factor == regressor else 0.0
         loc = ("transition", aug_period, factor, regressor)
         constraints.append(FixedConstraintWithValue(loc=loc, value=val))
-    return constraints
+    return tuple(constraints)
 
 
 def log_ces_general(states: Array, params: Array) -> Array:
@@ -434,16 +435,16 @@ def log_ces_general(states: Array, params: Array) -> Array:
     return unscaled * tfp
 
 
-def params_log_ces_general(factors: tuple[str, ...]) -> list[str]:
+def params_log_ces_general(factors: tuple[str, ...]) -> tuple[str, ...]:
     """Index tuples for the generalized log_ces production function."""
-    return list(factors) + [f"sigma_{fac}" for fac in factors] + ["tfp"]
+    return tuple(list(factors) + [f"sigma_{fac}" for fac in factors] + ["tfp"])
 
 
 def identity_constraints_log_ces_general(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
-) -> list[FixedConstraintWithValue]:
+) -> tuple[FixedConstraintWithValue, ...]:
     """Identity constraints for log_ces_general."""
     return _identity_constraints(
         factor=factor,

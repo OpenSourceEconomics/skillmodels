@@ -82,7 +82,7 @@ def get_params_index(
 def get_control_params_index_tuples(
     controls: tuple[str, ...],
     update_info: pd.DataFrame,
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Index tuples for control coeffs.
 
     Args:
@@ -95,13 +95,13 @@ def get_control_params_index_tuples(
     for aug_period, meas in update_info.index:
         for cont in controls:
             ind_tups.append(("controls", aug_period, meas, cont))
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def get_loadings_index_tuples(
     factors: tuple[str, ...],
     update_info: pd.DataFrame,
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Index tuples for loading.
 
     Args:
@@ -116,12 +116,12 @@ def get_loadings_index_tuples(
         for f, factor in enumerate(factors):
             if mask[i, f]:
                 ind_tups.append(("loadings", aug_period, meas, factor))
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def get_meas_sds_index_tuples(
     update_info: pd.DataFrame,
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Index tuples for meas_sd.
 
     Args:
@@ -132,7 +132,7 @@ def get_meas_sds_index_tuples(
     ind_tups = []
     for aug_period, meas in update_info.index:
         ind_tups.append(("meas_sds", aug_period, meas, "-"))
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def get_shock_sds_index_tuples(
@@ -140,7 +140,7 @@ def get_shock_sds_index_tuples(
     factors: tuple[str, ...],
     *,
     has_endogenous_factors: bool,
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Index tuples for shock_sd.
 
     Args:
@@ -154,13 +154,13 @@ def get_shock_sds_index_tuples(
     for aug_period in aug_periods[:end]:
         for factor in factors:
             ind_tups.append(("shock_sds", aug_period, factor, "-"))
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def get_investment_eq_index_tuples(
     aug_periods: tuple[int, ...],
     control_function: ControlFunctionInfo,
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Index tuples for the first-stage investment-equation coefficients.
 
     One canonical block keyed by the investment factor (`name1`). The
@@ -184,13 +184,13 @@ def get_investment_eq_index_tuples(
     for aug_period in aug_periods[:-2]:
         for predictor in predictors:
             ind_tups.append(("investment_eq", aug_period, inv, predictor))
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def get_kappa_index_tuples(
     aug_periods: tuple[int, ...],
     control_function: ControlFunctionInfo,
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Index tuples for the control-function loadings (kappa).
 
     Each target factor receives one `("kappa", aug_period, target, term)` row
@@ -208,13 +208,13 @@ def get_kappa_index_tuples(
         for target, terms in control_function.kappa_terms.items():
             for term in terms:
                 ind_tups.append(("kappa", aug_period, target, term))
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def initial_mean_index_tuples(
     n_mixtures: int,
     factors: tuple[str, ...],
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Index tuples for initial_mean.
 
     Args:
@@ -226,12 +226,12 @@ def initial_mean_index_tuples(
     for emf in range(n_mixtures):
         for factor in factors:
             ind_tups.append(("initial_states", 0, f"mixture_{emf}", factor))
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def get_mixture_weights_index_tuples(
     n_mixtures: int,
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Index tuples for mixture_weight.
 
     Args:
@@ -241,13 +241,13 @@ def get_mixture_weights_index_tuples(
     ind_tups = []
     for emf in range(n_mixtures):
         ind_tups.append(("mixture_weights", 0, f"mixture_{emf}", "-"))
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def get_initial_cholcovs_index_tuples(
     n_mixtures: int,
     factors: tuple[str, ...],
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Index tuples for initial_cov.
 
     Args:
@@ -268,7 +268,7 @@ def get_initial_cholcovs_index_tuples(
                             f"{factor1}-{factor2}",
                         ),
                     )
-    return ind_tups
+    return tuple(ind_tups)
 
 
 def get_transition_index_tuples(
@@ -276,7 +276,7 @@ def get_transition_index_tuples(
     aug_periods: tuple[int, ...],
     *,
     has_endogenous_factors: bool,
-) -> list[tuple[str, int, str, str]]:
+) -> tuple[tuple[str, int, str, str], ...]:
     """Index tuples for transition equation coefficients.
 
     Args:
@@ -291,4 +291,4 @@ def get_transition_index_tuples(
         for aug_period in aug_periods[:end]:
             for name in names:
                 ind_tups.append(("transition", aug_period, factor, name))
-    return ind_tups
+    return tuple(ind_tups)

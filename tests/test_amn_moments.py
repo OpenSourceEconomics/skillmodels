@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from skillmodels._typing import read_only
 from skillmodels.amn.moments import (
     SpearmanResult,
     derive_unexplained_sd,
@@ -203,8 +204,8 @@ def test_seed_beta_from_ols_returns_zeros_on_rank_deficient():
 
 def test_spearman_result_dataclass_is_frozen():
     result = SpearmanResult(
-        loadings=np.zeros(2),
-        meas_sds=np.zeros(2),
+        loadings=read_only(np.zeros(2)),
+        meas_sds=read_only(np.zeros(2)),
         latent_var=0.0,
         valid=False,
     )

@@ -308,7 +308,7 @@ def _fspec(**kwargs) -> FactorSpec:
 
 def test_model_has_endogenous_factors_not_specified() -> None:
     factors = {"a": _fspec()}
-    assert not get_has_endogenous_factors(factors)
+    assert not get_has_endogenous_factors(frozendict(factors))
 
 
 def test_get_has_endogenous_factors_indeed() -> None:
@@ -316,7 +316,7 @@ def test_get_has_endogenous_factors_indeed() -> None:
         "a": _fspec(is_endogenous=True),
         "b": _fspec(is_endogenous=False),
     }
-    assert get_has_endogenous_factors(factors)
+    assert get_has_endogenous_factors(frozendict(factors))
 
 
 def _corr_model(correction: CorrectionSpec) -> ModelSpec:
@@ -450,7 +450,7 @@ def test_resolve_control_function_rejects_model_with_no_state_factors() -> None:
 def test_resolve_control_function_rejects_instrument_in_custom_production() -> None:
     from skillmodels.common.decorators import register_params  # noqa: PLC0415
 
-    @register_params(params=["constant", "health_mom", "sum_inv_paid_log"])
+    @register_params(params=("constant", "health_mom", "sum_inv_paid_log"))
     def f_leaky(health_mom: object, sum_inv_paid_log: object, params: dict) -> object:
         return (
             params["constant"]
