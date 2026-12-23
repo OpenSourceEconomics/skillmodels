@@ -22,9 +22,8 @@ The families:
   ``e ~ N(0, 1)``, and ``y = k`` iff ``c_k < y* <= c_{k+1}``, where ``c_0 = -inf``,
   ``c_K = +inf`` and ``c_1 = 0``. The free cutpoints ``c_2 < ... < c_{K-1}`` are
   parameters of the measurement (category `"cutpoints"`). The category log
-  probability ``log(Phi(c_{k+1} - eta) - Phi(c_k - eta))`` comes from
-  `skillmodels.common.normal_terms.log_normal_interval_mass`, which stays finite and
-  accurate for arbitrarily narrow categories.
+  probability is ``log(Phi(c_{k+1} - eta) - Phi(c_k - eta))``. CHS evaluates it in
+  `skillmodels.chs.halfline`; `measurement_loglik` does not cover this family.
 """
 
 import enum
@@ -45,7 +44,6 @@ from skillmodels._input_validation import (
     Pair,
     translate_validation_errors,
 )
-from skillmodels.common.normal_terms import log_normal_interval_mass
 from skillmodels.exceptions import ModelSpecInitializationError
 
 
@@ -82,6 +80,13 @@ class TobitMeasurement:
     scores `k_lo, ..., k_hi` to the latent interval `(k_lo - 0.5, k_hi + 0.5]`
     (with an infinite end at a censoring bound). Simulation draws the censored value
     for every observation.
+
+    The likelihood is valid if two assumptions hold. The intervals are the cells of a
+    partition that does not depend on `y*`. Whether an observation is a value, an
+    interval or missing does not depend on `y*` or the factors, given the observed data.
+
+    If the intervals of a period have only one finite end in common and no value is
+    observed inside the bounds, the data do not determine the scale: fix or tie `sigma`.
     """
 
     lower: ConfigFloat | None = 0.0
@@ -241,8 +246,8 @@ def classify_observations(
 ) -> np.ndarray:
     """Return the `ObservationEvent` code of each value of one measurement.
 
-    Bounds are compared exactly, without tolerance, as in `measurement_loglik`:
-    a Tobit value at or beyond a finite bound is censored there. A Tobit
+    As in `measurement_loglik`, a Tobit value is censored at a finite bound if it is at
+    or beyond the bound, or equal to the bound rounded to 32 bit. A Tobit
     observation with a missing value and an interval `(lo, hi]` is `LOWER_TAIL`
     if `lo = -inf`, `UPPER_TAIL` if `hi = inf`, and `INTERVAL` otherwise.
 
@@ -302,8 +307,9 @@ def classify_observations(
             ~missing & ~lower_tail & ~upper_tail, ObservationEvent.INTERVAL, events
         )
     else:
-        lower_tail = values <= lower
-        upper_tail = values >= upper
+        # Data stored in 32 bit have the rounded bound.
+        lower_tail = (values <= lower) | (values == np.float32(lower))
+        upper_tail = (values >= upper) | (values == np.float32(upper))
     events = np.where(lower_tail, ObservationEvent.LOWER_TAIL, events)
     events = np.where(upper_tail, ObservationEvent.UPPER_TAIL, events)
     if interval_bounds is not None:
@@ -311,6 +317,10 @@ def classify_observations(
             events, missing, interval_bounds, lower=lower, upper=upper
         )
     return events.astype(np.int8)
+
+
+# The derivatives of the likelihood use the square of the standardized ends.
+_LARGEST_INTERVAL_END = 1e100
 
 
 def _with_interval_events(
@@ -342,10 +352,21 @@ def _with_interval_events(
         msg = "A Tobit interval needs at least one finite end."
         raise ValueError(msg)
     ends = np.concatenate([lo, hi])
-    if (np.isfinite(ends) & ((ends < lower) | (ends > upper))).any():
+    ends = ends[np.isfinite(ends)]
+    # Data stored in 32 bit have the rounded bound.
+    beyond_lower = (ends < lower) & (ends != np.float32(lower))
+    beyond_upper = (ends > upper) & (ends != np.float32(upper))
+    if (beyond_lower | beyond_upper).any():
         msg = (
             f"A finite end of a Tobit interval lies outside the censoring bounds "
-            f"({lower}, {upper}). Mark an end at or beyond a bound by -inf or inf."
+            f"({lower}, {upper}). Mark an end beyond a bound by -inf or inf."
+        )
+        raise ValueError(msg)
+    if (np.abs(ends) > _LARGEST_INTERVAL_END).any():
+        msg = (
+            "A finite end of a Tobit interval is larger than "
+            f"{_LARGEST_INTERVAL_END:g} in absolute value. Mark an open end by -inf "
+            "or inf."
         )
         raise ValueError(msg)
     interval_events = np.where(
@@ -371,38 +392,24 @@ def measurement_loglik(
     Args:
         y: Observed measurement value (0/1 for probit; a censored value for Tobit).
         eta: Linear predictor `c + x'beta + lambda'theta`.
-        sigma: Measurement scale (ignored for (ordered) probit, which fixes it
-            to 1).
-        family: A `MeasurementFamily` integer code.
-        lower: Tobit lower censoring bound (`-inf` to disable); for ordered probit
-            the lower cutpoint `c_y` of the observed category (`-inf` for `y = 0`).
-        upper: Tobit upper censoring bound (`+inf` to disable); for ordered probit
-            the upper cutpoint `c_{y+1}` (`+inf` for the last category).
+        sigma: Measurement scale (ignored for probit, which fixes it to 1).
+        family: A `MeasurementFamily` integer code other than `ORDERED_PROBIT`, which
+            has cutpoint parameters.
+        lower: Tobit lower censoring bound (`-inf` to disable).
+        upper: Tobit upper censoring bound (`+inf` to disable).
 
     Return:
         The scalar log density (Gaussian/Tobit interior) or log probability
-        (probit, Tobit tail, ordered probit) of the measurement.
+        (probit, Tobit tail) of the measurement.
 
     """
     gaussian = norm.logpdf(y, loc=eta, scale=sigma)
     probit = log_ndtr((2.0 * y - 1.0) * eta)
     tobit = _tobit_loglik(y, eta, sigma, lower, upper)
-    # Placeholder ends off ordered rows keep the unused term finite, so it cannot
-    # poison the gradient of the selected family.
-    is_ordered = family == int(MeasurementFamily.ORDERED_PROBIT)
-    ordered = log_normal_interval_mass(
-        jnp.where(is_ordered, lower, -1.0),
-        jnp.where(is_ordered, upper, 1.0),
-        loc=jnp.where(is_ordered, eta, 0.0),
-    )
     return jnp.where(
         family == int(MeasurementFamily.PROBIT),
         probit,
-        jnp.where(
-            family == int(MeasurementFamily.TOBIT),
-            tobit,
-            jnp.where(is_ordered, ordered, gaussian),
-        ),
+        jnp.where(family == int(MeasurementFamily.TOBIT), tobit, gaussian),
     )
 
 
@@ -425,8 +432,9 @@ def _tobit_loglik(
     left = log_ndtr((safe_lower - eta) / sigma)
     right = log_ndtr((eta - safe_upper) / sigma)
 
-    at_lower = lower_finite & (y <= lower)
-    at_upper = upper_finite & (y >= upper)
+    # Data stored in 32 bit have the rounded bound.
+    at_lower = lower_finite & ((y <= lower) | (y == lower.astype(jnp.float32)))
+    at_upper = upper_finite & ((y >= upper) | (y == upper.astype(jnp.float32)))
     return jnp.where(at_lower, left, jnp.where(at_upper, right, interior))
 
 
