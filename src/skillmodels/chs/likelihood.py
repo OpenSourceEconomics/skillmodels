@@ -263,10 +263,9 @@ def predict_if_observed_later(
 ) -> tuple[Array, Array]:
     """Predict the persons with a later observation; keep all others unchanged.
 
-    After the last observed measurement of a person, states and covariances stay at
-    their last filtered values. The predict step still runs for these persons and its
-    result is discarded. It always starts from the last filtered values, so its
-    derivatives stay finite. Predictions over many unobserved periods would explode.
+    A frozen state can be outside the domain of a later transition. In a mixed
+    batch, evaluate inactive rows on copies of one active person's inputs. Restore
+    their own filtered values afterwards. Skip a prediction with no active rows.
 
     Anchoring outcomes count as observations: persons with an anchoring outcome in
     every period are never frozen.
@@ -286,17 +285,39 @@ def predict_if_observed_later(
     """
     states = predict_kwargs["states"]
     upper_chols = predict_kwargs["upper_chols"]
-    keep_states = observed_later.reshape(-1, 1, 1)
-    keep_chols = observed_later.reshape(-1, 1, 1, 1)
-    new_states, new_upper_chols = jax.lax.cond(
-        is_predict_iteration,
-        lambda kwargs: predict_func(**kwargs),
+    if states.shape[0] == 0:
+        return states, upper_chols
+
+    live = jnp.asarray(observed_later)
+    donor = jnp.max(jnp.where(live, jnp.arange(live.size), -1))
+
+    def predict(kwargs: dict[str, Any]) -> tuple[Array, Array]:
+        def active_inputs(values: Array) -> Array:
+            mask = live.reshape((live.size,) + (1,) * (values.ndim - 1))
+            copy = jax.lax.stop_gradient(values[donor])
+            return jnp.where(mask, values, copy)
+
+        # The observed inputs and their uncertainty also enter the sigma points.
+        # Take every person-specific input from the same row before evaluating
+        # the transition, so the discarded branch has a defined pullback.
+        safe = {
+            **kwargs,
+            "states": active_inputs(kwargs["states"]),
+            "upper_chols": active_inputs(kwargs["upper_chols"]),
+            "observed_factors": active_inputs(kwargs["observed_factors"]),
+            "observed_factor_vars": active_inputs(kwargs["observed_factor_vars"]),
+        }
+        means, roots = predict_func(**safe)
+        return (
+            jnp.where(live[:, None, None], means, kwargs["states"]),
+            jnp.where(live[:, None, None, None], roots, kwargs["upper_chols"]),
+        )
+
+    return jax.lax.cond(
+        is_predict_iteration & (donor >= 0),
+        predict,
         lambda kwargs: (kwargs["states"], kwargs["upper_chols"]),
         predict_kwargs,
-    )
-    return (
-        jnp.where(keep_states, new_states, states),
-        jnp.where(keep_chols, new_upper_chols, upper_chols),
     )
 
 

@@ -161,7 +161,7 @@ def simulate_dataset(
     )
 
     # Create collapsed versions with user-facing periods
-    latent_data = _collapse_aug_periods_to_periods(
+    latent_data = collapse_aug_periods_to_periods(
         df=aug_latent_data,
         factors=processed_model.labels.latent_factors,
         aug_periods_to_periods=processed_model.labels.aug_periods_to_periods,
@@ -382,7 +382,7 @@ def _simulate_dataset(
     return observed_data, latent_data
 
 
-def _collapse_aug_periods_to_periods(
+def collapse_aug_periods_to_periods(
     df: pd.DataFrame,
     factors: tuple[str, ...],
     aug_periods_to_periods: Mapping[int, int],
