@@ -635,15 +635,6 @@ def _get_anchoring_constraints(  # noqa: C901
     return constraints
 
 
-def _factors_in_param_name(name: str) -> set[str]:
-    """Return the factor tokens referenced by a built-in transition param name.
-
-    `"inv_z"` -> `{"inv_z"}`, `"inv_z ** 2"` -> `{"inv_z"}`,
-    `"fac1 * inv_z"` -> `{"fac1", "inv_z"}`, `"constant"` -> `{"constant"}`.
-    """
-    return {part.strip() for part in name.replace(" ** 2", "").split(" * ")}
-
-
 def _get_instrument_exclusion_constraints(
     labels: Labels,
     control_function: ControlFunctionInfo,
@@ -675,10 +666,15 @@ def _get_instrument_exclusion_constraints(
             # leakage through custom production is validated separately by
             # `check_model`, which raises on it.
             continue
+        # Compare enumerations instead of parsing names, whose syntax differs by
+        # transition function.
+        production_names = params_enumerator(
+            tuple(f for f in labels.all_factors if f not in instruments)
+        )
         leak_names = [
             name
             for name in params_enumerator(labels.all_factors)
-            if instruments & _factors_in_param_name(name)
+            if name not in production_names
         ]
         constraints.extend(
             FixedConstraintWithValue(

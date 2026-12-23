@@ -15,6 +15,7 @@ from skillmodels.amn.simulate_and_regress import (
     _fit_investment_residual,
     _fit_linear,
     _fit_log_ces,
+    _fit_transition,
     simulate_and_regress,
 )
 from skillmodels.amn.types import MinimumDistanceResult
@@ -515,6 +516,48 @@ def test_simulate_and_regress_keeps_non_instrument_observed_controls():
     assert ses_coef == _pytest_approx(_CF_SES, abs_tol=0.08)
     # The excluded instrument `income` is NOT a production input.
     assert ("transition", 0, "skills", "income") not in prod.index
+
+
+@register_params(params=["skills", "ses"])
+def _skills_with_ses(skills, ses, params):
+    return params["skills"] * skills + params["ses"] * ses
+
+
+@pytest.mark.parametrize(
+    ("transition", "true_params"),
+    [
+        ("translog", {"skills": 0.4, "ses": 0.5, "skills ** 2": 0.15}),
+        (_skills_with_ses, {"skills": 0.4, "ses": 0.5}),
+    ],
+)
+def test_fit_transition_names_follow_the_design_without_the_instrument(
+    transition, true_params
+):
+    """Estimates keep their names when the design lacks a factor of the model."""
+    model = _cf_model_with_control()
+    skills = replace(model.factors["skills"], transition_function=transition)
+    model = model._replace(
+        factors={**model.factors, "skills": skills},
+        observed_factors=("income", "ses", "region"),
+    )
+    design = np.random.default_rng(0).normal(size=(500, 4))
+    y = 0.4 * design[:, 0] + 0.5 * design[:, 2]
+    if transition == "translog":
+        y = y + 0.15 * design[:, 0] ** 2
+
+    params, _ = _fit_transition(
+        transition if isinstance(transition, str) else transition.__name__,
+        "skills",
+        process_model(model),
+        model,
+        y,
+        design,
+        ["skills", "investment", "ses", "region"],
+    )
+
+    assert not [name for name in params if "income" in name]
+    expected = dict.fromkeys(params, 0.0) | true_params
+    assert params == pytest.approx(expected, abs=1e-6)
 
 
 def _obs_control_model() -> ModelSpec:

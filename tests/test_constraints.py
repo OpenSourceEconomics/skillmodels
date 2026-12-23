@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
+import skillmodels.common.transition_functions as t_f_module
 from skillmodels.common.constraints import (
     FixedConstraintWithValue,
     _get_anchoring_constraints,
@@ -113,7 +114,7 @@ def test_reconcile_start_to_equality_raises_on_conflicting_fixed_members():
         reconcile_start_to_equality(params, [pairwise, *fixed])
 
 
-def _corr_model_processed():
+def _corr_model_processed(transition_function: str | None = None):
     """Process a correction model: an endogenous investment + an instrument."""
     from dataclasses import replace  # noqa: PLC0415
 
@@ -127,6 +128,10 @@ def _corr_model_processed():
     }
     model = MODEL2._replace(factors=new_factors)._replace(stagemap=None)
     model = model._replace(observed_factors=("inv_z",))
+    if transition_function is not None:
+        model = model.with_transition_functions(
+            dict.fromkeys(MODEL2.factors, transition_function)
+        )
     return process_model(model)
 
 
@@ -274,6 +279,43 @@ def test_transition_simplex_constraints_only_target_existing_rows() -> None:
         assert loc in index, (
             f"orphan transition simplex constraint {loc} not in params index"
         )
+
+
+_LAWS_WITH_PARAMS = sorted(
+    name.removeprefix("params_")
+    for name in vars(t_f_module)
+    if name.startswith("params_") and name != "params_constant"
+)
+
+
+@pytest.mark.parametrize("law", _LAWS_WITH_PARAMS)
+def test_no_production_parameter_of_an_instrument_is_free(law) -> None:
+    processed = _corr_model_processed(law)
+    labels = processed.labels
+    constraints = get_constraints(
+        update_info=processed.update_info,
+        labels=labels,
+        dimensions=processed.dimensions,
+        anchoring_info=processed.anchoring,
+        normalizations=processed.normalizations,
+        endogenous_factors_info=processed.endogenous_factors_info,
+        bounds_distance=1e-8,
+    )
+    pinned = {c.loc for c in constraints if isinstance(c, FixedConstraintWithValue)}
+    meas_types = processed.endogenous_factors_info.aug_periods_to_aug_period_meas_types
+    production = [
+        p for p, m in meas_types.items() if m == MeasurementType.ENDOGENOUS_FACTORS
+    ][:-1]
+    names = getattr(t_f_module, f"params_{law}")(labels.all_factors)
+
+    free = [
+        (period, name)
+        for period in production
+        for name in names
+        if "inv_z" in name and ("transition", period, "fac1", name) not in pinned
+    ]
+
+    assert not free
 
 
 def test_get_constraints_pins_instrument_out_of_production() -> None:

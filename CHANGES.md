@@ -13,6 +13,11 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   code, precise annotations, immutability, stale lock file on push), pixi 0.87, a fresh
   `pixi.lock`; ty resolves imports from `tests-cpu`, and the `type-checking`
   environment is gone.
+- Fix AMN start values and estimates of models with a control function: the transition
+  estimates of the skill factors were assigned to the wrong parameters when the
+  transition was not `linear` or a member of the `log_ces` family.
+- Pin `log_ces_general`'s exponents of the excluded instruments, which were free
+  although their shares are zero.
 
 ## 0.1.1
 
