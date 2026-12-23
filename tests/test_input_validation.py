@@ -179,6 +179,9 @@ def test_fixed_constraint_refuses_a_bool() -> None:
         {"standard_deviation": True},
         {"standard_deviation": np.True_},
         {"extra": 1},
+        {"factor": "unknown"},
+        {"period": 8},
+        {"period": None, "aug_period": -1},
     ],
 )
 def test_policies_refuse_wrong_fields(change) -> None:
@@ -189,12 +192,12 @@ def test_policies_refuse_wrong_fields(change) -> None:
         standard_deviation=0,
     )
     model = process_model(MODEL2)
-    info = model.endogenous_factors_info
-    converted = _convert_policy_periods((policy,), info)[0]
+    args = model.endogenous_factors_info, model.dimensions
+    converted = _convert_policy_periods((policy,), *args)[0]
     assert type(converted["effect_size"]) is float
     assert converted["aug_period"] == 7
     with pytest.raises(SimulationCallError):
-        _convert_policy_periods((policy | change,), info)
+        _convert_policy_periods((policy | change,), *args)
 
 
 @pytest.mark.parametrize(
