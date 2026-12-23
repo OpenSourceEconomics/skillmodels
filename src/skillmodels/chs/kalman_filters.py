@@ -395,9 +395,10 @@ def linear_kalman_predict(
     f_latent = f_mat[:, :n_latent]  # (n_latent, n_latent)
     g_mat = (f_latent * s_in) / s_out[:, jnp.newaxis]  # (n_latent, n_latent)
 
-    # Stack: [upper_chol @ G.T ; diag(shock_sds / s_out)]
+    # Stack: [upper_chol @ G.T ; diag(shock_sds)]
+    # Shock SDs are in the internal scale, as in `kalman_predict` and in simulations.
     chol_g = upper_chols @ g_mat.T  # (n_obs, n_mix, n_latent, n_latent)
-    shock_diag = jnp.diag(shock_sds / s_out)  # (n_latent, n_latent)
+    shock_diag = jnp.diag(shock_sds)  # (n_latent, n_latent)
 
     blocks = [chol_g, jnp.broadcast_to(shock_diag, chol_g.shape)]
     if missing_observed_indices:

@@ -24,6 +24,11 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - **Breaking:** `split_dataset` moved from `get_maximization_inputs` to
   `CHSEstimationOptions`, and `chs_options` is now required there and in the functions
   that return individual states.
+- **Breaking:** in anchored CHS models with only linear or constant transitions, the
+  shock SDs are in the scale of the factor, as in all other models and in
+  `simulate_dataset`. They were in the scale of the anchoring outcome. To get the
+  same likelihood with saved parameters, divide `shock_sds` by the loading of the
+  outcome in the next period.
 - **Breaking:** `ModelSpec.from_dict` rejects unknown top-level keys.
 - **Breaking:** CHS rejects models with probit or Tobit measurements instead of treating
   them as Gaussian.
