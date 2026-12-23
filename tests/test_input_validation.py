@@ -2,6 +2,7 @@
 
 import copy
 import pickle
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
@@ -21,6 +22,7 @@ from skillmodels.chs.maximization_inputs import _get_jnp_params_vec
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
 from skillmodels.common.process_model import process_model
 from skillmodels.common.simulate_data import _convert_policy_periods
+from skillmodels.common.state_ranges import create_state_ranges
 from skillmodels.common.types import Normalizations
 from skillmodels.exceptions import (
     DiagnosticsCallError,
@@ -259,3 +261,20 @@ def test_likelihood_refuses_params_that_are_not_numbers(dtype) -> None:
     assert _get_jnp_params_vec(params, index).tolist() == [1.0]
     with pytest.raises(TypeError, match="must be numeric"):
         _get_jnp_params_vec(params.astype(dtype), index)
+
+
+def test_several_names_are_not_given_as_str(model2) -> None:
+    with pytest.raises(ModelSpecInitializationError):
+        model2.with_controls("age")
+    with pytest.raises(DiagnosticsCallError):
+        create_state_ranges(pd.DataFrame({"period": [0], "fac1": [0.0]}), "fac1")
+
+
+def test_entry_point_converts_numbers_in_a_sequence() -> None:
+    @entry_point(DIAGNOSTICS_CONF)
+    def func(values: Sequence[float] | float | None) -> str:
+        return repr(values)
+
+    assert func([0, 1]) == "[0.0, 1.0]"
+    with pytest.raises(DiagnosticsCallError, match="bool"):
+        func([True, 0.5])

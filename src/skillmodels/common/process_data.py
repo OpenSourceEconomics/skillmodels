@@ -1,6 +1,7 @@
 """Functions to process and prepare data for model estimation."""
 
 import warnings
+from collections.abc import Sequence
 from typing import Any, Literal
 
 import jax.numpy as jnp
@@ -204,7 +205,7 @@ def process_data(
 
 def pre_process_data(
     df: pd.DataFrame,
-    periods: tuple[int, ...],
+    periods: Sequence[int],
 ) -> pd.DataFrame:
     """Balance panel data in long format, drop unnecessary periods and set index.
 

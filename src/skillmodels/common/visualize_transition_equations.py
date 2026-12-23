@@ -14,7 +14,12 @@ from plotly import graph_objects as go
 from plotly.subplots import make_subplots
 
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
-from skillmodels._typing import KeywordArguments, LooseKeywordArguments
+from skillmodels._typing import (
+    KeywordArguments,
+    LooseKeywordArguments,
+    Names,
+    as_names,
+)
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.params_index import get_params_index
 from skillmodels.common.parse_params import create_parsing_info, parse_params
@@ -28,8 +33,8 @@ from skillmodels.common.utils_plotting import get_layout_kwargs, get_make_subplo
 @entry_point(DIAGNOSTICS_CONF)
 def combine_transition_plots(
     plots_dict: Mapping[tuple[str, str], go.Figure],
-    column_order: Sequence[str] | tuple[str, ...] | str | None = None,
-    row_order: Sequence[str] | tuple[str, ...] | str | None = None,
+    column_order: Names | str | None = None,
+    row_order: Names | str | None = None,
     factor_mapping: Mapping[str, str] | None = None,
     make_subplot_kwargs: LooseKeywordArguments | None = None,
     *,
@@ -83,8 +88,8 @@ def combine_transition_plots(
     plots_dict = deepcopy(plots_dict)
 
     column_order, row_order = _process_orders(
-        columns=None if column_order is None else tuple(column_order),
-        rows=None if row_order is None else tuple(row_order),
+        columns=None if column_order is None else as_names(column_order),
+        rows=None if row_order is None else as_names(row_order),
         plots_dict=frozendict(plots_dict),
     )
     make_subplot_kwargs = get_make_subplot_kwargs(
@@ -814,8 +819,8 @@ def _process_factor_mapping_trans(
 
 
 def _process_orders(
-    columns: tuple[str, ...] | str | None,
-    rows: tuple[str, ...] | str | None,
+    columns: tuple[str, ...] | None,
+    rows: tuple[str, ...] | None,
     plots_dict: frozendict[tuple[str, str], go.Figure],
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Process axes orders to return tuples of strings."""
@@ -827,18 +832,14 @@ def _process_orders(
             if f[0] not in seen:
                 seen.append(f[0])
         out_columns = tuple(seen)
-    elif isinstance(columns, str):
-        out_columns = (columns,)
     else:
-        out_columns = tuple(columns)
+        out_columns = columns
     if rows is None:
         seen = []
         for f in plots_dict:
             if f[1] not in seen:
                 seen.append(f[1])
         out_rows = tuple(seen)
-    elif isinstance(rows, str):
-        out_rows = (rows,)
     else:
-        out_rows = tuple(rows)
+        out_rows = rows
     return out_columns, out_rows

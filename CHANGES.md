@@ -11,7 +11,12 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   `dict` and `list`, and model specifications store `frozendict` in place of
   `MappingProxyType`. A `frozendict` is not an instance of `dict`; copy it with
   `dict(...)` to change it. The `constraints` of `get_maximization_inputs` are still a
-  list, as optimagic requires. Arguments may be any mapping or sequence, as before.
+  list, as optimagic requires. `register_params` stores a tuple of names.
+- Public functions take any mapping or sequence where they took only a `dict`, `list` or
+  `tuple`.
+- Equality and probability constraints whose `loc` is a tuple of parameter names, and not
+  a list, now also apply to the start values and to the constraints within an AF step.
+  They were skipped without a message.
 - **Breaking:** the arrays in estimation results are read-only.
 - **Breaking:** CHS individual states for endogenous models now have one row per
   person and represented calendar period. Each factor uses its own measurement

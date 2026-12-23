@@ -15,7 +15,7 @@ satisfy a `float` parameter there.
 
 import functools
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from types import UnionType
 from typing import Union, get_args, get_origin, get_type_hints
 
@@ -108,7 +108,7 @@ def _numeric_types(hint: object) -> frozenset[object]:  # noqa: PAN001 - any typ
     """Return which of `bool`, `int` and `float` occur in a hint, at any depth."""
     if hint in (bool, int, float):
         return frozenset({hint})
-    if get_origin(hint) not in (Union, UnionType, tuple, list):
+    if get_origin(hint) not in (Union, UnionType, tuple, list, Sequence):
         return frozenset()
     return frozenset(set().union(*(_numeric_types(arg) for arg in get_args(hint))))
 
@@ -119,7 +119,7 @@ def _convert_numbers(value: object, hints: tuple[object, ...]) -> object:  # noq
         inner = tuple(
             member
             for hint in hints
-            if get_origin(hint) is type(value)
+            if get_origin(hint) in (type(value), Sequence)
             for arg in get_args(hint)
             for member in _members(arg)
         )

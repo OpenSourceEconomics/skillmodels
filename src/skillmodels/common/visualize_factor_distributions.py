@@ -14,7 +14,7 @@ from plotly.subplots import make_subplots
 from scipy.stats import gaussian_kde, norm
 
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
-from skillmodels._typing import KeywordArguments, LooseKeywordArguments
+from skillmodels._typing import KeywordArguments, LooseKeywordArguments, Names
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_model import process_model
 from skillmodels.common.types import ProcessedModel
@@ -26,7 +26,7 @@ def combine_distribution_plots(
     kde_plots: Mapping[str, go.Figure],
     contour_plots: Mapping[tuple[str, str], go.Figure],
     surface_plots: Mapping[tuple[str, str], go.Figure] | None = None,
-    factor_order: Sequence[str] | tuple[str, ...] | None = None,
+    factor_order: Names | None = None,
     factor_mapping: Mapping[str, str] | None = None,
     make_subplot_kwargs: LooseKeywordArguments | None = None,
     *,
@@ -172,7 +172,7 @@ def univariate_densities(
     period: int,
     *,
     filtered_states: pd.DataFrame | Mapping[str, pd.DataFrame] | Sequence[pd.DataFrame],
-    factors: Sequence[str] | tuple[str, ...] | None = None,
+    factors: Names | None = None,
     observed_factors: bool = False,
     show_curve: bool = True,
     show_hist: bool = False,
@@ -280,7 +280,7 @@ def bivariate_density_contours(
     period: int,
     *,
     filtered_states: pd.DataFrame | Mapping[str, pd.DataFrame] | Sequence[pd.DataFrame],
-    factors: Sequence[str] | tuple[str, ...] | None = None,
+    factors: Names | None = None,
     observed_factors: bool = False,
     n_points: int = 50,
     contour_kwargs: LooseKeywordArguments | None = None,
@@ -402,7 +402,7 @@ def bivariate_density_surfaces(
     period: int,
     *,
     filtered_states: pd.DataFrame,
-    factors: Sequence[str] | tuple[str, ...] | None = None,
+    factors: Names | None = None,
     observed_factors: bool = False,
     n_points: int = 50,
     layout_kwargs: LooseKeywordArguments | None = None,

@@ -8,7 +8,12 @@ from numpy.typing import NDArray
 from plotly import graph_objects as go
 
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
-from skillmodels._typing import KeywordArguments, LooseKeywordArguments
+from skillmodels._typing import (
+    KeywordArguments,
+    LooseKeywordArguments,
+    Names,
+    as_names,
+)
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_data import pre_process_data
 from skillmodels.common.process_model import process_model
@@ -139,7 +144,7 @@ def plot_correlation_heatmap(
 def get_measurements_corr(
     data: pd.DataFrame,
     model_spec: ModelSpec,
-    factors: Sequence[str] | tuple[str, ...] | str | None,
+    factors: Names | str | None,
     periods: int | Sequence[int] | None,
 ) -> pd.DataFrame:
     """Get data frame with measurement correlations.
@@ -170,7 +175,7 @@ def get_measurements_corr(
     processed_data = pre_process_data(df=data, periods=periods)
     latent_factors, observed_factors = _process_factors(
         labels=processed_model.labels,
-        factors=None if factors is None else tuple(factors),
+        factors=None if factors is None else as_names(factors),
     )
     update_info_by_period = _get_update_info_for_periods(processed_model)
     df = _get_measurement_data(
@@ -187,7 +192,7 @@ def get_measurements_corr(
 def get_quasi_scores_corr(
     data: pd.DataFrame,
     model_spec: ModelSpec,
-    factors: Sequence[str] | tuple[str, ...] | str | None,
+    factors: Names | str | None,
     periods: int | Sequence[int] | None,
 ) -> pd.DataFrame:
     """Get data frame with correlations of factor scores.
@@ -221,7 +226,7 @@ def get_quasi_scores_corr(
     processed_data = pre_process_data(df=data, periods=periods)
     latent_factors, observed_factors = _process_factors(
         labels=processed_model.labels,
-        factors=None if factors is None else tuple(factors),
+        factors=None if factors is None else as_names(factors),
     )
     update_info = _get_update_info_for_periods(processed_model)
     df = _get_quasi_factor_scores_data(
@@ -239,7 +244,7 @@ def get_scores_corr(
     data: pd.DataFrame,
     params: pd.DataFrame,
     model_spec: ModelSpec,
-    factors: Sequence[str] | tuple[str, ...] | str | None,
+    factors: Names | str | None,
     periods: int | Sequence[int] | None,
 ) -> pd.DataFrame:
     """Get data frame with correlations of factor scores.
@@ -272,7 +277,7 @@ def get_scores_corr(
     processed_data = pre_process_data(df=data, periods=periods)
     latent_factors, observed_factors = _process_factors(
         labels=processed_model.labels,
-        factors=None if factors is None else tuple(factors),
+        factors=None if factors is None else as_names(factors),
     )
     params = params.loc[["controls", "loadings"]]
     df = _get_factor_scores_data(
@@ -807,19 +812,12 @@ def _get_factor_scores_data_for_multiple_periods(
 
 def _process_factors(
     labels: Labels,
-    factors: tuple[str, ...] | str | None,
+    factors: tuple[str, ...] | None,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Split `factors` into latent and observed ones; `None` stands for all factors."""
     if not factors:
         latent_factors = labels.latent_factors
         observed_factors = labels.observed_factors
-    elif isinstance(factors, str):
-        if factors in labels.latent_factors:
-            latent_factors = (factors,)
-            observed_factors = ()
-        elif factors in labels.observed_factors:
-            observed_factors = (factors,)
-            latent_factors = ()
     else:
         latent_factors = tuple(fac for fac in factors if fac in labels.latent_factors)
         observed_factors = tuple(

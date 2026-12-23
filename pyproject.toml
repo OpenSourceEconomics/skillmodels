@@ -281,6 +281,7 @@ boundary = [
   "src/skillmodels/common/correlation_heatmap.py",
   "src/skillmodels/common/decorators.py",
   "src/skillmodels/common/model_spec.py",
+  "src/skillmodels/common/process_data.py",
   "src/skillmodels/common/simulate_data.py",
   "src/skillmodels/common/state_ranges.py",
   "src/skillmodels/common/utilities.py",

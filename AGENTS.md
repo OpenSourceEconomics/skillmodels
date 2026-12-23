@@ -250,8 +250,10 @@ These are not in `__all__` but are imported directly by application projects:
 - All model configuration and internal data structures use frozen dataclasses
 - Loose at the boundary, strictly immutable inside: the parameters of public functions
   and the constructor fields of configuration records admit any `Mapping` or `Sequence`.
-  Convert them there (`frozendict(x or {})`, `tuple(x)`). All other annotations, returns
-  included, name `frozendict`, `tuple` and `frozenset`. Local variables may be mutable
+  Convert them there (`frozendict(x or {})`, `tuple(x)`). A `str` is a sequence, too:
+  annotate several names as `Names`, which refuses it, and convert `Names | str` with
+  `as_names`, both from `skillmodels._typing`. All other annotations, returns included,
+  name `frozendict`, `tuple` and `frozenset`. Local variables may be mutable
 - A function does not change its arguments, DataFrames included; it returns a new object
 - Records store NumPy arrays as `ReadOnlyArray`; `read_only(array)` from
   `skillmodels._typing` returns one. Stored pandas objects must not be changed either,

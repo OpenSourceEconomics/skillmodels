@@ -1,5 +1,6 @@
 """Tests for correlation heatmap."""
 
+import functools
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -283,8 +284,8 @@ def test_process_factors() -> None:
     all_factors = None
     assert tuple("abcd") == _process_factors(model.labels, all_factors)[0]
     assert tuple("efg") == _process_factors(model.labels, all_factors)[1]
-    assert (latent_factor,) == _process_factors(model.labels, latent_factor)[0]
-    assert (observed_factor,) == _process_factors(model.labels, observed_factor)[1]
+    assert (latent_factor,) == _process_factors(model.labels, (latent_factor,))[0]
+    assert (observed_factor,) == _process_factors(model.labels, (observed_factor,))[1]
     assert tuple(factors[:-1]) == _process_factors(model.labels, tuple(factors))[0]
     assert (factors[-1],) == _process_factors(model.labels, tuple(factors))[1]
 
@@ -416,6 +417,19 @@ def test_get_measurements_corr_single_period(model2, model2_data) -> None:
 
 
 @pytest.mark.integration
+def test_correlations_of_one_factor_given_as_str(
+    model2, model2_data, vault_params_for_scores
+) -> None:
+    with_params = functools.partial(get_scores_corr, params=vault_params_for_scores)
+    for func in (get_measurements_corr, get_quasi_scores_corr, with_params):
+        one, several = (
+            func(data=model2_data, model_spec=model2, factors=factors, periods=0)
+            for factors in ("fac1", ["fac1"])
+        )
+        assert not one.empty
+        afe(one, several)
+
+
 def test_get_quasi_scores_corr(model2, model2_data) -> None:
     result = get_quasi_scores_corr(
         data=model2_data, model_spec=model2, factors=None, periods=None

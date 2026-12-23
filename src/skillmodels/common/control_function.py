@@ -15,12 +15,13 @@ same-period residual. The functions here are pure builders returning the node
 callables; the wiring into the DAG lives in `process_model`.
 """
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 
 import jax.numpy as jnp
 from jax import Array
 
 from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
+from skillmodels._typing import Names
 
 
 def build_prediction_node(
@@ -174,7 +175,7 @@ def _make_monomial_evaluator(
 
 @entry_point(ESTIMATION_CONF)
 def generate_kappa_terms(
-    factors: Sequence[str],
+    factors: Names,
     max_degree: int,
     max_cf_power: int | None = None,
 ) -> tuple[str, ...]:

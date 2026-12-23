@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 
 from skillmodels import CorrectionSpec, FactorSpec, ModelSpec, Normalizations
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
@@ -228,3 +229,13 @@ def test_states_data_keep_missing_observed_factors_missing() -> None:
         observed_factors=("obs",),
     )
     np.testing.assert_array_equal(merged["obs"], [np.nan, 2.0])
+
+
+def test_combine_transition_plots_takes_one_factor_as_str() -> None:
+    plots = {
+        (column, row): go.Figure(go.Scatter(x=[0, 1], y=[0, 1]))
+        for column in ("fac1", "fac2")
+        for row in ("fac1", "fac2")
+    }
+    fig = combine_transition_plots(plots, column_order="fac1", row_order="fac2")
+    assert len(fig.data) == 1

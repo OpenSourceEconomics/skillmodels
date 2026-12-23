@@ -502,7 +502,7 @@ class ModelSpec:
             New ModelSpec with the updated controls.
 
         """
-        return self._replace(controls=tuple(controls))
+        return self._replace(controls=controls)
 
     def with_stagemap(
         self,

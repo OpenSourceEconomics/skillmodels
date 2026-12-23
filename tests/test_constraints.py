@@ -23,6 +23,7 @@ from skillmodels.common.constraints import (
     _get_stage_constraints,
     _get_transition_constraints,
     add_bounds,
+    filter_within_step_constraints,
     get_constraints,
     get_probit_scale_constraints,
     project_start_to_linear_equalities,
@@ -70,6 +71,23 @@ def test_reconcile_start_to_equality_pools_pairwise_groups():
     out = reconcile_start_to_equality(params, (constraint,))
 
     np.testing.assert_allclose(out["value"].to_numpy(), [2.0, 2.0, 2.0])
+
+
+@pytest.mark.parametrize("container", [tuple, list, pd.MultiIndex.from_tuples])
+def test_equality_constraint_applies_for_every_container_of_names(container) -> None:
+    keys = [("loadings", 0, f"y{i}", "fac1") for i in range(3)]
+    index = pd.MultiIndex.from_tuples(
+        keys, names=["category", "aug_period", "name1", "name2"]
+    )
+    params = pd.DataFrame({"value": [1.0, 2.0, 3.0]}, index=index)
+    constraint = om.EqualityConstraint(
+        selector=functools.partial(select_by_loc, loc=container(keys))
+    )
+
+    out = reconcile_start_to_equality(params, (constraint,))
+
+    assert filter_within_step_constraints((constraint,), index) == (constraint,)
+    np.testing.assert_allclose(out["value"], 2.0)
 
 
 def test_reconcile_start_to_equality_propagates_fixed_member_value():
