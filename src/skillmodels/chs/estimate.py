@@ -8,13 +8,16 @@ errors, covariances, summaries. `get_maximization_inputs` stays public as the
 power-user escape hatch for callers who want to drive the optimiser themselves.
 """
 
+import contextlib
 import dataclasses
+from collections.abc import Generator
 
 import numpy as np
 import optimagic as om
 import pandas as pd
 from beartype import beartype
 from estimagic import estimate_ml
+from optimagic.exceptions import InvalidConstraintError
 from scipy import optimize
 
 from skillmodels._beartype_conf import ESTIMATION_CONF
@@ -33,7 +36,15 @@ from skillmodels.common.identification import (
     fail_if_initial_state_unanchored,
     warn_if_overrestricted,
 )
-from skillmodels.common.measurement_models import OrderedProbitMeasurement
+from skillmodels.common.measurement_models import (
+    MeasurementFamily,
+    MeasurementModel,
+    ObservationEvent,
+    OrderedProbitMeasurement,
+    TobitMeasurement,
+    classify_observations,
+    resolve_measurement_family,
+)
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_data import pre_process_data
 from skillmodels.common.process_model import process_model
@@ -78,7 +89,8 @@ def estimate_chs(
             that replace the template's bounds for those parameters: a floor on
             a measurement SD that would otherwise collapse, or `-inf` to drop a
             bound (optimagic counts each bound on a parameter in a
-            `LinearConstraint` as one more linear constraint). Start values
+            `LinearConstraint` as one more linear constraint; for this reason,
+            `cutpoint_2` is the only cutpoint that can have bounds). Start values
             below them are raised onto them.
         upper_bounds: Optional upper bounds, the counterpart of `lower_bounds`
             (e.g. `0` to restrict a loading's sign). Start values above them
@@ -174,17 +186,18 @@ def estimate_chs(
 
     bounds = om.Bounds(lower=start["lower_bound"], upper=start["upper_bound"])
 
-    optimize_result = om.maximize(
-        fun=om.mark.likelihood(max_inputs["loglikeobs"]),
-        fun_and_jac=max_inputs["loglike_and_gradient"],
-        params=start[["value"]],
-        algorithm=options.optimizer_algorithm,
-        algo_options=to_plain_dict(options.optimizer_options) or None,
-        bounds=bounds,
-        constraints=all_constraints,
-        error_handling=options.error_handling,
-        logging=estimate_ml_kwargs.pop("logging", None),
-    )
+    with _explain_limit_of_cutpoint_constraints(start.index):
+        optimize_result = om.maximize(
+            fun=om.mark.likelihood(max_inputs["loglikeobs"]),
+            fun_and_jac=max_inputs["loglike_and_gradient"],
+            params=start[["value"]],
+            algorithm=options.optimizer_algorithm,
+            algo_options=to_plain_dict(options.optimizer_options) or None,
+            bounds=bounds,
+            constraints=all_constraints,
+            error_handling=options.error_handling,
+            logging=estimate_ml_kwargs.pop("logging", None),
+        )
     res = estimate_ml(
         loglike=max_inputs["loglikeobs"],
         params=optimize_result.params,
@@ -205,6 +218,29 @@ def estimate_chs(
         optimize_result=optimize_result,
         likelihood_result=res,
     )
+
+
+@contextlib.contextmanager
+def _explain_limit_of_cutpoint_constraints(params_index: pd.Index) -> Generator[None]:
+    """Name the rules for cutpoints if optimagic refuses the constraints.
+
+    optimagic admits at most as many linear constraints as parameters in them, and the
+    smallest distances between the cutpoints already reach this limit.
+    """
+    try:
+        yield
+    except InvalidConstraintError as error:
+        if "Too many linear constraints" not in str(
+            error
+        ) or "cutpoints" not in params_index.get_level_values(0):
+            raise
+        msg = (
+            "optimagic cannot combine these constraints with the smallest distances "
+            "between the cutpoints of an ordered probit. If you tie a cutpoint across "
+            "periods, tie all lower cutpoints of the same periods, too. Bounds are "
+            "possible for `cutpoint_2` only; fix other cutpoints instead."
+        )
+        raise ValueError(msg) from error
 
 
 def _reconcile_start(
@@ -265,16 +301,13 @@ def _fail_if_empty_category_is_unidentified(
     smallest distance, or are arbitrary. Fixed values, ties, linear constraints and
     finite bounds can rule out all such directions.
 
-    The check covers the cutpoints and intercepts of ordered probits with more than two
-    categories, at given values of all other parameters. Two-category measurements are
-    probits.
+    A probit that is constant in a period and a Tobit whose observations are all at the
+    same bound are the same problem with two categories: the intercept drifts.
+
+    The check covers cutpoints and intercepts, at given values of all other parameters.
     """
-    ordered = {
-        var: model.n_categories
-        for var, model in model_spec.measurement_models.items()
-        if isinstance(model, OrderedProbitMeasurement) and model.n_categories > 2
-    }
-    if not ordered:
+    models = model_spec.measurement_models
+    if not models:
         return
     processed_model = process_model(model_spec)
     labels = processed_model.labels
@@ -283,16 +316,16 @@ def _fail_if_empty_category_is_unidentified(
     period_of_row = panel.index.get_level_values(1)
 
     observed = {
-        (aug_period, var): set(
-            panel.loc[
-                period_of_row == labels.aug_periods_to_periods[aug_period], var
-            ].dropna()
+        (aug_period, var): _observed_categories(
+            panel.loc[period_of_row == labels.aug_periods_to_periods[aug_period], var],
+            models[var],
         )
         for aug_period, var in processed_model.update_info.index
-        if var in ordered
+        if var in models
+        and resolve_measurement_family(models[var])[0] != MeasurementFamily.GAUSSIAN
     }
     empty = {
-        key: sorted(set(range(ordered[key[1]])) - codes)
+        key: sorted(set(range(_n_categories(models[key[1]]))) - codes)
         for key, codes in observed.items()
     }
     if not any(empty.values()):
@@ -306,7 +339,8 @@ def _fail_if_empty_category_is_unidentified(
                 ("controls", aug_period, var, "constant"),
                 *(
                     ("cutpoints", aug_period, var, f"cutpoint_{k}")
-                    for k in range(1, ordered[var])
+                    for k in range(1, _n_categories(models[var]))
+                    if isinstance(models[var], OrderedProbitMeasurement)
                 ),
             )
         ]
@@ -315,27 +349,56 @@ def _fail_if_empty_category_is_unidentified(
     can_move = _can_move_without_loss(params, constraints, observed, positions)
     problems = [
         f"  - '{var}', period {labels.aug_periods_to_periods[aug_period]}: "
-        f"category {category}"
+        + (
+            (
+                "no observation below the upper bound",
+                "no observation above the lower bound",
+            )[category]
+            if isinstance(models[var], TobitMeasurement)
+            else f"category {category}"
+        )
         for (aug_period, var), categories in empty.items()
         if categories and can_move[positions[aug_period, var]].any()
         for category in categories
     ]
     if problems:
         msg = (
-            "The data do not determine the cutpoints of these ordered-probit "
-            "categories, which have no observations:\n"
+            "The data do not determine the cutpoints or the intercept of these "
+            "measurements, which have no observations in a category or are all "
+            "censored at the same bound:\n"
             + "\n".join(problems)
-            + "\nTie the cutpoints, and if necessary the intercept, to those of a "
+            + "\nTie all free cutpoints, and if necessary the intercept, to those of a "
             "period in which the category is observed (`om.EqualityConstraint`), fix "
-            "them, or merge categories."
+            "them, merge categories, or drop the measurement from the period."
         )
         raise ValueError(msg)
+
+
+def _n_categories(model: MeasurementModel) -> int:
+    """Return the number of categories; the two of a Tobit are its censored sides."""
+    return model.n_categories if isinstance(model, OrderedProbitMeasurement) else 2
+
+
+def _observed_categories(values: pd.Series, model: MeasurementModel) -> set[int]:
+    """Return the categories with observations; an uncensored Tobit value is in both."""
+    values = values.dropna().astype(float)
+    if not isinstance(model, TobitMeasurement):
+        return {int(value) for value in values.unique()}
+    events = classify_observations(
+        values.to_numpy(), *resolve_measurement_family(model)
+    )
+    categories = {
+        ObservationEvent.LOWER_TAIL: {0},
+        ObservationEvent.UPPER_TAIL: {1},
+        ObservationEvent.DENSITY: {0, 1},
+    }
+    return set().union(*(categories[ObservationEvent(e)] for e in np.unique(events)))
 
 
 def _can_move_without_loss(
     params: pd.DataFrame,
     constraints: list[om.constraints.Constraint],
-    observed: dict[tuple[int, str], set[float]],
+    observed: dict[tuple[int, str], set[int]],
     positions: dict[tuple[int, str], list[int]],
 ) -> np.ndarray:
     """Return which intercepts and cutpoints can move without a loss of likelihood.
@@ -352,9 +415,11 @@ def _can_move_without_loss(
     rows, lower, upper = [], [], []
     for key, codes in observed.items():
         intercept, *cutpoints = (column[i] for i in positions[key])
-        for k, cutpoint in enumerate(cutpoints):
+        # A probit and a Tobit have one boundary, which is not a parameter.
+        for k, cutpoint in enumerate(cutpoints or [None]):
             row = np.zeros(len(columns))
-            row[cutpoint] += 1.0
+            if cutpoint is not None:
+                row[cutpoint] += 1.0
             row[intercept] -= 1.0
             rows.append(row)
             # The boundary is the upper end of category k and the lower end of k + 1.
@@ -377,7 +442,7 @@ def _can_move_without_loss(
     restrictions = optimize.LinearConstraint(np.array(rows), lower, upper)
     out = np.zeros(len(params), dtype=bool)
     for key, codes in observed.items():
-        if len(codes) > len(positions[key]) - 1:
+        if len(codes) > max(len(positions[key]) - 1, 1):
             continue
         for position in positions[key]:
             for sign in (1.0, -1.0):

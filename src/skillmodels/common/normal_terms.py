@@ -1,7 +1,6 @@
 """Tail and interval terms of the standard normal distribution.
 
-Shared by the CHS limited-measurement update (`skillmodels.chs.halfline`) and the
-conditional measurement kernel (`skillmodels.common.measurement_models`). All
+Used by the CHS limited-measurement update (`skillmodels.chs.halfline`). All
 functions are elementwise in float64 and differentiable, with finite values and
 derivatives far in the tails and for arbitrarily narrow intervals.
 """
@@ -16,43 +15,6 @@ _CENTRAL_CAP = 40.0
 _CONTINUED_FRACTION_DEPTH = 24
 _NARROW_SWITCH = 0.25
 _SERIES_ORDER = 21
-
-
-def log_normal_interval_mass(
-    lower: Array, upper: Array, *, loc: Array | float = 0.0
-) -> Array:
-    """Return the log mass of `(lower, upper]` under `N(loc, 1)`.
-
-    Supply the original cutpoints and the location separately. The standardized
-    endpoints may coincide after rounding even when the cutpoints differ.
-
-    - Both ends finite: the log mass of `normal_interval_terms`, which integrates the
-      density over a narrow interval instead of subtracting endpoint log-CDFs, so
-      every representable interval keeps its finite mass and endpoint derivatives.
-    - `lower = -inf`: `log Phi(upper - loc)`.
-    - `upper = +inf`: `log Phi(loc - lower)`.
-
-    Non-finite ends are replaced by finite placeholders before any arithmetic, so the
-    value and the gradient stay finite; the gradient with respect to an infinite end
-    is 0.
-    """
-    lower = jnp.asarray(lower, dtype=jnp.float64)
-    upper = jnp.asarray(upper, dtype=jnp.float64)
-    lower_finite = jnp.isfinite(lower)
-    upper_finite = jnp.isfinite(upper)
-    both_finite = lower_finite & upper_finite
-    interval = normal_interval_terms(
-        jnp.where(both_finite, lower, -1.0),
-        jnp.where(both_finite, upper, 1.0),
-        loc=jnp.where(both_finite, loc, 0.0),
-    )[0]
-    below_upper = jax.scipy.special.log_ndtr(jnp.where(upper_finite, upper, 0.0) - loc)
-    above_lower = jax.scipy.special.log_ndtr(loc - jnp.where(lower_finite, lower, 0.0))
-    return jnp.where(
-        both_finite,
-        interval,
-        jnp.where(upper_finite, below_upper, jnp.where(lower_finite, above_lower, 0.0)),
-    )
 
 
 def normal_interval_terms(
