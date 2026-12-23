@@ -59,7 +59,7 @@ profiles:
         source: design/limited-measurements-chs.md, section 6
         structural_bound:
           value: 0
-          source_digest: sha256:efb955fc0ecb8ce87992069694e7b5245acd859ac7f4ea9960b176381946881c
+          source_digest: sha256:e3495059f615855afd16b30e58e831d1297699d4ac93fc32066d5b1579638e09
           assumptions: >-
             the likelihood evaluates the probability or density of each observed
             event in closed form under the Gaussian predicted state; no maximum,
@@ -82,7 +82,7 @@ profiles:
         source: design/limited-measurements-chs.md, section 6
         structural_bound:
           value: 0
-          source_digest: sha256:efb955fc0ecb8ce87992069694e7b5245acd859ac7f4ea9960b176381946881c
+          source_digest: sha256:e3495059f615855afd16b30e58e831d1297699d4ac93fc32066d5b1579638e09
           assumptions: >-
             the likelihood evaluates the probability or density of each observed
             event in closed form under the Gaussian predicted state; no maximum,
