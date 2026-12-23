@@ -122,7 +122,7 @@ def _model(measurement_models) -> ModelSpec:
                 transition_function="linear",
             ),
         },
-        measurement_models=measurement_models,
+        measurement_models=measurement_models or {},
     )
 
 
@@ -206,5 +206,5 @@ def test_invalid_values_are_reported_with_measurement_and_period() -> None:
             labels=model.labels,
             update_info=model.update_info,
             anchoring_info=model.anchoring,
-            measurement_models={"y2": ProbitMeasurement()},
+            measurement_models=frozendict({"y2": ProbitMeasurement()}),
         )

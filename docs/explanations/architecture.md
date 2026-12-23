@@ -30,7 +30,6 @@ src/skillmodels/
 │   ├── likelihood.py          jitted log-likelihood
 │   ├── likelihood_debug.py    non-jitted variant with debug arrays
 │   ├── maximization_inputs.py get_maximization_inputs(...)
-│   ├── filtered_states.py     get_filtered_states(...)
 │   └── process_debug_data.py  post-process Kalman debug arrays
 ├── af/                      Antweiler-Freyberger sequential Halton MLE
 │   ├── types.py               AFEstimationOptions, AFEstimationResult, ...

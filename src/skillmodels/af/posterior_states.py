@@ -10,10 +10,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
-from beartype import beartype
 from jax import Array
 
-from skillmodels._beartype_conf import ESTIMATION_CONF
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.af.initial_period import _build_loading_mask, _get_ordered_measures
 from skillmodels.af.likelihood import _log_normal_pdf
 from skillmodels.af.params import get_measurements_per_factor
@@ -22,13 +21,13 @@ from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.state_ranges import create_state_ranges
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def get_af_posterior_states(
     af_result: AFEstimationResult,
     model_spec: ModelSpec,
     data: pd.DataFrame,
     n_halton_points: int = 100,  # noqa: ARG001
-) -> dict[str, dict[str, Any]]:
+) -> frozendict[str, frozendict[str, Any]]:  # noqa: PAN002 - arrays, names and DataFrames
     """Compute posterior state means from AF estimation results.
 
     For each individual i and period t, compute the posterior mean
@@ -83,7 +82,9 @@ def get_af_posterior_states(
             strict=True,
         )
     ):
-        measurements_pt = get_measurements_per_factor(model_spec.factors, period=t)
+        measurements_pt = get_measurements_per_factor(
+            frozendict(model_spec.factors), period=t
+        )
         if not measurements_pt:
             continue
 
@@ -110,7 +111,7 @@ def get_af_posterior_states(
             if f in measurements_pt
             and any(m in period_df.columns for m in measurements_pt[f])
         }
-        kept = _get_ordered_measures(state_meas_pt)
+        kept = _get_ordered_measures(frozendict(state_meas_pt))
         if not kept:
             continue
 
@@ -119,10 +120,10 @@ def get_af_posterior_states(
             state_factors,
             t,
             kept,
-            state_meas_pt,
+            frozendict(state_meas_pt),
         )
         measurements = jnp.array(
-            period_df[kept].to_numpy(dtype=np.float64, na_value=np.nan),
+            period_df[list(kept)].to_numpy(dtype=np.float64, na_value=np.nan),
         )
 
         # Build per-observation control contribution
@@ -157,21 +158,25 @@ def get_af_posterior_states(
         factors=state_factors,
     )
 
-    return {
-        "unanchored_states": {
-            "states": states_df,
-            "state_ranges": state_ranges,
-        },
-    }
+    return frozendict(
+        {
+            "unanchored_states": frozendict(
+                {
+                    "states": states_df,
+                    "state_ranges": state_ranges,
+                }
+            ),
+        }
+    )
 
 
 def _extract_period_measurement_info(
     period_params: pd.DataFrame,
     factors: tuple[str, ...],
     period: int,
-    measures: list[str],
-    measurements_pt: dict[str, tuple[str, ...]],
-) -> dict[str, Any]:
+    measures: tuple[str, ...],
+    measurements_pt: frozendict[str, tuple[str, ...]],
+) -> frozendict[str, Any]:  # noqa: PAN002 - arrays, names and DataFrames
     """Extract measurement loadings, control contribution, and SDs.
 
     `measures` is the ordered list of measurement columns to score against the
@@ -223,12 +228,14 @@ def _extract_period_measurement_info(
         for meas in measures
     ]
 
-    return {
-        "full_loadings": full_loadings,
-        "control_params": control_params,
-        "control_names": ctrl_names,
-        "meas_sds": jnp.array(sd_list),
-    }
+    return frozendict(
+        {
+            "full_loadings": full_loadings,
+            "control_params": control_params,
+            "control_names": tuple(ctrl_names),
+            "meas_sds": jnp.array(sd_list),
+        }
+    )
 
 
 def _compute_posterior_means(

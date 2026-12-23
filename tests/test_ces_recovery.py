@@ -56,7 +56,7 @@ def test_recover_primitive_ces_scales_inverts_known_primitives() -> None:
     sigma = [-0.5, -0.4]
     coeffs = _transformed_coeffs_from_primitives(lambda_theta, lambda_inv, sigma)
 
-    recovered = recover_primitive_ces_scales(coeffs, lambda_theta_0=1.0)
+    recovered = recover_primitive_ces_scales(tuple(coeffs), lambda_theta_0=1.0)
 
     assert [r.sigma for r in recovered] == pytest.approx(sigma)
     assert [r.lambda_theta for r in recovered] == pytest.approx(lambda_theta[:-1])
@@ -69,13 +69,13 @@ def test_recover_raises_on_zero_anchor() -> None:
         CESTransformedCoeffs(outside=-2.0, theta_exponent=-0.5, inv_exponent=-0.5)
     ]
     with pytest.raises(ValueError, match=r"nonzero|finite"):
-        recover_primitive_ces_scales(coeffs, lambda_theta_0=0.0)
+        recover_primitive_ces_scales(tuple(coeffs), lambda_theta_0=0.0)
 
 
 def test_recover_raises_on_zero_inv_exponent() -> None:
     coeffs = [CESTransformedCoeffs(outside=-2.0, theta_exponent=-0.5, inv_exponent=0.0)]
     with pytest.raises(ValueError, match=r"nonzero|finite"):
-        recover_primitive_ces_scales(coeffs, lambda_theta_0=1.0)
+        recover_primitive_ces_scales(tuple(coeffs), lambda_theta_0=1.0)
 
 
 def test_recover_raises_on_nonfinite_coeff() -> None:
@@ -85,7 +85,7 @@ def test_recover_raises_on_nonfinite_coeff() -> None:
         )
     ]
     with pytest.raises(ValueError, match=r"nonzero|finite"):
-        recover_primitive_ces_scales(coeffs, lambda_theta_0=1.0)
+        recover_primitive_ces_scales(tuple(coeffs), lambda_theta_0=1.0)
 
 
 def test_recover_raises_on_overflowing_derived_scale() -> None:
@@ -93,7 +93,7 @@ def test_recover_raises_on_overflowing_derived_scale() -> None:
     # silently return infinite primitive scales (Pro F5).
     coeffs = [CESTransformedCoeffs(outside=2.0, theta_exponent=2.0, inv_exponent=1.0)]
     with pytest.raises(ValueError, match=r"nonzero|finite"):
-        recover_primitive_ces_scales(coeffs, lambda_theta_0=1e308)
+        recover_primitive_ces_scales(tuple(coeffs), lambda_theta_0=1e308)
 
 
 def test_log_ces_general_represents_transformed_ces() -> None:

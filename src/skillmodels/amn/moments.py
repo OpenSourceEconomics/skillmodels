@@ -19,16 +19,19 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
+from skillmodels._typing import ReadOnlyArray, read_only
+
 
 @dataclass(frozen=True)
 class SpearmanResult:
     """Single-factor Spearman moment estimates from cross-covariances."""
 
-    loadings: np.ndarray
+    loadings: ReadOnlyArray
     """Recovered loadings, shape ``(n_meas,)``. The anchor entry equals 1.0
     by construction (or the user-provided anchor value)."""
 
-    meas_sds: np.ndarray
+    meas_sds: ReadOnlyArray
     """Recovered measurement-error SDs, shape ``(n_meas,)``."""
 
     latent_var: float
@@ -39,6 +42,7 @@ class SpearmanResult:
     measurements, or fewer than two measurements available)."""
 
 
+@entry_point(ESTIMATION_CONF)
 def spearman_factor_moments(
     measurements: np.ndarray,
     *,
@@ -91,8 +95,8 @@ def spearman_factor_moments(
     n_meas = arr.shape[1]
     if n_meas < 2:
         return SpearmanResult(
-            loadings=np.full(n_meas, anchor_loading),
-            meas_sds=np.full(n_meas, sd_floor),
+            loadings=read_only(np.full(n_meas, anchor_loading)),
+            meas_sds=read_only(np.full(n_meas, sd_floor)),
             latent_var=var_floor,
             valid=False,
         )
@@ -115,13 +119,14 @@ def spearman_factor_moments(
             return result
 
     return SpearmanResult(
-        loadings=np.full(n_meas, anchor_loading),
-        meas_sds=np.full(n_meas, sd_floor),
+        loadings=read_only(np.full(n_meas, anchor_loading)),
+        meas_sds=read_only(np.full(n_meas, sd_floor)),
         latent_var=var_floor,
         valid=False,
     )
 
 
+@entry_point(ESTIMATION_CONF)
 def derive_unexplained_sd(
     latent_var: float,
     beta: np.ndarray,
@@ -157,6 +162,7 @@ def derive_unexplained_sd(
     return float(np.sqrt(residual_var))
 
 
+@entry_point(ESTIMATION_CONF)
 def seed_beta_from_ols(
     response: np.ndarray,
     regressors: np.ndarray,
@@ -294,8 +300,8 @@ def _spearman_with_anchor(  # noqa: C901, PLR0912
     meas_sds = np.sqrt(meas_var)
 
     return SpearmanResult(
-        loadings=loadings,
-        meas_sds=meas_sds,
+        loadings=read_only(loadings),
+        meas_sds=read_only(meas_sds),
         latent_var=latent_var,
         valid=True,
     )

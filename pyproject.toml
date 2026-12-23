@@ -38,6 +38,7 @@ dependencies = [
   "optimagic>=0.5.4",
   "pandas>=3",
   "plotly>=6.6",
+  "pydantic>=2.12",
   "pytask>=0.5.8",
   "pytask-parallel>=0.5.2",
   "scikit-learn>=1.5",
@@ -266,13 +267,31 @@ ini_options.filterwarnings = [
 consumers = [ "src", "docs" ]
 public = [ "src/skillmodels/" ]
 
-# The hooks are on, except for the codes that existing code violates.
-# TEMPORARY: a follow-up on top of the open pull requests works these lists down.
-[tool.precise-annotations]
-ignore = [ "PAN001", "PAN002", "PAN003" ]
-
+# Public functions and configuration records take any `Mapping` or `Sequence`; all
+# other code takes, stores and returns `frozendict`, `tuple` and `frozenset`.
 [tool.immutability]
-ignore = [ "IMM001", "IMM002", "IMM003", "IMM006", "IMM008" ]
+boundary = [
+  "src/skillmodels/af/estimate.py",
+  "src/skillmodels/amn/estimate.py",
+  "src/skillmodels/amn/mixture_em.py",
+  "src/skillmodels/amn/start_values.py",
+  "src/skillmodels/chs/estimate.py",
+  "src/skillmodels/chs/process_debug_data.py",
+  "src/skillmodels/common/control_function.py",
+  "src/skillmodels/common/correlation_heatmap.py",
+  "src/skillmodels/common/decorators.py",
+  "src/skillmodels/common/model_spec.py",
+  "src/skillmodels/common/process_data.py",
+  "src/skillmodels/common/simulate_data.py",
+  "src/skillmodels/common/state_ranges.py",
+  "src/skillmodels/common/utilities.py",
+  "src/skillmodels/common/utils_plotting.py",
+  "src/skillmodels/common/visualize_factor_distributions.py",
+  "src/skillmodels/common/visualize_transition_equations.py",
+]
+ignore = [
+  "IMM003", # Stored pandas object: pandas has no read-only DataFrame or Series
+]
 
 [tool.yamlfix]
 line_length = 88

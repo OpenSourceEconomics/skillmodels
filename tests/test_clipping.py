@@ -9,8 +9,8 @@ from skillmodels.chs.clipping import soft_clipping
 def test_one_sided_soft_maximum() -> None:
     """Test soft maximum clipping with lower bound."""
     arr = jnp.array([-10.0, -5, -1, 1, 5, 10])
-    lower_bound = -8
-    lower_hardness = 3
+    lower_bound = -8.0
+    lower_hardness = 3.0
     expected = []
     for x in arr:
         exp_part = jnp.exp(lower_hardness * x) + jnp.exp(lower_hardness * lower_bound)
@@ -27,8 +27,8 @@ def test_one_sided_soft_maximum() -> None:
 def test_one_sided_soft_minimum() -> None:
     """Test soft minimum clipping with upper bound."""
     arr = jnp.array([-10.0, -5, -1, 1, 5, 10])
-    upper_bound = 8
-    upper_hardness = 3
+    upper_bound = 8.0
+    upper_hardness = 3.0
 
     expected = []
     for x in arr:

@@ -95,7 +95,7 @@ def test_translog_af_has_no_square_terms() -> None:
 
     # Parameter names: exactly linear + single interaction + constant, NO '** 2'.
     names = params_translog_af(("skills", "investment"))
-    assert names == ["skills", "investment", "skills * investment", "constant"]
+    assert names == ("skills", "investment", "skills * investment", "constant")
 
     expected = b_s * 2.0 + b_i * 3.0 + d * 2.0 * 3.0 + c
     aaae(translog_af(states, params), expected)
@@ -182,6 +182,15 @@ def test_log_ces_general() -> None:
     aaae(calculated, expected)
 
 
+def test_log_ces_general_has_the_one_sided_derivative_at_a_zero_weight() -> None:
+    states = jnp.array([1.0, 1.0])
+    params = jnp.array([1.0, 0.0, 0.0, jnp.log(2.0), 0.5])
+    # f = 0.5 * log(g1 exp(s1 x1) + g2 exp(s2 x2)) with g2 exp(s2 x2) = 2 g2 = 0.
+    expected = jnp.array([0.5, 1.0, 0.5, 0.0, 0.0])
+    for derivative in (jax.grad, jax.jacfwd):
+        aaae(derivative(log_ces_general, argnums=1)(states, params), expected)
+
+
 def test_log_ces_general_where_all_but_one_gammas_are_zero() -> None:
     """This has to be tested, because it leads to an underflow in the log step."""
     states = jnp.ones(3)
@@ -193,7 +202,7 @@ def test_log_ces_general_where_all_but_one_gammas_are_zero() -> None:
 
 def test_param_names_log_ces_general() -> None:
     factors = ("a", "b")
-    expected = ["a", "b", "sigma_a", "sigma_b", "tfp"]
+    expected = ("a", "b", "sigma_a", "sigma_b", "tfp")
     calculated = params_log_ces_general(factors)
     assert calculated == expected
 
@@ -201,7 +210,7 @@ def test_param_names_log_ces_general() -> None:
 def test_params_linear() -> None:
     factors = ("a", "b", "c")
     result = params_linear(factors)
-    assert result == ["a", "b", "c", "constant"]
+    assert result == ("a", "b", "c", "constant")
 
 
 def test_params_translog() -> None:
@@ -209,9 +218,9 @@ def test_params_translog() -> None:
     result = params_translog(factors)
     # 3 linear + 3 squares + 3 interactions + 1 constant = 10
     assert len(result) == 10
-    assert result[:3] == ["a", "b", "c"]
-    assert result[3:6] == ["a ** 2", "b ** 2", "c ** 2"]
-    assert result[6:9] == ["a * b", "a * c", "b * c"]
+    assert result[:3] == ("a", "b", "c")
+    assert result[3:6] == ("a ** 2", "b ** 2", "c ** 2")
+    assert result[6:9] == ("a * b", "a * c", "b * c")
     assert result[9] == "constant"
 
 
@@ -225,19 +234,19 @@ def test_params_linear_and_squares() -> None:
     result = params_linear_and_squares(factors)
     # 3 linear + 3 squares + 1 constant = 7
     assert len(result) == 7
-    assert result[:3] == ["a", "b", "c"]
-    assert result[3:6] == ["a ** 2", "b ** 2", "c ** 2"]
+    assert result[:3] == ("a", "b", "c")
+    assert result[3:6] == ("a ** 2", "b ** 2", "c ** 2")
     assert result[6] == "constant"
 
 
 def test_params_constant() -> None:
-    assert params_constant(("a", "b", "c")) == []
+    assert params_constant(("a", "b", "c")) == ()
 
 
 def test_params_log_ces() -> None:
     factors = ("a", "b", "c")
     result = params_log_ces(factors)
-    assert result == ["a", "b", "c", "phi"]
+    assert result == ("a", "b", "c", "phi")
 
 
 def test_linear_and_squares() -> None:

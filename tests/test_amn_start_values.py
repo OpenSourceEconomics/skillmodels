@@ -153,7 +153,7 @@ def test_apply_neutral_defaults_fills_correction_categories() -> None:
     params = pd.DataFrame({"value": [np.nan] * len(index)}, index=index)
     free = params["value"].isna()
 
-    _apply_neutral_defaults(params, free, n_mixtures=1)
+    params = _apply_neutral_defaults(params, free, n_mixtures=1)
 
     assert not params["value"].isna().any()
     assert params.loc[("investment_eq", 2, "inv", "fac1"), "value"] == 0.0
@@ -183,7 +183,7 @@ def test_apply_neutral_defaults_seeds_higher_order_terms_small() -> None:
     params = pd.DataFrame({"value": [np.nan] * len(index)}, index=index)
     free = params["value"].isna()
 
-    _apply_neutral_defaults(params, free, n_mixtures=1)
+    params = _apply_neutral_defaults(params, free, n_mixtures=1)
 
     # Linear terms keep their category defaults ...
     assert params.loc[("transition", 0, "fac1", "fac1"), "value"] == 0.5
@@ -334,7 +334,7 @@ def test_explicit_strategy_argument_via_helper(
     # ProbabilityConstraint to sum to one after the strategy step;
     # apply the same projection here so the two paths can be compared.
     filled = project_to_probability_constraints(
-        params_template=filled, constraints=inputs_raw["constraints"]
+        params_template=filled, constraints=tuple(inputs_raw["constraints"])
     )
 
     inputs_spearman = get_maximization_inputs(

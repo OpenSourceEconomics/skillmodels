@@ -7,8 +7,6 @@ on individual ID -- never concatenated positionally -- and each column sourced f
 term's own `data_period`.
 """
 
-from collections.abc import Mapping, Sequence
-
 import numpy as np
 import pandas as pd
 
@@ -16,9 +14,9 @@ from skillmodels.af.step_layout import AFMeasurementTerm
 
 
 def build_step_measurement_array(
-    terms: Sequence[AFMeasurementTerm],
-    frames_by_period: Mapping[int, pd.DataFrame],
-) -> tuple[np.ndarray, np.ndarray, list[tuple[str, int]]]:
+    terms: tuple[AFMeasurementTerm, ...],
+    frames_by_period: frozendict[int, pd.DataFrame],
+) -> tuple[np.ndarray, np.ndarray, tuple[tuple[str, int], ...]]:
     """Assemble one ID-aligned measurement value array for a set of step terms.
 
     Each term's column is read from `frames_by_period[term.data_period]` at the term's
@@ -39,7 +37,7 @@ def build_step_measurement_array(
     """
     if not terms:
         ids_empty = np.array([], dtype=object)
-        return ids_empty, np.zeros((0, 0), dtype=np.float64), []
+        return ids_empty, np.zeros((0, 0), dtype=np.float64), ()
 
     needed_periods = {term.data_period for term in terms}
     common_ids: set | None = None
@@ -63,12 +61,12 @@ def build_step_measurement_array(
         if columns
         else np.zeros((len(ids), 0), dtype=np.float64)
     )
-    return ids, values, term_order
+    return ids, values, tuple(term_order)
 
 
 def build_block_loading_mask(
-    terms: Sequence[AFMeasurementTerm],
-    latent_factors: Sequence[str],
+    terms: tuple[AFMeasurementTerm, ...],
+    latent_factors: tuple[str, ...],
 ) -> np.ndarray:
     """Build the `(n_terms, n_latent_factors)` boolean loading mask for a block.
 

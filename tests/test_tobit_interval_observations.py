@@ -270,7 +270,7 @@ def test_from_dict_parses_interval_columns() -> None:
             },
         },
     }
-    model = ModelSpec.from_dict(spec)
+    model = ModelSpec.from_dict(frozendict(spec))
     assert model.measurement_model("c1") == TobitMeasurement(
         lower=None, upper=27.0, interval_columns=("c1_lo", "c1_hi")
     )
@@ -458,6 +458,38 @@ def test_split_dataset_gradient_equals_unsplit_gradient(interval_inputs) -> None
     )
 
 
+def test_scores_equal_finite_differences(interval_inputs) -> None:
+    """The standard errors use the scores, so check every entry of them."""
+    _, inputs, params = interval_inputs
+    step = 1e-5
+    numerical = [
+        inputs["loglikeobs"](_shifted(params, loc, step))
+        - inputs["loglikeobs"](_shifted(params, loc, -step))
+        for loc in params.index
+    ]
+    np.testing.assert_allclose(
+        inputs["scores"](params),
+        np.column_stack(numerical) / (2 * step),
+        rtol=1e-6,
+        atol=1e-6,
+    )
+
+
+def test_split_scores_sum_to_the_gradient(interval_inputs) -> None:
+    data, inputs, params = interval_inputs
+    split = get_maximization_inputs(
+        model_spec=_model(),
+        data=data,
+        chs_options=CHSEstimationOptions(start_params_strategy="none", split_dataset=3),
+    )
+    np.testing.assert_allclose(
+        split["scores"](params).sum(axis=0),
+        inputs["loglike_and_gradient"](params)[1],
+        rtol=1e-11,
+        atol=1e-11,
+    )
+
+
 def test_without_interval_observations_the_model_equals_the_plain_tobit() -> None:
     data = _data().assign(c1_lo=np.nan, c1_hi=np.nan)
     options = CHSEstimationOptions(start_params_strategy="none")
@@ -590,7 +622,7 @@ def test_endogenous_factor_periods_keep_the_interval_columns() -> None:
         labels=pm.labels,
         update_info=pm.update_info,
         anchoring_info=pm.anchoring,
-        measurement_models=model.measurement_models,
+        measurement_models=frozendict(model.measurement_models),
     )
     row = list(pm.update_info.index).index((2, "c1"))
     np.testing.assert_array_equal(

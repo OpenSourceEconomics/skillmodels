@@ -1,7 +1,6 @@
 """Tests for constraints."""
 
 import functools
-from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -24,6 +23,7 @@ from skillmodels.common.constraints import (
     _get_stage_constraints,
     _get_transition_constraints,
     add_bounds,
+    filter_within_step_constraints,
     get_constraints,
     get_probit_scale_constraints,
     project_start_to_linear_equalities,
@@ -68,9 +68,26 @@ def test_reconcile_start_to_equality_pools_pairwise_groups():
         selectors=[functools.partial(select_by_loc, loc=loc) for loc in locs]
     )
 
-    out = reconcile_start_to_equality(params, [constraint])
+    out = reconcile_start_to_equality(params, (constraint,))
 
     np.testing.assert_allclose(out["value"].to_numpy(), [2.0, 2.0, 2.0])
+
+
+@pytest.mark.parametrize("container", [tuple, list, pd.MultiIndex.from_tuples])
+def test_equality_constraint_applies_for_every_container_of_names(container) -> None:
+    keys = [("loadings", 0, f"y{i}", "fac1") for i in range(3)]
+    index = pd.MultiIndex.from_tuples(
+        keys, names=["category", "aug_period", "name1", "name2"]
+    )
+    params = pd.DataFrame({"value": [1.0, 2.0, 3.0]}, index=index)
+    constraint = om.EqualityConstraint(
+        selector=functools.partial(select_by_loc, loc=container(keys))
+    )
+
+    out = reconcile_start_to_equality(params, (constraint,))
+
+    assert filter_within_step_constraints((constraint,), index) == (constraint,)
+    np.testing.assert_allclose(out["value"], 2.0)
 
 
 def test_reconcile_start_to_equality_propagates_fixed_member_value():
@@ -95,7 +112,7 @@ def test_reconcile_start_to_equality_propagates_fixed_member_value():
     )
     fixed = FixedConstraintWithValue(loc=("loadings", 2, "m1", "fac1"), value=9.0)
 
-    out = reconcile_start_to_equality(params, [pairwise, fixed])
+    out = reconcile_start_to_equality(params, (pairwise, fixed))
 
     np.testing.assert_allclose(out["value"].to_numpy(), [9.0, 9.0, 9.0])
 
@@ -120,7 +137,7 @@ def test_reconcile_start_to_equality_raises_on_conflicting_fixed_members():
     ]
 
     with pytest.raises(ValueError, match="Conflicting"):
-        reconcile_start_to_equality(params, [pairwise, *fixed])
+        reconcile_start_to_equality(params, (pairwise, *fixed))
 
 
 def _corr_model_processed(
@@ -141,7 +158,7 @@ def _corr_model_processed(
     model = model._replace(observed_factors=("inv_z",))
     if transition_function is not None:
         model = model.with_transition_functions(
-            dict.fromkeys(MODEL2.factors, transition_function)
+            frozendict(dict.fromkeys(MODEL2.factors, transition_function))
         )
     return process_model(model)
 
@@ -431,7 +448,7 @@ def test_get_constraints_skips_custom_target_transition() -> None:
     from skillmodels.common.model_spec import CorrectionSpec  # noqa: PLC0415
     from skillmodels.test_data.model2 import MODEL2  # noqa: PLC0415
 
-    @register_params(params=["constant", "fac1", "fac2"])
+    @register_params(params=("constant", "fac1", "fac2"))
     def custom_prod(fac1, fac2, params):
         return params["constant"] + params["fac1"] * fac1 + params["fac2"] * fac2
 
@@ -535,7 +552,9 @@ def test_normalization_constraints() -> None:
         },
     ]
 
-    calculated = _get_normalization_constraints(norm, factors=("fac1", "fac2"))
+    calculated = _get_normalization_constraints(
+        frozendict(norm), factors=("fac1", "fac2")
+    )
     as_dicts = [_to_dict(c) for c in calculated]
     assert_list_equal_except_for_order(as_dicts, expected)
 
@@ -610,10 +629,10 @@ def test_constant_factor_constraints() -> None:
         stagemap=(0, 0, 0),
         stages=(0,),
         aug_periods=(0, 1, 2),
-        aug_periods_to_periods=MappingProxyType({0: 0, 1: 1, 2: 2}),
+        aug_periods_to_periods=frozendict({0: 0, 1: 1, 2: 2}),
         aug_stagemap=(0, 0, 0),
         aug_stages=(0,),
-        aug_stages_to_stages=MappingProxyType({0: 0}),
+        aug_stages_to_stages=frozendict({0: 0}),
         transition_names=("bla", "constant"),
     )
 
@@ -624,9 +643,9 @@ def test_constant_factor_constraints() -> None:
 
     no_endog = EndogenousFactorsInfo(
         has_endogenous_factors=False,
-        aug_periods_to_aug_period_meas_types=MappingProxyType({}),
-        aug_periods_from_period=lambda p: [p],
-        factor_info=MappingProxyType({}),
+        aug_periods_to_aug_period_meas_types=frozendict({}),
+        aug_periods_from_period=lambda p: (p,),
+        factor_info=frozendict({}),
     )
     calculated = _get_constant_factors_constraints(labels, no_endog)
     as_dicts = [_to_dict(c) for c in calculated]
@@ -658,10 +677,10 @@ def test_trans_coeff_constraints() -> None:
         stagemap=(0, 0, 0),
         stages=(0,),
         aug_periods=(0, 1, 2),
-        aug_periods_to_periods=MappingProxyType({0: 0, 1: 1, 2: 2}),
+        aug_periods_to_periods=frozendict({0: 0, 1: 1, 2: 2}),
         aug_stagemap=(0, 0, 0),
         aug_stages=(0,),
-        aug_stages_to_stages=MappingProxyType({0: 0}),
+        aug_stages_to_stages=frozendict({0: 0}),
         transition_names=("log_ces", "bla", "blubb"),
     )
 
@@ -685,9 +704,9 @@ def test_trans_coeff_constraints() -> None:
     ]
     no_endogenous = EndogenousFactorsInfo(
         has_endogenous_factors=False,
-        aug_periods_to_aug_period_meas_types=MappingProxyType({}),
-        aug_periods_from_period=lambda period: [period],
-        factor_info=MappingProxyType({}),
+        aug_periods_to_aug_period_meas_types=frozendict({}),
+        aug_periods_from_period=lambda period: (period,),
+        factor_info=frozendict({}),
     )
     calculated = _get_transition_constraints(labels, no_endogenous)
     as_dicts = [_to_dict(c) for c in calculated]
@@ -714,7 +733,7 @@ def base_anchoring_info():
     return Anchoring(
         anchoring=True,
         factors=("f1", "f2"),
-        outcomes=MappingProxyType({"f1": "outcome", "f2": "outcome"}),
+        outcomes=frozendict({"f1": "outcome", "f2": "outcome"}),
         free_controls=True,
         free_constant=True,
         free_loadings=True,
@@ -726,14 +745,14 @@ def test_anchoring_constraints_no_constraint_needed(
     anch_uinfo, base_anchoring_info
 ) -> None:
     calculated = _get_anchoring_constraints(anch_uinfo, (), base_anchoring_info, (0, 1))
-    assert calculated == []
+    assert calculated == ()
 
 
 def test_anchoring_constraints_for_constants(anch_uinfo) -> None:
     anchoring_info = Anchoring(
         anchoring=True,
         factors=("f1", "f2"),
-        outcomes=MappingProxyType({"f1": "outcome", "f2": "outcome"}),
+        outcomes=frozendict({"f1": "outcome", "f2": "outcome"}),
         free_controls=True,
         free_constant=False,
         free_loadings=True,
@@ -762,7 +781,7 @@ def test_anchoring_constraints_for_controls(anch_uinfo) -> None:
     anchoring_info = Anchoring(
         anchoring=True,
         factors=("f1", "f2"),
-        outcomes=MappingProxyType({"f1": "outcome", "f2": "outcome"}),
+        outcomes=frozendict({"f1": "outcome", "f2": "outcome"}),
         free_controls=False,
         free_constant=True,
         free_loadings=True,
@@ -800,7 +819,7 @@ def test_anchoring_constraints_for_loadings(anch_uinfo) -> None:
     anchoring_info = Anchoring(
         anchoring=True,
         factors=("f1", "f2"),
-        outcomes=MappingProxyType({"f1": "outcome", "f2": "outcome"}),
+        outcomes=frozendict({"f1": "outcome", "f2": "outcome"}),
         free_controls=True,
         free_constant=True,
         free_loadings=False,
@@ -920,7 +939,7 @@ def test_project_start_to_linear_equalities_fits_a_line() -> None:
     ]
     slope, intercept = np.polyfit(np.arange(5), values[:5], deg=1)
     expected = np.append(intercept + slope * np.arange(5), 7.0)
-    projected = project_start_to_linear_equalities(params, constraints)
+    projected = project_start_to_linear_equalities(params, tuple(constraints))
     np.testing.assert_allclose(projected["value"].to_numpy(), expected, atol=1e-12)
 
 
@@ -942,7 +961,7 @@ def test_probit_scale_constraints_fix_every_probit_meas_sd_to_one() -> None:
     )
     update_info = process_model(model).update_info
     constraints = get_probit_scale_constraints(
-        update_info=update_info, measurement_models=model.measurement_models
+        update_info=update_info, measurement_models=frozendict(model.measurement_models)
     )
     assert [(c.loc, c.value) for c in constraints] == [
         (("meas_sds", 0, "alive", "-"), 1.0),
@@ -971,7 +990,7 @@ def test_projection_of_start_values_keeps_fixed_parameters() -> None:
         FixedConstraintWithValue(loc=locs[0], value=0.9),
         _linear_constraint(lambda p: p["value"], weights=1.0, value=0.0),
     ]
-    projected = project_start_to_linear_equalities(params, constraints)
+    projected = project_start_to_linear_equalities(params, tuple(constraints))
     np.testing.assert_allclose(projected["value"], [0.9, -0.9])
 
 
@@ -987,7 +1006,7 @@ def test_projection_of_start_values_keeps_equality_groups(pairwise) -> None:
     linear = _linear_constraint(
         lambda p: p["value"].iloc[1:], weights=np.array([1.0, -1.0]), value=0.0
     )
-    projected = project_start_to_linear_equalities(params, [tie, linear])["value"]
+    projected = project_start_to_linear_equalities(params, (tie, linear))["value"]
     assert projected.iloc[0] == pytest.approx(projected.iloc[1])
     assert projected.iloc[1] == pytest.approx(projected.iloc[2])
 
@@ -1006,7 +1025,7 @@ def test_projection_of_start_values_accepts_the_selectors_of_optimagic(
 ) -> None:
     params, _ = _sds_of_alive([1.0, 2.0])
     constraint = _linear_constraint(selector, weights=1.0, value=5.0)
-    projected = project_start_to_linear_equalities(params, [constraint])
+    projected = project_start_to_linear_equalities(params, (constraint,))
     np.testing.assert_allclose(projected["value"], [2.0, 3.0])
 
 
@@ -1015,7 +1034,7 @@ def test_projection_of_start_values_accepts_a_single_parameter() -> None:
     constraint = _linear_constraint(
         lambda p: p.loc[locs[1], "value"], weights=2.0, value=6.0
     )
-    projected = project_start_to_linear_equalities(params, [constraint])
+    projected = project_start_to_linear_equalities(params, (constraint,))
     np.testing.assert_allclose(projected["value"], [1.0, 3.0])
 
 
@@ -1023,7 +1042,7 @@ def test_projection_of_start_values_refuses_to_leave_the_bounds() -> None:
     params, _ = _sds_of_alive([0.1, 2.1], lower=0.001)
     constraint = _linear_constraint(lambda p: p["value"], weights=1.0, value=1.0)
     with pytest.raises(ValueError, match="violate the bounds"):
-        project_start_to_linear_equalities(params, [constraint])
+        project_start_to_linear_equalities(params, (constraint,))
 
 
 def test_projection_of_start_values_refuses_contradictions() -> None:
@@ -1033,4 +1052,4 @@ def test_projection_of_start_values_refuses_contradictions() -> None:
         _linear_constraint(lambda p: p["value"], weights=1.0, value=1.0),
     ]
     with pytest.raises(ValueError, match="No start point"):
-        project_start_to_linear_equalities(params, constraints)
+        project_start_to_linear_equalities(params, tuple(constraints))

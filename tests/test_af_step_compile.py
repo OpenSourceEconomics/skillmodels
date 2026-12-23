@@ -71,7 +71,7 @@ def test_historical_params_reaches_period0_static_factor() -> None:
             ("loadings", 0, "inv_a", "investment", 0.7),
         ]
     )
-    hist = HistoricalParams.from_param_frames([initial, step01])
+    hist = HistoricalParams.from_param_frames((initial, step01))
     # MC_0 is reachable from the cumulative registry...
     assert hist.value("loadings", 0, "mc_1", "MC") == 1.3
     # ...but NOT from the immediately-previous step result alone (the AF1 defect).
@@ -82,7 +82,7 @@ def test_historical_params_rejects_duplicate_index() -> None:
     initial = _params_df([("loadings", 0, "sk_a", "skills", 1.0)])
     dup = _params_df([("loadings", 0, "sk_a", "skills", 2.0)])
     try:
-        HistoricalParams.from_param_frames([initial, dup])
+        HistoricalParams.from_param_frames((initial, dup))
     except ValueError:
         return
     msg = "Expected duplicate-index ValueError"

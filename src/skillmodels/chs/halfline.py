@@ -36,7 +36,6 @@ posterior covariance. No step divides by `d`, takes `sqrt(d)`, or divides by
 is certain or the loadings are zero.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 import jax
@@ -45,6 +44,7 @@ import numpy as np
 import pandas as pd
 from jax import Array
 
+from skillmodels._typing import ReadOnlyArray, read_only
 from skillmodels.chs.kalman_filters import (
     array_qr_jax,
     reset_negligible_mixture_components,
@@ -88,15 +88,15 @@ class LimitedUpdates:
     Entries that no event reads are 0. Unused trailing columns are 0.
     """
 
-    is_limited: np.ndarray
+    is_limited: ReadOnlyArray
     """Boolean array of length n_updates; True for probit, Tobit and ordered-probit
     updates."""
-    codes_from_values: np.ndarray
+    codes_from_values: ReadOnlyArray
     """Boolean array of length n_updates; True if the observed value is the code
     (probit and ordered probit). The latent error SD of these updates is 1."""
-    base_table: np.ndarray
+    base_table: ReadOnlyArray
     """Array of shape (n_updates, n_columns) with the fixed entries of each table."""
-    cut_positions: np.ndarray
+    cut_positions: ReadOnlyArray
     """Integer array like `base_table` with the position of each cutpoint in the
     parameter vector, -1 for fixed entries."""
     has_intervals: bool
@@ -106,7 +106,7 @@ class LimitedUpdates:
 
 def get_limited_updates(
     update_info: pd.DataFrame,
-    measurement_models: Mapping[str, MeasurementModel],
+    measurement_models: frozendict[str, MeasurementModel],
     params_index: pd.MultiIndex | None = None,
 ) -> LimitedUpdates | None:
     """Resolve the measurement family of every update row, in update order.
@@ -150,10 +150,12 @@ def get_limited_updates(
                     ("cutpoints", aug_period, var, f"cutpoint_{k}")
                 ]
     return LimitedUpdates(
-        is_limited=is_limited,
-        codes_from_values=(families == int(MeasurementFamily.PROBIT)) | is_ordered,
-        base_table=base_table,
-        cut_positions=cut_positions,
+        is_limited=read_only(is_limited),
+        codes_from_values=read_only(
+            (families == int(MeasurementFamily.PROBIT)) | is_ordered
+        ),
+        base_table=read_only(base_table),
+        cut_positions=read_only(cut_positions),
         has_intervals=has_tobit_intervals
         or bool(np.any(is_ordered & (np.array(n_categories) > 2))),
     )
@@ -203,8 +205,8 @@ def get_event_thresholds(
 
 
 def limited_update_from_loop_kwargs(
-    kwargs: Mapping[str, Array], *, has_intervals: bool
-) -> tuple[Array, Array, Array, Array, dict[str, Array]]:
+    kwargs: frozendict[str, Array], *, has_intervals: bool
+) -> tuple[Array, Array, Array, Array, frozendict[str, Array]]:
     """Run `kalman_update_limited` on the update arguments of one scan iteration.
 
     `kwargs` holds the Gaussian update arguments plus the `LIMITED_LOOP_KEYS`
@@ -242,7 +244,7 @@ def kalman_update_limited(
     log_mixture_weights: Array,
     *,
     has_intervals: bool = False,
-) -> tuple[Array, Array, Array, Array, dict[str, Array]]:
+) -> tuple[Array, Array, Array, Array, frozendict[str, Array]]:
     """Condition each person's Gaussian mixture on one limited measurement.
 
     Args:
@@ -368,7 +370,7 @@ def kalman_update_limited(
         new_upper_chols,
         new_log_mixture_weights,
         new_loglikes,
-        debug_info,
+        frozendict(debug_info),
     )
 
 

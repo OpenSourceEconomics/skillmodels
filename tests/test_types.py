@@ -3,7 +3,8 @@
 import pickle
 from types import MappingProxyType
 
-from skillmodels.common.types import FactorInfo, _make_immutable
+from skillmodels._input_validation import _make_immutable
+from skillmodels.common.types import FactorInfo
 
 
 def test_make_immutable_list_to_tuple() -> None:
@@ -15,9 +16,10 @@ def test_make_immutable_set_to_frozenset() -> None:
 
 
 def test_mapping_proxy_pickle_roundtrip() -> None:
-    mp = MappingProxyType({"a": 1, "b": [2, 3]})
-    result = pickle.loads(pickle.dumps(mp))  # noqa: S301
-    assert dict(result) == {"a": 1, "b": (2, 3)}
+    proxy = MappingProxyType({"a": 1, "b": MappingProxyType({"c": 2})})
+    result = pickle.loads(pickle.dumps(proxy))  # noqa: S301
+    assert result == proxy
+    assert type(result["b"]) is MappingProxyType
 
 
 def test_factor_info_from_flags_all_false() -> None:

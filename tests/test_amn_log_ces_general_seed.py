@@ -22,7 +22,7 @@ from skillmodels.common.transition_functions import log_ces_general
 
 def test_log_ces_general_seed_is_finite() -> None:
     names = ("skills", "investment", "sigma_skills", "sigma_investment", "tfp")
-    theta0 = _seed_generic_nls_theta0(names, {}, n_unknowns=len(names))
+    theta0 = _seed_generic_nls_theta0(names, frozendict({}), n_unknowns=len(names))
     # gammas strictly positive (so log(gamma) is finite).
     assert theta0[0] > 0.0
     assert theta0[1] > 0.0

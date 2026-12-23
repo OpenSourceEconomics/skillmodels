@@ -19,12 +19,13 @@ back to neutral defaults — these affect convergence speed only,
 not identification.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Sequence
 
 import numpy as np
 import optimagic as om
 import pandas as pd
 
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.amn.moments import (
     SpearmanResult,
     seed_beta_from_ols,
@@ -36,6 +37,7 @@ from skillmodels.common.process_model import process_model
 from skillmodels.common.types import Normalizations, ProcessedModel
 
 
+@entry_point(ESTIMATION_CONF)
 def get_spearman_start_params(
     model_spec: ModelSpec,
     data: pd.DataFrame,
@@ -95,8 +97,8 @@ def get_spearman_start_params(
     # untouched; bound-equality alone would misclassify fixed entries.
     free = out["value"].isna()
 
-    _apply_neutral_defaults(out, free, n_mixtures=n_mixtures)
-    _seed_initial_states_by_clustering(
+    out = _apply_neutral_defaults(out, free, n_mixtures=n_mixtures)
+    out = _seed_initial_states_by_clustering(
         out,
         free,
         measurements=measurements,
@@ -122,7 +124,7 @@ def get_spearman_start_params(
             if len(factor_meas) < 2:
                 continue
             cols = [period_meas_index[m] for m in factor_meas]
-            sub = measurements[cols, :].T  # (n_obs, n_meas)
+            sub = measurements[list(cols), :].T  # (n_obs, n_meas)
             anchor_local, anchor_loading = _pick_anchor(
                 factor_meas=factor_meas, factor=factor, loading_norms=loading_norms
             )
@@ -132,7 +134,7 @@ def get_spearman_start_params(
             if not result.valid:
                 continue
             spearman_per_period[(aug_period, factor)] = result
-            _override_loadings_meas_sds(
+            out = _override_loadings_meas_sds(
                 out,
                 free,
                 aug_period=aug_period,
@@ -141,36 +143,34 @@ def get_spearman_start_params(
                 result=result,
             )
 
-    _override_initial_cholcovs(
+    out = _override_initial_cholcovs(
         out,
         free,
-        spearman_per_period=spearman_per_period,
+        spearman_per_period=frozendict(spearman_per_period),
         latent_factors=latent_factors,
         n_mixtures=n_mixtures,
     )
 
-    _override_transition_via_ols(
+    out = _override_transition_via_ols(
         out,
         free,
         processed_model=processed_model,
         measurements=measurements,
-        spearman_per_period=spearman_per_period,
+        spearman_per_period=frozendict(spearman_per_period),
         observed_factors=np.asarray(processed_data["observed_factors"]),
     )
 
-    _pool_within_stage_equality(
+    return _pool_within_stage_equality(
         out,
         free=free,
         processed_model=processed_model,
     )
 
-    return out
-
 
 def _amn_values_on_chs_index(
     amn_params: pd.DataFrame,
     chs_index: pd.Index,
-    aug_periods_to_periods: Mapping[int, int],
+    aug_periods_to_periods: frozendict[int, int],
 ) -> pd.Series:
     """Map AMN estimates onto the CHS template index, fixing the coordinate gap.
 
@@ -254,13 +254,13 @@ def get_amn_start_params(
     free = ~pre_pinned
     fill = free & seeded.notna()
     out.loc[fill, "value"] = seeded.loc[fill]
-    _pool_within_stage_equality(out, free=free, processed_model=processed_model)
-    return out
+    return _pool_within_stage_equality(out, free=free, processed_model=processed_model)
 
 
+@entry_point(ESTIMATION_CONF)
 def pool_equality_groups(  # noqa: C901
     params: pd.DataFrame,
-    constraints: list[om.constraints.Constraint],
+    constraints: Sequence[om.constraints.Constraint],
     *,
     keep_pinned_values: pd.Series | None = None,
 ) -> pd.DataFrame:
@@ -362,8 +362,8 @@ def _period0_anchor_columns(
     update_info: pd.DataFrame,
     *,
     latent_factors: tuple[str, ...],
-    loading_norms: dict[tuple[str, str], float],
-) -> dict[str, int]:
+    loading_norms: frozendict[tuple[str, str], float],
+) -> frozendict[str, int]:
     """Return `{factor: measurement column}` for each period-0 anchor measurement."""
     period_meas_index = _measurement_row_index(update_info, 0)
     anchor_cols: dict[str, int] = {}
@@ -377,7 +377,7 @@ def _period0_anchor_columns(
             factor_meas=factor_meas, factor=factor, loading_norms=loading_norms
         )
         anchor_cols[factor] = period_meas_index[factor_meas[anchor_local]]
-    return anchor_cols
+    return frozendict(anchor_cols)
 
 
 def _seed_initial_states_by_clustering(
@@ -388,8 +388,8 @@ def _seed_initial_states_by_clustering(
     update_info: pd.DataFrame,
     latent_factors: tuple[str, ...],
     n_mixtures: int,
-    loading_norms: dict[tuple[str, str], float],
-) -> None:
+    loading_norms: frozendict[tuple[str, str], float],
+) -> pd.DataFrame:
     """Seed the initial-mixture component means by clustering period-0 anchors.
 
     For each latent factor with a period-0 anchor (unit-loading) measurement,
@@ -401,25 +401,26 @@ def _seed_initial_states_by_clustering(
     collapsed one-Gaussian solution. Cross/diagonal covariances are left to the
     Spearman / neutral seeds.
     """
+    params = params.copy()
     if n_mixtures < 2:
-        return
+        return params
     if 0 not in set(update_info.index.get_level_values("aug_period")):
-        return
+        return params
     anchor_cols = _period0_anchor_columns(
         update_info, latent_factors=latent_factors, loading_norms=loading_norms
     )
     if not anchor_cols:
-        return
+        return params
 
     features = measurements[list(anchor_cols.values()), :].T  # (n_obs, n_anchors)
     keep = ~np.isnan(features).any(axis=1)
     features = features[keep]
     if features.shape[0] < n_mixtures:
-        return
+        return params
     labels = _kmeans_labels(features, n_mixtures)
     present = [k for k in range(n_mixtures) if np.any(labels == k)]
     if len(present) < n_mixtures:
-        return  # degenerate clustering; keep the neutral seed
+        return params  # degenerate clustering; keep the neutral seed
     # Order components by the first anchor factor's cluster mean (ascending), to
     # satisfy the increasing-first-factor-mean identification constraint.
     order = sorted(present, key=lambda k: float(features[labels == k, 0].mean()))
@@ -432,6 +433,7 @@ def _seed_initial_states_by_clustering(
         w_loc = ("mixture_weights", 0, f"mixture_{comp}", "-")
         if w_loc in params.index and bool(free.loc[w_loc]):
             params.loc[w_loc, "value"] = float(rows.mean())
+    return params
 
 
 def _apply_neutral_defaults(
@@ -439,7 +441,8 @@ def _apply_neutral_defaults(
     free: pd.Series,
     *,
     n_mixtures: int,
-) -> None:
+) -> pd.DataFrame:
+    params = params.copy()
     cat = params.index.get_level_values("category")
     params.loc[free & (cat == "controls"), "value"] = 0.0
     params.loc[free & (cat == "loadings"), "value"] = 1.0
@@ -466,6 +469,7 @@ def _apply_neutral_defaults(
     )
     diag_mask = free & (cat == "initial_cholcovs") & diag_values
     params.loc[diag_mask, "value"] = 1.0
+    return params
 
 
 def _is_cholcov_diag(idx: tuple) -> bool:
@@ -480,12 +484,12 @@ def _is_cholcov_diag(idx: tuple) -> bool:
 
 def _measurement_row_index(
     update_info: pd.DataFrame, aug_period: int
-) -> dict[str, int]:
+) -> frozendict[str, int]:
     out: dict[str, int] = {}
     for flat_idx, (a_period, meas) in enumerate(update_info.index):
         if a_period == aug_period:
             out[meas] = flat_idx
-    return out
+    return frozendict(out)
 
 
 def _single_factor_measurements(
@@ -493,7 +497,7 @@ def _single_factor_measurements(
     *,
     aug_period: int,
     factor: str,
-    all_factors: Iterable[str],
+    all_factors: tuple[str, ...],
 ) -> tuple[str, ...]:
     """Return measurements at `aug_period` that load only on `factor`."""
     period_rows = update_info.xs(aug_period, level="aug_period")
@@ -505,8 +509,8 @@ def _single_factor_measurements(
 
 
 def _collect_loading_norms(
-    normalizations: Mapping[str, Normalizations],
-) -> dict[tuple[str, str], float]:
+    normalizations: frozendict[str, Normalizations],
+) -> frozendict[tuple[str, str], float]:
     """Flatten per-factor loading normalizations into a (meas, factor) → value dict."""
     out: dict[tuple[str, str], float] = {}
     for factor, norms in normalizations.items():
@@ -514,14 +518,14 @@ def _collect_loading_norms(
         for period_norms in loadings_per_period:
             for meas, value in period_norms.items():
                 out[(meas, factor)] = float(value)
-    return out
+    return frozendict(out)
 
 
 def _pick_anchor(
     *,
     factor_meas: tuple[str, ...],
     factor: str,
-    loading_norms: dict[tuple[str, str], float],
+    loading_norms: frozendict[tuple[str, str], float],
 ) -> tuple[int, float]:
     for local_idx, meas in enumerate(factor_meas):
         if (meas, factor) in loading_norms:
@@ -537,7 +541,8 @@ def _override_loadings_meas_sds(
     factor: str,
     factor_meas: tuple[str, ...],
     result: SpearmanResult,
-) -> None:
+) -> pd.DataFrame:
+    params = params.copy()
     for local_idx, meas in enumerate(factor_meas):
         loc_load = ("loadings", aug_period, meas, factor)
         if loc_load in params.index and free.loc[loc_load]:
@@ -545,16 +550,18 @@ def _override_loadings_meas_sds(
         loc_sd = ("meas_sds", aug_period, meas, "-")
         if loc_sd in params.index and free.loc[loc_sd]:
             params.loc[loc_sd, "value"] = float(result.meas_sds[local_idx])
+    return params
 
 
 def _override_initial_cholcovs(
     params: pd.DataFrame,
     free: pd.Series,
     *,
-    spearman_per_period: dict[tuple[int, str], SpearmanResult],
+    spearman_per_period: frozendict[tuple[int, str], SpearmanResult],
     latent_factors: tuple[str, ...],
     n_mixtures: int,
-) -> None:
+) -> pd.DataFrame:
+    params = params.copy()
     for factor in latent_factors:
         result = spearman_per_period.get((0, factor))
         if result is None:
@@ -569,6 +576,7 @@ def _override_initial_cholcovs(
             )
             if loc in params.index and free.loc[loc]:
                 params.loc[loc, "value"] = sd_factor
+    return params
 
 
 def _pool_within_stage_equality(  # noqa: C901, PLR0912
@@ -576,7 +584,7 @@ def _pool_within_stage_equality(  # noqa: C901, PLR0912
     *,
     free: pd.Series,
     processed_model: ProcessedModel,
-) -> None:
+) -> pd.DataFrame:
     """Pool `transition` and `shock_sds` seeds within each stage.
 
     The `_get_stage_constraints` machinery imposes pairwise equality
@@ -588,6 +596,7 @@ def _pool_within_stage_equality(  # noqa: C901, PLR0912
     the equality group is pinned, the whole group uses that pinned
     value; otherwise the group is averaged.
     """
+    params = params.copy()
     stagemap = processed_model.labels.aug_stagemap
     stages: dict[int, list[int]] = {}
     for aug_period, stage in enumerate(stagemap):
@@ -633,11 +642,12 @@ def _pool_within_stage_equality(  # noqa: C901, PLR0912
                 for loc in full_locs:
                     if free.loc[loc]:
                         params.loc[loc, "value"] = target
+    return params
 
 
 def _bartlett_score(
     measurements: np.ndarray,
-    cols: list[int],
+    cols: tuple[int, ...],
     loadings: np.ndarray,
     meas_sds: np.ndarray,
 ) -> np.ndarray:
@@ -648,7 +658,7 @@ def _bartlett_score(
     with :math:`w_k = \lambda_k / \sigma_k^2`, over rows where all
     `cols` are finite. Rows with any NaN get NaN proxy.
     """
-    sub = measurements[cols, :].T  # (n_obs, n_meas)
+    sub = measurements[list(cols), :].T  # (n_obs, n_meas)
     weights = loadings / np.maximum(meas_sds**2, 1e-12)
     denom = float(np.sum(weights * loadings))
     if denom < 1e-9:
@@ -665,9 +675,9 @@ def _override_transition_via_ols(  # noqa: C901, PLR0912, PLR0915
     *,
     processed_model: ProcessedModel,
     measurements: np.ndarray,
-    spearman_per_period: dict[tuple[int, str], SpearmanResult],
+    spearman_per_period: frozendict[tuple[int, str], SpearmanResult],
     observed_factors: np.ndarray,
-) -> None:
+) -> pd.DataFrame:
     """Seed transition coefficients + shock_sds via OLS on Bartlett scores.
 
     For each transition equation that maps state factors at one
@@ -681,6 +691,7 @@ def _override_transition_via_ols(  # noqa: C901, PLR0912, PLR0915
     functions. Other transition functions keep the constant-default
     seeds set in `_apply_neutral_defaults`.
     """
+    params = params.copy()
     update_info = processed_model.update_info
     update_info_periods = list(update_info.index.get_level_values("aug_period"))
     aug_periods = processed_model.labels.aug_periods
@@ -700,7 +711,7 @@ def _override_transition_via_ols(  # noqa: C901, PLR0912, PLR0915
         cols = [period_meas_index[m] for m in factor_meas]
         proxy = _bartlett_score(
             measurements,
-            cols,
+            tuple(cols),
             result.loadings,
             result.meas_sds,
         )
@@ -749,7 +760,7 @@ def _override_transition_via_ols(  # noqa: C901, PLR0912, PLR0915
                 func_name=func_name,
                 param_names=param_names,
                 latent_factors=latent_factors,
-                source_factor_proxies=source_factor_proxies,
+                source_factor_proxies=frozendict(source_factor_proxies),
                 observed_factor_names=observed_factor_names,
                 observed_factor_data=obs_at_src,
             )
@@ -785,6 +796,7 @@ def _override_transition_via_ols(  # noqa: C901, PLR0912, PLR0915
             loc_sd = ("shock_sds", src_aug, factor, "-")
             if loc_sd in params.index and free.loc[loc_sd]:
                 params.loc[loc_sd, "value"] = shock_sd
+    return params
 
 
 def _aug_to_calendar_idx(
@@ -813,10 +825,10 @@ def _build_design_for_transition(  # noqa: C901
     func_name: str,  # noqa: ARG001
     param_names: tuple[str, ...],
     latent_factors: tuple[str, ...],  # noqa: ARG001
-    source_factor_proxies: dict[str, np.ndarray],
+    source_factor_proxies: frozendict[str, np.ndarray],
     observed_factor_names: tuple[str, ...],
     observed_factor_data: np.ndarray,
-) -> tuple[np.ndarray | None, dict[str, int]]:
+) -> tuple[np.ndarray | None, frozendict[str, int]]:
     """Build the OLS design matrix matching `param_names`.
 
     Returns `(design, regressor_to_col)` where `regressor_to_col` maps
@@ -861,6 +873,6 @@ def _build_design_for_transition(  # noqa: C901
                 regressor_to_col[regressor] = len(columns) - 1
 
     if not columns:
-        return None, {}
+        return None, frozendict({})
     design = np.column_stack(columns)
-    return design, regressor_to_col
+    return design, frozendict(regressor_to_col)

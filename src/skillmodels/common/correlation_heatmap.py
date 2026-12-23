@@ -1,25 +1,30 @@
 """Functions for creating correlation heatmap visualizations."""
 
-from typing import Any
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
-from beartype import beartype
 from numpy.typing import NDArray
 from plotly import graph_objects as go
 
-from skillmodels._beartype_conf import DIAGNOSTICS_CONF
+from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
+from skillmodels._typing import (
+    KeywordArguments,
+    LooseKeywordArguments,
+    Names,
+    as_names,
+)
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_data import pre_process_data
 from skillmodels.common.process_model import process_model
-from skillmodels.common.types import ProcessedModel
+from skillmodels.common.types import Labels, ProcessedModel
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def plot_correlation_heatmap(
     corr: pd.DataFrame,
-    heatmap_kwargs: dict[str, Any] | None = None,
-    layout_kwargs: dict[str, Any] | None = None,
+    heatmap_kwargs: LooseKeywordArguments | None = None,
+    layout_kwargs: LooseKeywordArguments | None = None,
     rounding: int = 2,
     zmax: float | None = None,
     zmin: float | None = None,
@@ -33,9 +38,9 @@ def plot_correlation_heatmap(
     annotate: bool = True,
     annotation_fontsize: int = 13,
     annotation_text_color: str = "black",
-    annotation_text_angle: float = 0,
+    annotation_text_angle: float = 0.0,
     axes_tick_fontsize: tuple[int, int] = (12, 12),
-    axes_tick_label_angle: tuple[float, float] = (90, 0),
+    axes_tick_label_angle: tuple[float, float] = (90.0, 0.0),
     axes_tick_label_color: tuple[str, str] = ("black", "black"),
 ) -> go.Figure:
     """Plot correlation heatmaps for factor measurements.
@@ -106,7 +111,7 @@ def plot_correlation_heatmap(
     )
     heatmap_kwargs = _get_heatmap_kwargs(
         corr=corr,
-        heatmap_kwargs=heatmap_kwargs,
+        heatmap_kwargs=frozendict(heatmap_kwargs or {}),
         colorscale=colorscale,
         show_color_bar=show_color_bar,
         zmax=zmax,
@@ -115,7 +120,7 @@ def plot_correlation_heatmap(
     )
     layout_kwargs = _get_layout_kwargs(
         corr=corr,
-        layout_kwargs=layout_kwargs,
+        layout_kwargs=frozendict(layout_kwargs or {}),
         annotate=annotate,
         annotation_fontsize=annotation_fontsize,
         annotation_text_color=annotation_text_color,
@@ -135,12 +140,12 @@ def plot_correlation_heatmap(
     return fig
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def get_measurements_corr(
     data: pd.DataFrame,
     model_spec: ModelSpec,
-    factors: list[str] | tuple[str, ...] | str | None,
-    periods: float | list[int] | None,
+    factors: Names | str | None,
+    periods: int | Sequence[int] | None,
 ) -> pd.DataFrame:
     """Get data frame with measurement correlations.
 
@@ -163,10 +168,14 @@ def get_measurements_corr(
     """
     data = data.copy(deep=True)
     processed_model = process_model(model_spec)
-    periods = _process_periods(periods=periods, model=processed_model)
+    periods = _process_periods(
+        periods=tuple(periods) if isinstance(periods, Sequence) else periods,
+        model=processed_model,
+    )
     processed_data = pre_process_data(df=data, periods=periods)
     latent_factors, observed_factors = _process_factors(
-        model=processed_model, factors=factors
+        labels=processed_model.labels,
+        factors=None if factors is None else as_names(factors),
     )
     update_info_by_period = _get_update_info_for_periods(processed_model)
     df = _get_measurement_data(
@@ -179,12 +188,12 @@ def get_measurements_corr(
     return df.corr()
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def get_quasi_scores_corr(
     data: pd.DataFrame,
     model_spec: ModelSpec,
-    factors: list[str] | tuple[str, ...] | str | None,
-    periods: float | list[int] | None,
+    factors: Names | str | None,
+    periods: int | Sequence[int] | None,
 ) -> pd.DataFrame:
     """Get data frame with correlations of factor scores.
 
@@ -210,10 +219,14 @@ def get_quasi_scores_corr(
     """
     data = data.copy(deep=True)
     processed_model = process_model(model_spec)
-    periods = _process_periods(periods=periods, model=processed_model)
+    periods = _process_periods(
+        periods=tuple(periods) if isinstance(periods, Sequence) else periods,
+        model=processed_model,
+    )
     processed_data = pre_process_data(df=data, periods=periods)
     latent_factors, observed_factors = _process_factors(
-        model=processed_model, factors=factors
+        labels=processed_model.labels,
+        factors=None if factors is None else as_names(factors),
     )
     update_info = _get_update_info_for_periods(processed_model)
     df = _get_quasi_factor_scores_data(
@@ -226,13 +239,13 @@ def get_quasi_scores_corr(
     return df.corr()
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def get_scores_corr(
     data: pd.DataFrame,
     params: pd.DataFrame,
     model_spec: ModelSpec,
-    factors: list[str] | tuple[str, ...] | str | None,
-    periods: float | list[int] | None,
+    factors: Names | str | None,
+    periods: int | Sequence[int] | None,
 ) -> pd.DataFrame:
     """Get data frame with correlations of factor scores.
 
@@ -257,10 +270,14 @@ def get_scores_corr(
     """
     data = data.copy(deep=True)
     processed_model = process_model(model_spec)
-    periods = _process_periods(periods=periods, model=processed_model)
+    periods = _process_periods(
+        periods=tuple(periods) if isinstance(periods, Sequence) else periods,
+        model=processed_model,
+    )
     processed_data = pre_process_data(df=data, periods=periods)
     latent_factors, observed_factors = _process_factors(
-        model=processed_model, factors=factors
+        labels=processed_model.labels,
+        factors=None if factors is None else as_names(factors),
     )
     params = params.loc[["controls", "loadings"]]
     df = _get_factor_scores_data(
@@ -335,9 +352,9 @@ def _get_update_info_for_periods(model: ProcessedModel) -> pd.DataFrame:
 def _get_measurement_data(
     data: pd.DataFrame,
     update_info_by_period: pd.DataFrame,
-    periods: list[int],
-    latent_factors: list[str] | tuple[str, ...],
-    observed_factors: list[str] | tuple[str, ...],
+    periods: tuple[int, ...],
+    latent_factors: tuple[str, ...],
+    observed_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     """Get data frame with factor measurements in each period, in wide format.
 
@@ -383,8 +400,8 @@ def _get_measurement_data_for_single_period(
     data: pd.DataFrame,
     update_info_by_period: pd.DataFrame,
     period: int,
-    latent_factors: list[str] | tuple[str, ...],
-    observed_factors: list[str] | tuple[str, ...],
+    latent_factors: tuple[str, ...],
+    observed_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     """Extract measurements of factors for the given period.
 
@@ -419,9 +436,9 @@ def _get_measurement_data_for_single_period(
 def _get_measurement_data_for_multiple_periods(
     data: pd.DataFrame,
     update_info_by_period: pd.DataFrame,
-    periods: list[int],
-    latent_factors: list[str] | tuple[str, ...],
-    observed_factors: list[str] | tuple[str, ...],
+    periods: tuple[int, ...],
+    latent_factors: tuple[str, ...],
+    observed_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     """Extract measurements for factors for given periods.
 
@@ -459,9 +476,9 @@ def _get_measurement_data_for_multiple_periods(
 def _get_quasi_factor_scores_data(
     data: pd.DataFrame,
     update_info_by_period: pd.DataFrame,
-    periods: list[int],
-    latent_factors: list[str] | tuple[str, ...],
-    observed_factors: list[str] | tuple[str, ...],
+    periods: tuple[int, ...],
+    latent_factors: tuple[str, ...],
+    observed_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     """Get data frame with summary information on factor measurements in each period.
 
@@ -510,8 +527,8 @@ def _get_quasi_factor_scores_data_for_single_period(
     data: pd.DataFrame,
     update_info_by_period: pd.DataFrame,
     period: int,
-    latent_factors: list[str] | tuple[str, ...],
-    observed_factors: list[str] | tuple[str, ...],
+    latent_factors: tuple[str, ...],
+    observed_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     """Get frame with summary scores on factor measurements in a given period.
 
@@ -551,9 +568,9 @@ def _get_quasi_factor_scores_data_for_single_period(
 def _get_quasi_factor_scores_data_for_multiple_periods(
     data: pd.DataFrame,
     update_info_by_period: pd.DataFrame,
-    periods: list[int],
-    latent_factors: list[str] | tuple[str, ...],
-    observed_factors: list[str] | tuple[str, ...],
+    periods: tuple[int, ...],
+    latent_factors: tuple[str, ...],
+    observed_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     """Get frame with summary scores of factor measurements in a given period.
 
@@ -592,9 +609,9 @@ def _get_factor_scores_data(
     data: pd.DataFrame,
     params: pd.DataFrame,
     model: ProcessedModel,
-    periods: list[int],
-    latent_factors: list[str] | tuple[str, ...],
-    observed_factors: list[str] | tuple[str, ...],
+    periods: tuple[int, ...],
+    latent_factors: tuple[str, ...],
+    observed_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     """Get data frame with factor scores in each period.
 
@@ -646,8 +663,8 @@ def _get_factor_scores_data_for_single_period(
     params: pd.DataFrame,
     model: ProcessedModel,
     period: int,
-    latent_factors: list[str] | tuple[str, ...],
-    observed_factors: list[str] | tuple[str, ...],
+    latent_factors: tuple[str, ...],
+    observed_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     """Get frame with factor scores in a given period.
 
@@ -699,8 +716,8 @@ def _get_factor_scores_data_for_single_model_period(
     update_info: pd.DataFrame,
     aug_period: int,
     period: int,
-    latent_factors: list[str] | tuple[str, ...],
-    observed_factors: list[str] | tuple[str, ...],
+    latent_factors: tuple[str, ...],
+    observed_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     """Get frame with factor scores in a given model period.
 
@@ -755,9 +772,9 @@ def _get_factor_scores_data_for_multiple_periods(
     data: pd.DataFrame,
     params: pd.DataFrame,
     model: ProcessedModel,
-    periods: list[int],
-    latent_factors: list[str] | tuple[str, ...],
-    observed_factors: list[str] | tuple[str, ...],
+    periods: tuple[int, ...],
+    latent_factors: tuple[str, ...],
+    observed_factors: tuple[str, ...],
 ) -> pd.DataFrame:
     """Get frame with factor scores in a given period.
 
@@ -794,50 +811,36 @@ def _get_factor_scores_data_for_multiple_periods(
 
 
 def _process_factors(
-    model: Any,  # noqa: ANN401
-    factors: list[str] | tuple[str, ...] | str | None,
+    labels: Labels,
+    factors: tuple[str, ...] | None,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Process factors to get a tuple of tuples.
-
-    `model` is annotated `Any` because tests pass minimal duck-typed
-    namespaces that only expose `.labels.latent_factors` /
-    `.labels.observed_factors`. Production callers pass a `ProcessedModel`.
-    """
+    """Split `factors` into latent and observed ones; `None` stands for all factors."""
     if not factors:
-        latent_factors = model.labels.latent_factors
-        observed_factors = model.labels.observed_factors
-    elif isinstance(factors, str):
-        if factors in model.labels.latent_factors:
-            latent_factors = (factors,)
-            observed_factors = ()
-        elif factors in model.labels.observed_factors:
-            observed_factors = (factors,)
-            latent_factors = ()
+        latent_factors = labels.latent_factors
+        observed_factors = labels.observed_factors
     else:
-        latent_factors = tuple(
-            fac for fac in factors if fac in model.labels.latent_factors
-        )
+        latent_factors = tuple(fac for fac in factors if fac in labels.latent_factors)
         observed_factors = tuple(
-            fac for fac in factors if fac in model.labels.observed_factors
+            fac for fac in factors if fac in labels.observed_factors
         )
     return latent_factors, observed_factors
 
 
 def _process_periods(
-    periods: float | list[int] | None,
+    periods: int | tuple[int, ...] | None,
     model: ProcessedModel,
-) -> list[int]:
+) -> tuple[int, ...]:
     """Process periods to get a list."""
     if periods is None:
-        return list(range(model.dimensions.n_periods))
+        return tuple(range(model.dimensions.n_periods))
     if isinstance(periods, int | float):
-        return [int(periods)]
-    return periods
+        return (int(periods),)
+    return tuple(periods)
 
 
 def _get_layout_kwargs(
     corr: pd.DataFrame,
-    layout_kwargs: dict[str, Any] | None,
+    layout_kwargs: KeywordArguments | None,
     *,
     annotate: bool,
     annotation_fontsize: int,
@@ -846,7 +849,7 @@ def _get_layout_kwargs(
     axes_tick_fontsize: tuple[int, int],
     axes_tick_label_angle: tuple[float, float],
     axes_tick_label_color: tuple[str, str],
-) -> dict[str, Any]:
+) -> KeywordArguments:
     """Get kwargs to update figure layout.
 
     Args:
@@ -890,14 +893,14 @@ def _get_layout_kwargs(
     )
     if layout_kwargs:
         default_layout_kwargs.update(layout_kwargs)
-    return default_layout_kwargs
+    return frozendict(default_layout_kwargs)
 
 
 def _get_axes_ticks_kwargs(
-    axes_tick_fontsize: tuple[int, int] | dict[str, int],
-    axes_tick_label_angle: tuple[float, float] | dict[str, float],
-    axes_tick_label_color: tuple[str, str] | dict[str, str],
-) -> dict[str, Any]:
+    axes_tick_fontsize: tuple[int, int] | frozendict[str, int],
+    axes_tick_label_angle: tuple[float, float] | frozendict[str, float],
+    axes_tick_label_color: tuple[str, str] | frozendict[str, str],
+) -> KeywordArguments:
     """Get kwargs for axes ticks label formatting."""
     axes_tick_fontsize = _process_axes_tick_args(axes_tick_fontsize)
     axes_tick_label_angle = _process_axes_tick_args(axes_tick_label_angle)
@@ -911,7 +914,7 @@ def _get_axes_ticks_kwargs(
                 "size": axes_tick_fontsize[ax],
             },
         }
-    return out
+    return frozendict(out)
 
 
 def _get_annotations(
@@ -921,7 +924,7 @@ def _get_annotations(
     annotation_fontsize: int,
     annotation_text_color: str,
     annotation_text_angle: float,
-) -> dict[str, Any]:
+) -> KeywordArguments:
     """Get annotations and formatting kwargs."""
     annotation_kwargs = {}
     if annotate:
@@ -944,19 +947,19 @@ def _get_annotations(
                     },
                 )
         annotation_kwargs["annotations"] = annotations
-    return annotation_kwargs
+    return frozendict(annotation_kwargs)
 
 
 def _get_heatmap_kwargs(
     corr: pd.DataFrame,
-    heatmap_kwargs: dict[str, Any] | None,
+    heatmap_kwargs: KeywordArguments | None,
     colorscale: str,
     *,
     show_color_bar: bool,
     zmax: float | None,
     zmin: float | None,
     zmid: float | None,
-) -> dict[str, Any]:
+) -> KeywordArguments:
     """Get kwargs to instantiate Heatmap object.
 
     Args:
@@ -989,12 +992,12 @@ def _get_heatmap_kwargs(
     }
     if heatmap_kwargs:
         default_heatmap_kwargs.update(heatmap_kwargs)
-    return default_heatmap_kwargs
+    return frozendict(default_heatmap_kwargs)
 
 
 def _process_axes_tick_args(
-    args: tuple[Any, Any] | list[Any] | dict[str, Any],
-) -> dict[str, Any]:
-    if isinstance(args, tuple | list):
-        args = {"x": args[0], "y": args[1]}
+    args: tuple[float | int | str, ...] | KeywordArguments,
+) -> KeywordArguments:
+    if isinstance(args, tuple):
+        return frozendict({"x": args[0], "y": args[1]})
     return args

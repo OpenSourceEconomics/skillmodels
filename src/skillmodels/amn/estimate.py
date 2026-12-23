@@ -10,12 +10,13 @@ and merges the resulting parameter pieces into a single skillmodels
 params DataFrame.
 """
 
+from collections.abc import Sequence
+
 import numpy as np
 import optimagic as om
 import pandas as pd
-from beartype import beartype
 
-from skillmodels._beartype_conf import ESTIMATION_CONF
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.amn.minimum_distance import (
     _STAGE2_FIXED_CATEGORIES,
     solve_minimum_distance,
@@ -189,14 +190,14 @@ def _fail_if_non_gaussian_measurements(model_spec: ModelSpec) -> None:
         raise NotImplementedError(msg)
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def estimate_amn(
     model_spec: ModelSpec,
     data: pd.DataFrame,
     options: AMNEstimationOptions | None = None,
     start_params: pd.DataFrame | None = None,
     fixed_params: pd.DataFrame | None = None,
-    constraints: list[om.constraints.Constraint] | None = None,
+    constraints: Sequence[om.constraints.Constraint] | None = None,
     *,
     require_initial_anchors: bool = True,
     linearize_control_function: bool = False,
@@ -253,8 +254,10 @@ def estimate_amn(
     """
     _fail_if_non_gaussian_measurements(model_spec)
     if require_initial_anchors and not for_start_values:
-        fail_if_initial_state_unanchored(model_spec, fixed_params, constraints)
-        warn_if_overrestricted(model_spec, fixed_params, constraints)
+        fail_if_initial_state_unanchored(
+            model_spec, fixed_params, tuple(constraints or ())
+        )
+        warn_if_overrestricted(model_spec, fixed_params, tuple(constraints or ()))
     if start_params is not None or constraints:
         raise NotImplementedError(
             "estimate_amn does not honour start_params or constraints. The "
@@ -294,7 +297,7 @@ def estimate_amn(
         weighting=amn_options.minimum_distance_weighting,
         algorithm=amn_options.optimizer_algorithm,
         allow_overnormalization=amn_options.allow_ces_overnormalization,
-        algo_options=dict(amn_options.optimizer_options) or None,
+        algo_options=frozendict(amn_options.optimizer_options) or None,
         fixed_params=fixed_params,
     )
 

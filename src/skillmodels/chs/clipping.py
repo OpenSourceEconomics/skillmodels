@@ -9,8 +9,8 @@ def soft_clipping(
     arr: Array,
     lower: float | None = None,
     upper: float | None = None,
-    lower_hardness: float = 1,
-    upper_hardness: float = 1,
+    lower_hardness: float = 1.0,
+    upper_hardness: float = 1.0,
 ) -> Array:
     """Clip values in an array elementwise using a soft maximum to avoid kinks.
 

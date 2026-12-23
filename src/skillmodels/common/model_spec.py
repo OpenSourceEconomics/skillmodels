@@ -2,16 +2,25 @@
 
 This module provides frozen dataclasses for defining model specifications
 in a type-safe, immutable manner. All collections use immutable types
-(tuples, MappingProxyType) to ensure the specification cannot be accidentally
+(`tuple`, `frozendict`) to ensure the specification cannot be accidentally
 modified.
 """
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
-from types import MappingProxyType
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import field, replace
 from typing import Any, Literal, Self
 
-from skillmodels._beartype_conf import MODEL_SPEC_CONF, beartype_init
+from pydantic.dataclasses import dataclass
+
+from skillmodels._input_validation import (
+    STRICT_CONFIG,
+    ExactInt,
+    FrozenMapping,
+    Pair,
+    PositiveInt,
+    Tuple,
+    translate_validation_errors,
+)
 from skillmodels.common.measurement_models import (
     GaussianMeasurement,
     MeasurementModel,
@@ -19,10 +28,7 @@ from skillmodels.common.measurement_models import (
     ProbitMeasurement,
     TobitMeasurement,
 )
-from skillmodels.common.types import (
-    Normalizations,
-    ensure_containers_are_immutable,
-)
+from skillmodels.common.types import Normalizations
 from skillmodels.exceptions import ModelSpecInitializationError
 
 _ALLOWED_MODEL_SPEC_KEYS = frozenset(
@@ -39,50 +45,40 @@ _ALLOWED_MODEL_SPEC_KEYS = frozenset(
 )
 
 
+_MEASUREMENT_FAMILIES = frozendict(
+    {
+        "gaussian": GaussianMeasurement,
+        "probit": ProbitMeasurement,
+        "tobit": TobitMeasurement,
+        "ordered_probit": OrderedProbitMeasurement,
+    }
+)
+
+
 def _parse_measurement_models(
-    spec: Mapping[str, Mapping[str, Any]] | None,
-) -> dict[str, MeasurementModel]:
+    spec: Mapping[str, Mapping[str, Any]] | None,  # noqa: IMM001, PAN002 - raw input of users
+) -> frozendict[str, MeasurementModel]:
     """Build `MeasurementModel` instances from a `from_dict` measurement_models map.
 
-    Each entry is `{family: "gaussian" | "probit" | "tobit" | "ordered_probit",
-    lower?, upper?, interval_columns?, n_categories?}`; `n_categories` is required
-    for `"ordered_probit"`.
+    Each entry has the key `family` (default `"gaussian"`) and the fields of the
+    record of that family. The record refuses all other keys.
     """
-    if not spec:
-        return {}
     models: dict[str, MeasurementModel] = {}
-    for name, cfg in spec.items():
+    for name, cfg in (spec or {}).items():
         family = cfg.get("family", "gaussian")
-        if family == "gaussian":
-            models[name] = GaussianMeasurement()
-        elif family == "probit":
-            models[name] = ProbitMeasurement()
-        elif family == "tobit":
-            columns = cfg.get("interval_columns")
-            models[name] = TobitMeasurement(
-                lower=cfg.get("lower", 0.0),
-                upper=cfg.get("upper"),
-                interval_columns=None if columns is None else tuple(columns),
-            )
-        elif family == "ordered_probit":
-            if "n_categories" not in cfg:
-                msg = (
-                    f"measurement_models['{name}'] has family 'ordered_probit' and "
-                    "needs 'n_categories'."
-                )
-                raise ValueError(msg)
-            models[name] = OrderedProbitMeasurement(n_categories=cfg["n_categories"])
-        else:
+        if family not in _MEASUREMENT_FAMILIES:
             msg = (
                 f"measurement_models['{name}'] has unknown family '{family}'; "
-                "expected 'gaussian', 'probit', 'tobit', or 'ordered_probit'."
+                f"expected one of {sorted(_MEASUREMENT_FAMILIES)}."
             )
             raise ValueError(msg)
-    return models
+        fields = {key: value for key, value in cfg.items() if key != "family"}
+        models[name] = _MEASUREMENT_FAMILIES[family](**fields)
+    return frozendict(models)
 
 
-@beartype_init(MODEL_SPEC_CONF)
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class CorrectionSpec:
     """Control-function correction for an endogenous investment factor.
 
@@ -97,22 +93,22 @@ class CorrectionSpec:
     exactly one place regardless of which estimator runs.
     """
 
-    instruments: tuple[str, ...]
+    instruments: Tuple[str]
     """Excluded observed factors entering the first-stage equation only and never
     the production of a state factor, target or not, identifying `kappa`.
     Required (at least one); auto-registered as observed factors by
     `ModelSpec.with_correction`."""
-    state_predictors: tuple[str, ...] = ()
+    state_predictors: Tuple[str] = ()
     """State factors entering the first-stage investment equation. Empty means
     all state factors; per-period presence is then handled downstream."""
-    targets: tuple[str, ...] = ()
+    targets: Tuple[str] = ()
     """State factors whose production equation receives the additive `kappa *
     cf` term. Empty means all state factors."""
-    kappa_degree: int | None = None
+    kappa_degree: ExactInt | None = None
     """Degree of the `cf`-interaction polynomial applied to every target (1 =
     linear `cf`, 2 = the translog basis). `None` resolves to degree 1. Mutually
     exclusive with `kappa_terms`."""
-    kappa_terms: Mapping[str, tuple[str, ...]] | None = None
+    kappa_terms: FrozenMapping[str, Tuple[str]] | None = None
     """Expert per-target override of the `cf` regressor names (e.g. `("cf",)` or
     `("cf", "cf ** 2", "cf * health_mom")`). Mutually exclusive with
     `kappa_degree`; `None` means expand `kappa_degree`."""
@@ -128,18 +124,14 @@ class CorrectionSpec:
         if self.kappa_degree is not None and self.kappa_terms is not None:
             msg = "kappa_degree and kappa_terms are mutually exclusive; set one."
             raise ValueError(msg)
-        if self.kappa_terms is not None:
-            object.__setattr__(
-                self, "kappa_terms", ensure_containers_are_immutable(self.kappa_terms)
-            )
 
 
-@beartype_init(MODEL_SPEC_CONF)
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class FactorSpec:
     """Specification for a single latent factor."""
 
-    measurements: tuple[tuple[str, ...], ...]
+    measurements: Tuple[Tuple[str]]
     """Per-period measurement variables. Each element is a tuple of variable names."""
     normalizations: Normalizations | None = None
     """Identification normalizations for this factor."""
@@ -194,12 +186,12 @@ class FactorSpec:
         return replace(self, normalizations=normalizations)
 
 
-@beartype_init(MODEL_SPEC_CONF)
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class AnchoringSpec:
     """Specification for anchoring latent factors to outcomes."""
 
-    outcomes: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    outcomes: FrozenMapping[str, str] = field(default_factory=frozendict)
     """Mapping from factor names to outcome variable names."""
     free_controls: bool = False
     """Whether control coefficients are free in anchoring equations."""
@@ -210,38 +202,34 @@ class AnchoringSpec:
     ignore_constant_when_anchoring: bool = False
     """Whether to ignore constant when anchoring."""
 
-    def __post_init__(self) -> None:  # noqa: D105
-        object.__setattr__(
-            self, "outcomes", ensure_containers_are_immutable(self.outcomes)
-        )
 
-
-@beartype_init(MODEL_SPEC_CONF)
-@dataclass(frozen=True, init=False)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class ModelSpec:
     """Complete model specification.
 
     All fields are immutable to prevent accidental modifications.
     """
 
-    _factors: MappingProxyType[str, FactorSpec]
-    observed_factors: tuple[str, ...] = ()
+    factors: FrozenMapping[str, FactorSpec]
+    """Mapping from factor names to their specifications."""
+    observed_factors: Tuple[str] = ()
     """Observed factor variable names."""
-    controls: tuple[str, ...] = ()
+    controls: Tuple[str] = ()
     """Control variable names."""
-    stagemap: tuple[int, ...] | None = None
+    stagemap: Tuple[ExactInt] | None = None
     """Stage mapping for transition functions."""
     anchoring: AnchoringSpec | None = None
     """Anchoring specification."""
-    n_mixtures: int = 1
+    n_mixtures: PositiveInt = 1
     """Number of Gaussian-mixture components in the latent-factor distribution."""
-    measurement_models: MappingProxyType[str, MeasurementModel] = field(
-        default_factory=lambda: MappingProxyType({})
+    measurement_models: FrozenMapping[str, MeasurementModel] = field(
+        default_factory=frozendict
     )
     """Per-variable observation model (probit / Tobit / Gaussian). A measurement
     omitted from this mapping is Gaussian, so existing specs are unchanged."""
-    missing_observed_factor_moments: MappingProxyType[str, tuple[str, str]] = field(
-        default_factory=lambda: MappingProxyType({})
+    missing_observed_factor_moments: FrozenMapping[str, Pair[str]] = field(
+        default_factory=frozendict
     )
     """Map an observed factor that may be missing to its `(mean, variance)` columns.
 
@@ -264,69 +252,50 @@ class ModelSpec:
     affect the weights and spread. A zero-variance fill is a direct substitution.
     """
 
-    def __init__(
-        self,
-        factors: Mapping[str, FactorSpec],
-        observed_factors: tuple[str, ...] = (),
-        controls: tuple[str, ...] = (),
-        stagemap: tuple[int, ...] | None = None,
-        anchoring: AnchoringSpec | None = None,
-        n_mixtures: int = 1,
-        measurement_models: Mapping[str, MeasurementModel] | None = None,
-        missing_observed_factor_moments: Mapping[str, tuple[str, str]] | None = None,
-    ) -> None:
-        """Create ModelSpec, wrapping factors dict in MappingProxyType."""
-        object.__setattr__(self, "_factors", ensure_containers_are_immutable(factors))
-        object.__setattr__(self, "observed_factors", observed_factors)
-        object.__setattr__(self, "controls", controls)
-        object.__setattr__(self, "stagemap", stagemap)
-        object.__setattr__(self, "anchoring", anchoring)
-        object.__setattr__(self, "n_mixtures", n_mixtures)
-        self._set_measurement_models(measurement_models)
-        moments = dict(missing_observed_factor_moments or {})
-        unknown = sorted(name for name in moments if name not in observed_factors)
-        if unknown:
-            msg = (
-                f"missing_observed_factor_moments references {unknown}, which is not "
-                f"an observed factor. Observed factors: {list(observed_factors)}."
-            )
-            raise ValueError(msg)
-        object.__setattr__(
-            self, "missing_observed_factor_moments", MappingProxyType(moments)
-        )
-
-    def _set_measurement_models(
-        self, measurement_models: Mapping[str, MeasurementModel] | None
-    ) -> None:
-        """Validate measurement-model keys against the model's measures and store."""
-        models = dict(measurement_models or {})
+    def __post_init__(self) -> None:  # noqa: D105
         known = self._measurement_names()
-        unknown = sorted(name for name in models if name not in known)
+        unknown = sorted(name for name in self.measurement_models if name not in known)
         if unknown:
             msg = (
                 f"measurement_models references {unknown}, which is not a measurement "
                 f"variable in the model. Known measurements: {sorted(known)}."
             )
             raise ValueError(msg)
-        object.__setattr__(
-            self, "measurement_models", ensure_containers_are_immutable(models)
+        unknown = sorted(
+            name
+            for name in self.missing_observed_factor_moments
+            if name not in self.observed_factors
+        )
+        if unknown:
+            msg = (
+                f"missing_observed_factor_moments references {unknown}, which is not "
+                f"an observed factor. Observed factors: {list(self.observed_factors)}."
+            )
+            raise ValueError(msg)
+
+    def __setstate__(self, state: Mapping[str, Any]) -> None:  # noqa: PAN002 - raw input or fields of unrelated types
+        """Restore a pickle, also of releases that stored `factors` as `_factors`."""
+        self.__dict__.update(
+            {("factors" if k == "_factors" else k): v for k, v in state.items()}
         )
 
-    def _measurement_names(self) -> set[str]:
+    def _measurement_names(self) -> frozenset[str]:
         """Return every measurement-variable name across all factors and periods."""
-        return {
-            meas
-            for spec in self._factors.values()
-            for period in spec.measurements
-            for meas in period
-        }
+        return frozenset(
+            {
+                meas
+                for spec in self.factors.values()
+                for period in spec.measurements
+                for meas in period
+            }
+        )
 
     def measurement_model(self, name: str) -> MeasurementModel:
         """Return the observation model for a measurement (Gaussian if unlisted)."""
         return self.measurement_models.get(name, GaussianMeasurement())
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> Self:
+    def from_dict(cls, d: Mapping[str, Any]) -> Self:  # noqa: PAN002 - raw input or fields of unrelated types
         """Create a ModelSpec from a dictionary (e.g. loaded from YAML).
 
         Args:
@@ -337,10 +306,10 @@ class ModelSpec:
             A ModelSpec instance.
 
         Raises:
-            ModelSpecInitializationError: If `d` contains an unrecognized top-level
-                key. Silently dropping unknown keys hides typos and stale config
-                blocks (e.g. an `estimation_options` mapping whose settings never
-                take effect).
+            ModelSpecInitializationError: If `d` or a dictionary in it contains an
+                unrecognized key. Silently dropping unknown keys hides typos and stale
+                config blocks (e.g. an `estimation_options` mapping whose settings
+                never take effect).
 
         """
         unknown = set(d) - _ALLOWED_MODEL_SPEC_KEYS
@@ -354,98 +323,50 @@ class ModelSpec:
         factors = {}
         auto_instruments: list[str] = []
         for name, spec in d["factors"].items():
-            correction = None
+            fields = dict(spec)
             if "correction" in spec:
-                cd = spec["correction"]
-                kt = cd.get("kappa_terms")
-                correction = CorrectionSpec(
-                    instruments=tuple(cd["instruments"]),
-                    state_predictors=tuple(cd.get("state_predictors", ())),
-                    targets=tuple(cd.get("targets", ())),
-                    kappa_degree=cd.get("kappa_degree"),
-                    kappa_terms=(
-                        {t: tuple(v) for t, v in kt.items()} if kt is not None else None
-                    ),
-                )
+                correction = CorrectionSpec(**spec["correction"])
+                fields["correction"] = correction
                 auto_instruments.extend(
                     i for i in correction.instruments if i not in auto_instruments
                 )
-            normalizations = None
             if "normalizations" in spec:
-                nd = spec["normalizations"]
-                if "intercepts" not in nd:
-                    n_periods = len(nd.get("loadings", []))
-                    nd["intercepts"] = [{} for _ in range(n_periods)]
-                normalizations = Normalizations(
-                    loadings=tuple(nd["loadings"]),
-                    intercepts=tuple(nd["intercepts"]),
-                )
-            factors[name] = FactorSpec(
-                measurements=tuple(tuple(m) for m in spec["measurements"]),
-                normalizations=normalizations,
-                is_endogenous=spec.get("is_endogenous", False),
-                transition_function=spec.get("transition_function"),
-                has_production_shock=spec.get("has_production_shock", True),
-                has_initial_distribution=spec.get("has_initial_distribution", True),
-                af_state_role=spec.get("af_state_role", "dynamic"),
-                correction=correction,
-            )
+                nd = dict(spec["normalizations"])
+                nd.setdefault("intercepts", [{} for _ in nd.get("loadings", ())])
+                fields["normalizations"] = Normalizations(**nd)
+            factors[name] = FactorSpec(**fields)
 
         anchoring = None
         if "anchoring" in d:
             anchoring = AnchoringSpec(**d["anchoring"])
 
-        stagemap = d.get("stagemap")
-
         # Auto-register control-function instruments as observed factors (deduped).
-        observed = tuple(d.get("observed_factors", []))
-        observed += tuple(i for i in auto_instruments if i not in observed)
+        observed = d.get("observed_factors", ())
+        if isinstance(observed, (list, tuple)):
+            new = [i for i in auto_instruments if i not in observed]
+            observed = (*observed, *new)
 
         measurement_models = _parse_measurement_models(d.get("measurement_models"))
-        moments = {
-            name: (mean_col, var_col)
-            for name, (mean_col, var_col) in d.get(
-                "missing_observed_factor_moments", {}
-            ).items()
-        }
-
         return cls(
             factors=factors,
             observed_factors=observed,
-            controls=tuple(d.get("controls", [])),
-            stagemap=tuple(stagemap) if stagemap is not None else None,
+            controls=d.get("controls", ()),
+            stagemap=d.get("stagemap"),
             anchoring=anchoring,
             n_mixtures=d.get("n_mixtures", 1),
             measurement_models=measurement_models,
-            missing_observed_factor_moments=moments,
+            missing_observed_factor_moments=d.get(
+                "missing_observed_factor_moments", {}
+            ),
         )
 
-    @property
-    def factors(self) -> MappingProxyType[str, FactorSpec]:
-        """Immutable mapping of factor names to specifications."""
-        return self._factors
-
-    def _replace(self, **changes: Any) -> Self:  # noqa: ANN401
+    def _replace(self, **changes: Any) -> Self:  # noqa: ANN401, PAN002 - raw input or fields of unrelated types
         """Return a new ModelSpec with the specified fields replaced."""
-        return type(self)(
-            factors=changes.get("factors", self.factors),
-            observed_factors=changes.get("observed_factors", self.observed_factors),
-            controls=changes.get("controls", self.controls),
-            stagemap=changes.get("stagemap", self.stagemap),
-            anchoring=changes.get("anchoring", self.anchoring),
-            n_mixtures=changes.get("n_mixtures", self.n_mixtures),
-            measurement_models=changes.get(
-                "measurement_models", self.measurement_models
-            ),
-            missing_observed_factor_moments=changes.get(
-                "missing_observed_factor_moments",
-                self.missing_observed_factor_moments,
-            ),
-        )
+        return replace(self, **changes)
 
     def with_transition_functions(
         self,
-        transition_functions: dict[str, str | Callable],
+        transition_functions: Mapping[str, str | Callable],
     ) -> Self:
         """Return a new ModelSpec with transition functions added to factors.
 
@@ -570,7 +491,7 @@ class ModelSpec:
 
     def with_controls(
         self,
-        controls: tuple[str, ...],
+        controls: Sequence[str],
     ) -> Self:
         """Return a new ModelSpec with the given controls.
 
@@ -585,7 +506,7 @@ class ModelSpec:
 
     def with_stagemap(
         self,
-        stagemap: tuple[int, ...],
+        stagemap: Sequence[int],
     ) -> Self:
         """Return a new ModelSpec with the given stagemap.
 
@@ -596,4 +517,4 @@ class ModelSpec:
             New ModelSpec with the updated stagemap.
 
         """
-        return self._replace(stagemap=stagemap)
+        return self._replace(stagemap=tuple(stagemap))
