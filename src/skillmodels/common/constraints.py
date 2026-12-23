@@ -11,6 +11,7 @@ import pandas as pd
 
 import skillmodels.common.transition_functions as t_f_module
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
+from skillmodels.common.params_index import get_investment_eq_index_tuples
 from skillmodels.common.selector import align_index_names, select_by_loc
 from skillmodels.common.types import (
     Anchoring,
@@ -539,6 +540,25 @@ def _get_initial_states_constraints(
     return []
 
 
+def _get_carry_forward_aug_periods(
+    factor: str, endogenous_factors_info: EndogenousFactorsInfo
+) -> list[int]:
+    """Return the augmented periods out of which the factor moves unchanged.
+
+    A state is measured in the first half of a period and changes after the second;
+    for an endogenous factor it is the reverse.
+    """
+    if not endogenous_factors_info.has_endogenous_factors:
+        return []
+    carried_from = (
+        MeasurementType.STATES
+        if endogenous_factors_info.factor_info[factor].is_state
+        else MeasurementType.ENDOGENOUS_FACTORS
+    )
+    meas_types = endogenous_factors_info.aug_periods_to_aug_period_meas_types
+    return [k for k, v in meas_types.items() if v == carried_from]
+
+
 def _get_transition_constraints(
     labels: Labels,
     endogenous_factors_info: EndogenousFactorsInfo,
@@ -558,11 +578,15 @@ def _get_transition_constraints(
     # `aug_periods[:-2]` when endogenous factors split the calendar into augmented
     # periods, else `aug_periods[:-1]`. Mirror `get_transition_index_tuples` exactly
     # so no constraint targets a transition row absent from the params index.
+    # Where a factor is carried forward, all its parameters are fixed.
     end = -2 if endogenous_factors_info.has_endogenous_factors else -1
     constraints: list[om.constraints.Constraint] = []
     for f, factor in enumerate(labels.latent_factors):
         tname = labels.transition_names[f]
+        carried = _get_carry_forward_aug_periods(factor, endogenous_factors_info)
         for aug_period in labels.aug_periods[:end]:
+            if aug_period in carried:
+                continue
             funcname = f"constraints_{tname}"
             if func := getattr(t_f_module, funcname, False):
                 constraints.append(
@@ -635,21 +659,12 @@ def _get_anchoring_constraints(  # noqa: C901
     return constraints
 
 
-def _factors_in_param_name(name: str) -> set[str]:
-    """Return the factor tokens referenced by a built-in transition param name.
-
-    `"inv_z"` -> `{"inv_z"}`, `"inv_z ** 2"` -> `{"inv_z"}`,
-    `"fac1 * inv_z"` -> `{"fac1", "inv_z"}`, `"constant"` -> `{"constant"}`.
-    """
-    return {part.strip() for part in name.replace(" ** 2", "").split(" * ")}
-
-
 def _get_instrument_exclusion_constraints(
     labels: Labels,
     control_function: ControlFunctionInfo,
-    aug_period_meas_types: Mapping[int, MeasurementType],
+    endogenous_factors_info: EndogenousFactorsInfo,
 ) -> list[FixedConstraintWithValue]:
-    """Pin built-in production coefficients on first-stage-only instruments to 0.
+    """Pin the instruments' coefficients in the production of all states to 0.
 
     A built-in transition enumerates a free coefficient for every observed factor
     (incl. the excluded instruments), which would leak the instrument into
@@ -660,12 +675,17 @@ def _get_instrument_exclusion_constraints(
     constraints: list[FixedConstraintWithValue] = []
     production_aug_periods = [
         k
-        for k, v in aug_period_meas_types.items()
+        for k, v in (
+            endogenous_factors_info.aug_periods_to_aug_period_meas_types.items()
+        )
         if v == MeasurementType.ENDOGENOUS_FACTORS
     ][:-1]
     instruments = set(control_function.instruments)
-    for target in control_function.targets:
-        tname = labels.transition_names[labels.latent_factors.index(target)]
+    for factor, tname in zip(
+        labels.latent_factors, labels.transition_names, strict=True
+    ):
+        if endogenous_factors_info.factor_info[factor].is_endogenous:
+            continue
         if not isinstance(tname, str) or tname == "constant":
             continue
         params_enumerator = getattr(t_f_module, f"params_{tname}", None)
@@ -675,14 +695,19 @@ def _get_instrument_exclusion_constraints(
             # leakage through custom production is validated separately by
             # `check_model`, which raises on it.
             continue
+        # Compare enumerations instead of parsing names, whose syntax differs by
+        # transition function.
+        production_names = params_enumerator(
+            tuple(f for f in labels.all_factors if f not in instruments)
+        )
         leak_names = [
             name
             for name in params_enumerator(labels.all_factors)
-            if instruments & _factors_in_param_name(name)
+            if name not in production_names
         ]
         constraints.extend(
             FixedConstraintWithValue(
-                loc=("transition", aug_period, target, name2),
+                loc=("transition", aug_period, factor, name2),
                 value=0.0,
             )
             for aug_period in production_aug_periods
@@ -721,21 +746,9 @@ def _get_constraints_for_augmented_periods(
         tname = labels.transition_names[f]
         if tname == "constant":
             continue
-        # We are restricting transitions and shocks, not measurements. So this might
-        # look counterintuitive...
-        aug_period_meas_type_to_constrain = (
-            MeasurementType.STATES
-            if endogenous_factors_info.factor_info[factor].is_state
-            else MeasurementType.ENDOGENOUS_FACTORS
+        aug_periods_to_constrain = _get_carry_forward_aug_periods(
+            factor, endogenous_factors_info
         )
-        aug_period_meas_types = (
-            endogenous_factors_info.aug_periods_to_aug_period_meas_types
-        )
-        aug_periods_to_constrain = [
-            k
-            for k, v in aug_period_meas_types.items()
-            if v == aug_period_meas_type_to_constrain
-        ]
         # The last entry of `aug_periods_to_constrain` is the aug-period
         # half of the last calendar period for this factor's meas-type.
         # `get_transition_index_tuples` stops at `aug_periods[:-2]` when
@@ -785,11 +798,19 @@ def _get_constraints_for_augmented_periods(
                         )
                     )
 
+        # With kappa at 0, the first-stage coefficients have no effect there.
+        constraints.extend(
+            FixedConstraintWithValue(loc=loc, value=0.0)
+            for loc in get_investment_eq_index_tuples(
+                aug_periods=labels.aug_periods, control_function=control_function
+            )
+            if loc[1] in carry_forward_aug_periods
+        )
         constraints.extend(
             _get_instrument_exclusion_constraints(
                 labels=labels,
                 control_function=control_function,
-                aug_period_meas_types=aug_period_meas_types,
+                endogenous_factors_info=endogenous_factors_info,
             )
         )
 

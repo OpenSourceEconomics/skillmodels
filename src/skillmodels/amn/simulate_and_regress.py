@@ -16,6 +16,7 @@ but generalises beyond the paper's CES-only case.
 """
 
 import inspect
+import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
@@ -29,6 +30,7 @@ from skillmodels.amn.types import (
     MinimumDistanceResult,
     ProductionFitResult,
 )
+from skillmodels.common import transition_functions as tf
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.types import ProcessedModel
 
@@ -238,42 +240,18 @@ def _resolve_transition_callable(
     factor: str,
     processed_model: ProcessedModel,
     model_spec: ModelSpec,
+    regressor_names: list[str],
 ) -> tuple[Callable[[jnp.ndarray, jnp.ndarray], jnp.ndarray], tuple[str, ...]]:
     """Return a ``(states, params) -> scalar`` callable plus param names.
+
+    Both follow `regressor_names`, the columns of the design: it can lack factors
+    of the model, e.g. the excluded instruments of a control function.
 
     For built-in transitions this is the function imported from
     `skillmodels.common.transition_functions`; for user functions it is
     `_make_user_transition_callable(...)` applied to the raw callable on
-    the model spec. The user callable looks its positional arguments up against
-    the full `(*latent, *observed)` factor order; a factor that the simulated
-    panel does not provide is read past the end of the (narrower) design row and
-    clamped by `jax` -- a throwaway seed value the CHS MLE re-fits.
+    the model spec. The design must have all factors that it takes.
     """
-    from skillmodels.common import transition_functions as tf  # noqa: PLC0415
-
-    builtin_names = {
-        "linear",
-        "translog",
-        "robust_translog",
-        "linear_and_squares",
-        "log_ces",
-        "log_ces_with_constant",
-        "log_ces_general",
-    }
-    factor_names = (
-        *processed_model.labels.latent_factors,
-        *processed_model.labels.observed_factors,
-    )
-    transition_info = processed_model.transition_info
-    if transition_info is None:
-        msg = "ProcessedModel has no transition_info; cannot run Stage 3."
-        raise ValueError(msg)
-    param_names = tuple(transition_info.param_names[factor])
-
-    if transition_name in builtin_names:
-        func = getattr(tf, transition_name)
-        return func, param_names
-
     factor_spec = model_spec.factors.get(factor)
     if factor_spec is None:
         msg = (
@@ -283,13 +261,22 @@ def _resolve_transition_callable(
         )
         raise KeyError(msg)
     raw = factor_spec.transition_function
+    if isinstance(raw, str):
+        enumerate_params = getattr(tf, f"params_{raw}")
+        return getattr(tf, raw), tuple(enumerate_params(tuple(regressor_names)))
     if not callable(raw):
         msg = (
             f"Factor '{factor}' has transition_function={raw!r} which is "
             "neither a built-in name nor a callable."
         )
         raise TypeError(msg)
-    wrapped = _make_user_transition_callable(raw, factor_names, param_names)
+
+    transition_info = processed_model.transition_info
+    if transition_info is None:
+        msg = "ProcessedModel has no transition_info; cannot run Stage 3."
+        raise ValueError(msg)
+    param_names = tuple(transition_info.param_names[factor])
+    wrapped = _make_user_transition_callable(raw, tuple(regressor_names), param_names)
     return wrapped, param_names
 
 
@@ -508,7 +495,7 @@ def _fit_transition(
         )
 
     func, param_names = _resolve_transition_callable(
-        transition_name, factor, processed_model, model_spec
+        transition_name, factor, processed_model, model_spec, regressor_names
     )
     return _fit_generic_nls(func, param_names, y, x_design, cf=cf, fixed=fixed)
 
@@ -623,7 +610,7 @@ class _ProductionContext:
     """Per-period design context for the Stage-3 production regressions."""
 
     x_design: np.ndarray
-    """All-present-factor design (non-control-function path)."""
+    """All-present-factor design (non-control-function path, registered functions)."""
     present_factor_names: list[str]
     """Names matching `x_design`'s columns."""
     x_design_production: np.ndarray
@@ -658,18 +645,15 @@ def _fit_period_production(
     investment factor's own transition. Only the `CorrectionSpec` instruments are
     excluded; other observed factors remain production inputs.
     Without `run_cf` the regressors are all present factors (legacy behaviour).
+    Registered functions always get all present factors, of which they read their
+    arguments: that of the investment factor may take an instrument, those of the
+    states must not (`process_model` checks it).
 
     Return:
-        Transition / shock_sd parameter rows for this period.
+        Transition / shock_sd parameter rows for this period. A factor has none if
+        its registered function takes a factor that is not in the panel.
 
     """
-    if run_cf:
-        fit_x_design = context.x_design_production
-        fit_names = context.production_factor_names
-    else:
-        fit_x_design = context.x_design
-        fit_names = context.present_factor_names
-
     transition_rows: list[tuple[str, int, str, str, float]] = []
     for factor in processed_model.labels.latent_factors:
         target_col = _slot_column(next_period, factor)
@@ -679,6 +663,24 @@ def _fit_period_production(
         if trans_name == "constant":
             continue
         y = panel[target_col].to_numpy()
+
+        raw = model_spec.factors[factor].transition_function
+        if callable(raw):
+            args = set(inspect.signature(raw).parameters) - {"params"}
+            if absent := sorted(args - set(context.present_factor_names)):
+                warnings.warn(
+                    f"AMN does not estimate the transition function of {factor!r} in "
+                    f"period {period}: it takes {absent}, which have no measurements "
+                    "in that period.",
+                    stacklevel=2,
+                )
+                continue
+        if run_cf and not callable(raw):
+            fit_x_design = context.x_design_production
+            fit_names = context.production_factor_names
+        else:
+            fit_x_design = context.x_design
+            fit_names = context.present_factor_names
 
         inject_cf = run_cf and factor in targets
         cf: np.ndarray | None = None

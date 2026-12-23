@@ -10,6 +10,9 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
+import skillmodels.common.transition_functions as t_f_module
+from skillmodels.chs.maximization_inputs import get_maximization_inputs
+from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.common.constraints import (
     FixedConstraintWithValue,
     _get_anchoring_constraints,
@@ -24,6 +27,7 @@ from skillmodels.common.constraints import (
     get_constraints,
     reconcile_start_to_equality,
 )
+from skillmodels.common.model_spec import CorrectionSpec, FactorSpec, ModelSpec
 from skillmodels.common.process_model import process_model
 from skillmodels.common.selector import select_by_loc
 from skillmodels.common.types import (
@@ -113,7 +117,9 @@ def test_reconcile_start_to_equality_raises_on_conflicting_fixed_members():
         reconcile_start_to_equality(params, [pairwise, *fixed])
 
 
-def _corr_model_processed():
+def _corr_model_processed(
+    transition_function: str | None = None, targets: tuple[str, ...] = ()
+):
     """Process a correction model: an endogenous investment + an instrument."""
     from dataclasses import replace  # noqa: PLC0415
 
@@ -121,12 +127,16 @@ def _corr_model_processed():
     from skillmodels.test_data.model2 import MODEL2  # noqa: PLC0415
 
     fac3 = MODEL2.factors["fac3"]
-    corr = CorrectionSpec(instruments=("inv_z",))
+    corr = CorrectionSpec(instruments=("inv_z",), targets=targets)
     new_factors = dict(MODEL2.factors) | {
         "fac3": replace(fac3, is_endogenous=True, correction=corr)
     }
     model = MODEL2._replace(factors=new_factors)._replace(stagemap=None)
     model = model._replace(observed_factors=("inv_z",))
+    if transition_function is not None:
+        model = model.with_transition_functions(
+            dict.fromkeys(MODEL2.factors, transition_function)
+        )
     return process_model(model)
 
 
@@ -274,6 +284,101 @@ def test_transition_simplex_constraints_only_target_existing_rows() -> None:
         assert loc in index, (
             f"orphan transition simplex constraint {loc} not in params index"
         )
+
+
+_LAWS_WITH_PARAMS = sorted(
+    name.removeprefix("params_")
+    for name in vars(t_f_module)
+    if name.startswith("params_") and name != "params_constant"
+)
+
+
+@pytest.mark.parametrize("law", _LAWS_WITH_PARAMS)
+def test_no_production_parameter_of_an_instrument_is_free(law) -> None:
+    processed = _corr_model_processed(law, targets=("fac1",))
+    labels = processed.labels
+    constraints = get_constraints(
+        update_info=processed.update_info,
+        labels=labels,
+        dimensions=processed.dimensions,
+        anchoring_info=processed.anchoring,
+        normalizations=processed.normalizations,
+        endogenous_factors_info=processed.endogenous_factors_info,
+        bounds_distance=1e-8,
+    )
+    pinned = {c.loc for c in constraints if isinstance(c, FixedConstraintWithValue)}
+    names = getattr(t_f_module, f"params_{law}")(labels.all_factors)
+
+    free = [
+        (period, factor, name)
+        for period in labels.aug_periods[:-2]
+        for factor in ("fac1", "fac2")
+        for name in names
+        if "inv_z" in name and ("transition", period, factor, name) not in pinned
+    ]
+
+    assert not free
+
+
+@pytest.mark.parametrize("law", _LAWS_WITH_PARAMS)
+def test_likelihood_of_endogenous_model_moves_with_each_free_parameter(law) -> None:
+    """Neither the instrument nor a parameter without effect may stay free.
+
+    With a zero first-stage coefficient and zero kappa, the instrument has no effect.
+    """
+    model = ModelSpec(
+        factors={
+            "skill": FactorSpec(
+                measurements=(("x", "x2"),) * 2,
+                normalizations=Normalizations(
+                    loadings=({"x": 1},) * 2, intercepts=({"x": 0},) * 2
+                ),
+                transition_function=law,
+            ),
+            "inv": FactorSpec(
+                measurements=(("i", "i2"), ()),
+                normalizations=Normalizations(
+                    loadings=({"i": 1}, {}), intercepts=({"i": 0}, {})
+                ),
+                transition_function="linear",
+                is_endogenous=True,
+                correction=CorrectionSpec(instruments=("z",)),
+            ),
+        },
+        observed_factors=("z",),
+    )
+    options = CHSEstimationOptions(start_params_strategy="none")
+    rng = np.random.default_rng(0)
+    index = pd.MultiIndex.from_product([range(30), range(2)], names=["id", "period"])
+    data = pd.DataFrame(
+        rng.normal(size=(60, 5)), index=index, columns=["x", "x2", "i", "i2", "z"]
+    )
+    inputs, other = (
+        get_maximization_inputs(model, df, chs_options=options)
+        for df in (data, data.assign(z=rng.normal(size=60)))
+    )
+    params = inputs["params_template"]
+    fixed = {
+        loc
+        for c in inputs["constraints"]
+        if isinstance(c, FixedConstraintWithValue)
+        for loc in ([c.loc] if isinstance(c.loc[0], str) else c.loc)
+    }
+    free = np.array([loc not in fixed and loc[0] not in fixed for loc in params.index])
+    params.loc[free, "value"] = np.linspace(0.3, 0.6, free.sum())
+    gradient = inputs["loglike_and_gradient"](params)[1]
+    assert np.isfinite(gradient).all()
+    assert params.index[free & (gradient == 0)].empty
+
+    params.loc[
+        [
+            loc
+            for loc in params.index
+            if loc[0] == "kappa" or (loc[0] == "transition" and loc[2:] == ("inv", "z"))
+        ],
+        "value",
+    ] = 0.0
+    assert other["loglike"](params) == pytest.approx(inputs["loglike"](params), 1e-12)
 
 
 def test_get_constraints_pins_instrument_out_of_production() -> None:

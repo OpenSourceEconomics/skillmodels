@@ -15,6 +15,7 @@ from skillmodels.amn.simulate_and_regress import (
     _fit_investment_residual,
     _fit_linear,
     _fit_log_ces,
+    _fit_transition,
     simulate_and_regress,
 )
 from skillmodels.amn.types import MinimumDistanceResult
@@ -517,6 +518,48 @@ def test_simulate_and_regress_keeps_non_instrument_observed_controls():
     assert ("transition", 0, "skills", "income") not in prod.index
 
 
+@register_params(params=["skills", "ses"])
+def _skills_with_ses(skills, ses, params):
+    return params["skills"] * skills + params["ses"] * ses
+
+
+@pytest.mark.parametrize(
+    ("transition", "true_params"),
+    [
+        ("translog", {"skills": 0.4, "ses": 0.5, "skills ** 2": 0.15}),
+        (_skills_with_ses, {"skills": 0.4, "ses": 0.5}),
+    ],
+)
+def test_fit_transition_names_follow_the_design_without_the_instrument(
+    transition, true_params
+):
+    """Estimates keep their names when the design lacks a factor of the model."""
+    model = _cf_model_with_control()
+    skills = replace(model.factors["skills"], transition_function=transition)
+    model = model._replace(
+        factors={**model.factors, "skills": skills},
+        observed_factors=("income", "ses", "region"),
+    )
+    design = np.random.default_rng(0).normal(size=(500, 4))
+    y = 0.4 * design[:, 0] + 0.5 * design[:, 2]
+    if transition == "translog":
+        y = y + 0.15 * design[:, 0] ** 2
+
+    params, _ = _fit_transition(
+        transition if isinstance(transition, str) else transition.__name__,
+        "skills",
+        process_model(model),
+        model,
+        y,
+        design,
+        ["skills", "investment", "ses", "region"],
+    )
+
+    assert not [name for name in params if "income" in name]
+    expected = dict.fromkeys(params, 0.0) | true_params
+    assert params == pytest.approx(expected, abs=1e-6)
+
+
 def _obs_control_model() -> ModelSpec:
     """One latent factor whose registered transition uses an observed control."""
     return ModelSpec(
@@ -534,34 +577,69 @@ def _obs_control_model() -> ModelSpec:
     )
 
 
-def test_simulate_and_regress_tolerates_transition_arg_absent_from_panel():
-    """A registered transition may name a factor the simulated panel omits.
-
-    bw's registered production functions reference observed control factors that
-    the AMN structural panel does not simulate. Resolving such a transition must
-    look its arguments up against the full factor order (not the per-period
-    design columns) so the lookup does not raise; the absent column is read past
-    the end of the design row and clamped by jax -- a throwaway seed the CHS MLE
-    re-fits. Regression for the `tuple.index(x): x not in tuple` crash.
-    """
+def test_simulate_and_regress_skips_transition_with_argument_absent_from_panel():
     model = _obs_control_model()
-    processed = process_model(model)
-    # Panel has only the latent `skills` slots; `obs_ctrl` is not simulated.
     slots = ((0, "skills"), (1, "skills"))
-    means = np.zeros((1, 2))
-    covs = (np.eye(2) + 0.3 * (np.ones((2, 2)) - np.eye(2)))[None]
-    structural = _make_structural(means, covs, slots)
+    structural = _make_structural(np.zeros((1, 2)), np.eye(2)[None], slots)
+
+    with pytest.warns(UserWarning, match="obs_ctrl"):
+        result = simulate_and_regress(
+            structural,
+            process_model(model),
+            model,
+            mixture_weights=np.array([1.0]),
+            n_draws=2000,
+            seed=0,
+        )
+
+    assert result.production_params.empty
+
+
+@register_params(params=["b_skills", "b_income"])
+def _investment_with_instrument(skills, income, params):
+    return params["b_skills"] * skills + params["b_income"] * income
+
+
+@pytest.mark.parametrize("observed_factors", [("income", "ses"), ("ses", "income")])
+def test_registered_investment_function_reads_the_instrument(observed_factors):
+    """Next period's investment is 0.5 * skills + 0.7 * income + noise."""
+    model = _cf_model_with_control()
+    investment = replace(
+        model.factors["investment"], transition_function=_investment_with_instrument
+    )
+    model = model._replace(
+        factors={**model.factors, "investment": investment},
+        observed_factors=observed_factors,
+    )
+    slots = (
+        (0, "skills"),
+        (0, "investment"),
+        (0, "income"),
+        (0, "ses"),
+        (1, "skills"),
+        (1, "investment"),
+    )
+    b_matrix = np.eye(6)
+    b_matrix[5, [0, 2, 5]] = [0.5, 0.7, 0.01]
+    structural = _make_structural(
+        np.zeros((1, 6)), (b_matrix @ b_matrix.T)[None], slots
+    )
 
     result = simulate_and_regress(
         structural,
-        processed,
+        process_model(model),
         model,
         mixture_weights=np.array([1.0]),
-        n_draws=2000,
+        n_draws=4000,
         seed=0,
     )
 
-    assert ("transition", 0, "skills", "self_coef") in result.production_params.index
+    params = result.production_params["value"]
+    got = {
+        name: params[("transition", 0, "investment", name)]
+        for name in ("b_skills", "b_income")
+    }
+    assert got == pytest.approx({"b_skills": 0.5, "b_income": 0.7}, abs=1e-3)
 
 
 def test_simulate_and_regress_naive_path_is_biased():
