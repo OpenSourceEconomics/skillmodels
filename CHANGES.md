@@ -116,9 +116,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - `get_maximization_inputs` returns `scores`, the derivatives of the per-observation
   log-likelihoods. `estimate_chs` uses them for the standard errors in place of
   numerical derivatives. Set `estimate_ml_options={"jacobian": None}` for the latter.
-- `estimate_chs` returns standard errors also for data on one person.
 - `estimate_chs` raises an error for optimizers that need a least-squares or likelihood
-  structure.
+  structure or are not installed, before it computes start values.
 - The configuration records (`ModelSpec`, `FactorSpec`, `CorrectionSpec`,
   `AnchoringSpec`, `Normalizations`, the measurement models and the three estimation
   options classes) are Pydantic dataclasses that validate every field and every

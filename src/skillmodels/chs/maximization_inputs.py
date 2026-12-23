@@ -110,10 +110,8 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
             - It is not jitted and thus faster on the first call and debuggable
             - It will add intermediate results as additional entries in the returned
               dictionary. Those can be used for debugging and plotting.
-        gradient: The gradient of the scalar log likelihood
-            function with respect to the parameters.
-        loglike_and_gradient: Combination of loglike and
-            loglike_gradient that is faster than calling the two functions separately.
+        loglike_and_gradient: The scalar log likelihood and its gradient
+            with respect to the parameters.
         scores: The derivatives of the per-observation log likelihoods, an array
             with one row per observation and one column per parameter. The rows are
             in the order of ``loglikeobs``, the columns in that of
@@ -124,8 +122,6 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         params_template: Parameter DataFrame with correct index and
             bounds. The value column is empty except for the fixed constraints, which
             are set including the bounds.
-        data_aug: DataFrame with augmented data. If model contains
-            endogenous factors, we double up the number of periods in order to add
 
     """
     _fail_if_unsupported_measurements(model_spec)
@@ -301,7 +297,8 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         n_bad = int((~np.isfinite(out).all(axis=1)).sum())
         if n_bad:
             warnings.warn(
-                f"The scores of {n_bad} observations are not finite.",
+                f"The scores of {n_bad} observations are not finite. Standard errors "
+                "that are based on these scores are NaN.",
                 UserWarning,
                 stacklevel=2,
             )
