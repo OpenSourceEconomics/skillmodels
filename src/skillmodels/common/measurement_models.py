@@ -65,7 +65,8 @@ class TobitMeasurement:
 
     `lower` / `upper` are the known censoring bounds; `None` disables that side.
     At least one bound must be finite. Observations equal to a bound are treated as
-    censored (tail mass); interior observations use the normal density.
+    censored (tail mass); interior observations use the normal density. Observations
+    beyond a bound raise an error.
     """
 
     lower: ConfigFloat | None = 0.0
@@ -208,8 +209,8 @@ def classify_observations(
 ) -> np.ndarray:
     """Return the `ObservationEvent` code of each value of one measurement.
 
-    As in `measurement_loglik`, a Tobit value is censored at a finite bound if it is at
-    or beyond the bound, or equal to the bound rounded to 32 bit.
+    A Tobit value is censored if it equals a bound, also if the bound was rounded to 32
+    bit.
 
     Args:
         values: 1d float64 array of submitted values; NaN marks a missing value.
@@ -223,8 +224,8 @@ def classify_observations(
 
     Raises:
         ValueError: If a probit value is not 0 or 1, an ordered-probit value is not
-            an integer code in `0..n_categories-1`, or a limited-family value is
-            infinite.
+            an integer code in `0..n_categories-1`, a limited-family value is
+            infinite, or a Tobit value is beyond a bound.
 
     """
     values = np.asarray(values, dtype=np.float64)
@@ -265,8 +266,16 @@ def classify_observations(
         )
     else:
         # Data stored in 32 bit have the rounded bound.
-        lower_tail = (values <= lower) | (values == np.float32(lower))
-        upper_tail = (values >= upper) | (values == np.float32(upper))
+        lower_tail = (values == lower) | (values == np.float32(lower))
+        upper_tail = (values == upper) | (values == np.float32(upper))
+        beyond = ((values < lower) & ~lower_tail) | ((values > upper) & ~upper_tail)
+        if beyond.any():
+            msg = (
+                f"A Tobit measurement must lie within its censoring bounds ({lower}, "
+                f"{upper}); found {sorted(set(values[beyond].tolist()))[:5]}. Set "
+                "censored values to the bound."
+            )
+            raise ValueError(msg)
     events = np.where(lower_tail, ObservationEvent.LOWER_TAIL, events)
     events = np.where(upper_tail, ObservationEvent.UPPER_TAIL, events)
     return events.astype(np.int8)

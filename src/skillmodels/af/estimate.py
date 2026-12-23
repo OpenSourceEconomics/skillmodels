@@ -29,7 +29,11 @@ from skillmodels.af.validate import (
     validate_af_model,
 )
 from skillmodels.amn.estimate import estimate_amn
-from skillmodels.common.measurement_models import OrderedProbitMeasurement
+from skillmodels.common.measurement_models import (
+    OrderedProbitMeasurement,
+    classify_observations,
+    resolve_measurement_family,
+)
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_model import process_model
 
@@ -363,6 +367,11 @@ def _validate_af_inputs(
             f"AF estimation of ordered-probit measurements {ordered} is not supported."
         )
         raise NotImplementedError(msg)
+    for name, model in model_spec.measurement_models.items():
+        # Raises an error for values that the measurement cannot have.
+        classify_observations(
+            data[name].to_numpy(dtype=float), *resolve_measurement_family(model)
+        )
     missing = [
         factor
         for factor in model_spec.missing_observed_factor_moments
