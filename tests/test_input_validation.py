@@ -1,9 +1,11 @@
 """Admission rules of the configuration records and the public entry points."""
 
+import copy
 import pickle
 from types import MappingProxyType
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from skillmodels import (
@@ -16,6 +18,7 @@ from skillmodels import (
     TobitMeasurement,
 )
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
+from skillmodels.chs.maximization_inputs import _get_jnp_params_vec
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
 from skillmodels.common.process_model import process_model
 from skillmodels.common.simulate_data import _convert_policy_periods
@@ -123,11 +126,21 @@ def test_entry_point_converts_numbers_in_containers_and_refuses_booleans() -> No
 
 
 def test_mutable_values_in_nested_containers_are_frozen() -> None:
+    class ListSubclass(list):
+        pass
+
     inner = [1]
+    other = ListSubclass([1])
     options = CHSEstimationOptions(
-        optimizer_options={"a": (inner,), "b": MappingProxyType({"c": inner})}
+        optimizer_options={
+            "a": (inner,),
+            "b": MappingProxyType({"c": inner}),
+            "d": other,
+        }
     )
     inner.append(2)
+    other.append(2)
+    assert options.optimizer_options["d"] == (1,)
     assert options.optimizer_options["a"] == ((1,),)
     assert options.optimizer_options["b"]["c"] == (1,)
 
@@ -154,12 +167,91 @@ def test_fixed_constraint_refuses_a_bool() -> None:
 
 
 @pytest.mark.parametrize(
-    "change", [{"effect_size": "1"}, {"standard_deviation": True}, {"extra": 1}]
+    "change",
+    [
+        {"effect_size": "1"},
+        {"standard_deviation": True},
+        {"standard_deviation": np.True_},
+        {"extra": 1},
+        {"factor": "unknown"},
+        {"period": 8},
+        {"period": None, "aug_period": -1},
+    ],
 )
 def test_policies_refuse_wrong_fields(change) -> None:
-    policy = {"period": 0, "factor": "a", "effect_size": 1, "standard_deviation": 0}
-    info = process_model(MODEL2).endogenous_factors_info
-    converted = _convert_policy_periods([policy], info)[0]
+    policy = {
+        "period": np.int64(7),
+        "factor": "fac1",
+        "effect_size": np.float64(1),
+        "standard_deviation": 0,
+    }
+    model = process_model(MODEL2)
+    args = model.endogenous_factors_info, model.dimensions
+    converted = _convert_policy_periods([policy], *args)[0]
     assert type(converted["effect_size"]) is float
+    assert converted["aug_period"] == 7
     with pytest.raises(SimulationCallError):
-        _convert_policy_periods([policy | change], info)
+        _convert_policy_periods([policy | change], *args)
+
+
+@pytest.mark.parametrize(
+    ("factor", "change"),
+    [
+        ("measurement_models", {"y": {"family": "tobit", "lowr": -1.0}}),
+        ("measurement_models", {"y": {"kind": "probit"}}),
+        ("measurement_models", {"y": {"family": "probit", "lower": 0.0}}),
+        ("measurement_models", {"y": {"family": "ordered_probit"}}),
+        ("factors", {"f": {"measurements": [["y"]], "is_endogenus": True}}),
+        ("factors", {"f": {"is_endogenous": True}}),
+        (
+            "factors",
+            {
+                "f": {
+                    "measurements": [["y"]],
+                    "normalizations": {"loadings": [{"y": 1}], "intercept": [{}]},
+                }
+            },
+        ),
+    ],
+)
+def test_from_dict_refuses_unknown_and_missing_nested_keys(factor, change) -> None:
+    valid = {"factors": {"f": {"measurements": [["y"]]}}}
+    ModelSpec.from_dict(valid)
+    with pytest.raises(ModelSpecInitializationError):
+        ModelSpec.from_dict(valid | {factor: change})
+
+
+def test_from_dict_leaves_its_input_unchanged() -> None:
+    d = {
+        "factors": {
+            "f": {
+                "measurements": [["y"]],
+                "normalizations": {"loadings": [{"y": 1}]},
+                "is_endogenous": True,
+                "correction": {"instruments": ["z"]},
+            }
+        },
+        "observed_factors": ["x"],
+        "measurement_models": {"y": {"family": "tobit", "lower": 1}},
+    }
+    before = copy.deepcopy(d)
+    ModelSpec.from_dict(d)
+    assert d == before
+
+
+def test_entry_point_names_the_parameter_of_a_number_out_of_range() -> None:
+    @entry_point(DIAGNOSTICS_CONF)
+    def f(x: float) -> float:
+        return x
+
+    with pytest.raises(DiagnosticsCallError, match="Parameter x"):
+        f(10**400)
+
+
+@pytest.mark.parametrize("dtype", [bool, str, object])
+def test_likelihood_refuses_params_that_are_not_numbers(dtype) -> None:
+    index = pd.MultiIndex.from_tuples([("a", 0, "b", "c")])
+    params = pd.DataFrame({"value": [1]}, index=index)
+    assert _get_jnp_params_vec(params, index).tolist() == [1.0]
+    with pytest.raises(TypeError, match="must be numeric"):
+        _get_jnp_params_vec(params.astype(dtype), index)

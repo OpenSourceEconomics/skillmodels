@@ -73,7 +73,7 @@ def _make_immutable(value: Any) -> Any:  # noqa: ANN401
         return MappingProxyType({k: _make_immutable(v) for k, v in value.items()})
     if isinstance(value, set):
         return frozenset(_make_immutable(v) for v in value)
-    if type(value) in (list, tuple):
+    if isinstance(value, list) or type(value) is tuple:
         return tuple(_make_immutable(v) for v in value)
     return value
 

@@ -845,4 +845,8 @@ def _get_jnp_params_vec(params: pd.DataFrame, target_index: pd.MultiIndex) -> Ar
             msg += f"Your params have missing entries: {missing_entries}. "
         raise ValueError(msg)
 
+    dtype = params["value"].dtype
+    if not pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype):
+        msg = f"The value column of params must be numeric, but has dtype {dtype}."
+        raise TypeError(msg)
     return jnp.array(params.reindex(target_index)["value"].to_numpy(dtype=float))

@@ -90,7 +90,7 @@ def entry_point[**P, R](
                     bound.arguments[name] = _convert_numbers(
                         bound.arguments[name], _members(numeric[name])
                     )
-                except TypeError as error:
+                except (TypeError, OverflowError) as error:
                     msg = f"Parameter {name}: {error}"
                     raise conf.violation_param_type(msg) from error
             return checked(*bound.args, **bound.kwargs)

@@ -106,8 +106,18 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   `AMNEstimationOptions(optimizer_options=None)` likewise. `ModelSpec.factors` is a
   field rather than a property.
 - Policies of `simulate_dataset` and `simulate_policy_effect` accept only the documented
-  keys, with numbers for `effect_size` and `standard_deviation`.
-- Pickled `ModelSpec` objects of earlier versions can still be loaded.
+  keys, with numbers (also NumPy scalars) for `effect_size` and `standard_deviation`.
+- **Breaking:** a policy with `"period"` on an endogenous factor shifts the value of the
+  factor in that period. It shifted the value carried over from the previous period, so
+  the effect was scaled by the coefficient of the lag. Policies in the last period are
+  applied; they were ignored. An unknown factor, or a period in which the factor has no
+  value, raises `SimulationCallError`.
+- `ModelSpec.from_dict` also refuses unknown keys of factors, normalizations and
+  measurement models. A misspelled key was ignored.
+- The likelihood functions accept an integer `value` column in the params and refuse
+  strings and booleans.
+- Pickled `ModelSpec` objects of earlier versions can still be loaded. If they contain
+  NumPy scalars, build them again from Python numbers.
 - Public functions convert a Python `int` passed to a `float` parameter to a `float`,
   also inside tuples and lists, and refuse booleans for numbers (`skillmodels._beartype_conf.entry_point`). The test suite checks internal code
   without the numeric tower, so internal code receives exactly the annotated type.

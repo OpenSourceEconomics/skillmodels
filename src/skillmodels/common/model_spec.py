@@ -8,6 +8,7 @@ modified.
 
 from collections.abc import Callable, Mapping
 from dataclasses import field, replace
+from types import MappingProxyType
 from typing import Any, Literal, Self
 
 from pydantic.dataclasses import dataclass
@@ -45,45 +46,35 @@ _ALLOWED_MODEL_SPEC_KEYS = frozenset(
 )
 
 
+_MEASUREMENT_FAMILIES = MappingProxyType(
+    {
+        "gaussian": GaussianMeasurement,
+        "probit": ProbitMeasurement,
+        "tobit": TobitMeasurement,
+        "ordered_probit": OrderedProbitMeasurement,
+    }
+)
+
+
 def _parse_measurement_models(
     spec: Mapping[str, Mapping[str, Any]] | None,
 ) -> dict[str, MeasurementModel]:
     """Build `MeasurementModel` instances from a `from_dict` measurement_models map.
 
-    Each entry is `{family: "gaussian" | "probit" | "tobit" | "ordered_probit",
-    lower?, upper?, interval_columns?, n_categories?}`; `n_categories` is required
-    for `"ordered_probit"`.
+    Each entry has the key `family` (default `"gaussian"`) and the fields of the
+    record of that family. The record refuses all other keys.
     """
-    if not spec:
-        return {}
     models: dict[str, MeasurementModel] = {}
-    for name, cfg in spec.items():
+    for name, cfg in (spec or {}).items():
         family = cfg.get("family", "gaussian")
-        if family == "gaussian":
-            models[name] = GaussianMeasurement()
-        elif family == "probit":
-            models[name] = ProbitMeasurement()
-        elif family == "tobit":
-            columns = cfg.get("interval_columns")
-            models[name] = TobitMeasurement(
-                lower=cfg.get("lower", 0.0),
-                upper=cfg.get("upper"),
-                interval_columns=columns,
-            )
-        elif family == "ordered_probit":
-            if "n_categories" not in cfg:
-                msg = (
-                    f"measurement_models['{name}'] has family 'ordered_probit' and "
-                    "needs 'n_categories'."
-                )
-                raise ValueError(msg)
-            models[name] = OrderedProbitMeasurement(n_categories=cfg["n_categories"])
-        else:
+        if family not in _MEASUREMENT_FAMILIES:
             msg = (
                 f"measurement_models['{name}'] has unknown family '{family}'; "
-                "expected 'gaussian', 'probit', 'tobit', or 'ordered_probit'."
+                f"expected one of {sorted(_MEASUREMENT_FAMILIES)}."
             )
             raise ValueError(msg)
+        fields = {key: value for key, value in cfg.items() if key != "family"}
+        models[name] = _MEASUREMENT_FAMILIES[family](**fields)
     return models
 
 
@@ -312,10 +303,10 @@ class ModelSpec:
             A ModelSpec instance.
 
         Raises:
-            ModelSpecInitializationError: If `d` contains an unrecognized top-level
-                key. Silently dropping unknown keys hides typos and stale config
-                blocks (e.g. an `estimation_options` mapping whose settings never
-                take effect).
+            ModelSpecInitializationError: If `d` or a dictionary in it contains an
+                unrecognized key. Silently dropping unknown keys hides typos and stale
+                config blocks (e.g. an `estimation_options` mapping whose settings
+                never take effect).
 
         """
         unknown = set(d) - _ALLOWED_MODEL_SPEC_KEYS
@@ -329,30 +320,18 @@ class ModelSpec:
         factors = {}
         auto_instruments: list[str] = []
         for name, spec in d["factors"].items():
-            correction = None
+            fields = dict(spec)
             if "correction" in spec:
-                cd = spec["correction"]
-                correction = CorrectionSpec(**cd)
+                correction = CorrectionSpec(**spec["correction"])
+                fields["correction"] = correction
                 auto_instruments.extend(
                     i for i in correction.instruments if i not in auto_instruments
                 )
-            normalizations = None
             if "normalizations" in spec:
-                nd = spec["normalizations"]
-                normalizations = Normalizations(
-                    loadings=nd["loadings"],
-                    intercepts=nd.get("intercepts", [{} for _ in nd["loadings"]]),
-                )
-            factors[name] = FactorSpec(
-                measurements=spec["measurements"],
-                normalizations=normalizations,
-                is_endogenous=spec.get("is_endogenous", False),
-                transition_function=spec.get("transition_function"),
-                has_production_shock=spec.get("has_production_shock", True),
-                has_initial_distribution=spec.get("has_initial_distribution", True),
-                af_state_role=spec.get("af_state_role", "dynamic"),
-                correction=correction,
-            )
+                nd = dict(spec["normalizations"])
+                nd.setdefault("intercepts", [{} for _ in nd.get("loadings", ())])
+                fields["normalizations"] = Normalizations(**nd)
+            factors[name] = FactorSpec(**fields)
 
         anchoring = None
         if "anchoring" in d:
