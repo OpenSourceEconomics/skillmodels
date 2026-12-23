@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
+import skillmodels.common.transition_functions as t_f_module
 from skillmodels.common.constraints import (
     FixedConstraintWithValue,
     _get_anchoring_constraints,
@@ -76,7 +77,7 @@ def test_reconcile_start_to_equality_propagates_fixed_member_value():
     When a pairwise-equality group contains a `FixedConstraintWithValue` member,
     the shared start value must be that fixed value, so that enforcing the fix and
     then reconciling do not fight each other; averaging would move the fixed
-    coordinate off its target. Regression for audit finding F10.
+    coordinate off its target.
     """
     names = ["category", "period", "name1", "name2"]
     index = pd.MultiIndex.from_tuples(
@@ -120,7 +121,7 @@ def test_reconcile_start_to_equality_raises_on_conflicting_fixed_members():
         reconcile_start_to_equality(params, [pairwise, *fixed])
 
 
-def _corr_model_processed():
+def _corr_model_processed(transition_function: str | None = None):
     """Process a correction model: an endogenous investment + an instrument."""
     from dataclasses import replace  # noqa: PLC0415
 
@@ -134,6 +135,10 @@ def _corr_model_processed():
     }
     model = MODEL2._replace(factors=new_factors)._replace(stagemap=None)
     model = model._replace(observed_factors=("inv_z",))
+    if transition_function is not None:
+        model = model.with_transition_functions(
+            dict.fromkeys(MODEL2.factors, transition_function)
+        )
     return process_model(model)
 
 
@@ -218,8 +223,9 @@ def test_constant_factor_shock_constraints_only_target_existing_rows() -> None:
         and c.loc[0] == "shock_sds"
     ]
     assert shock_fixes, "the constant factor must have its shocks pinned to 0"
+    locs = set(index)
     for c in shock_fixes:
-        assert c.loc in index, f"orphan shock constraint {c.loc} not in params index"
+        assert c.loc in locs, f"orphan shock constraint {c.loc} not in params index"
 
 
 def test_transition_simplex_constraints_only_target_existing_rows() -> None:
@@ -280,6 +286,43 @@ def test_transition_simplex_constraints_only_target_existing_rows() -> None:
         assert loc in index, (
             f"orphan transition simplex constraint {loc} not in params index"
         )
+
+
+_LAWS_WITH_PARAMS = sorted(
+    name.removeprefix("params_")
+    for name in vars(t_f_module)
+    if name.startswith("params_") and name != "params_constant"
+)
+
+
+@pytest.mark.parametrize("law", _LAWS_WITH_PARAMS)
+def test_no_production_parameter_of_an_instrument_is_free(law) -> None:
+    processed = _corr_model_processed(law)
+    labels = processed.labels
+    constraints = get_constraints(
+        update_info=processed.update_info,
+        labels=labels,
+        dimensions=processed.dimensions,
+        anchoring_info=processed.anchoring,
+        normalizations=processed.normalizations,
+        endogenous_factors_info=processed.endogenous_factors_info,
+        bounds_distance=1e-8,
+    )
+    pinned = {c.loc for c in constraints if isinstance(c, FixedConstraintWithValue)}
+    meas_types = processed.endogenous_factors_info.aug_periods_to_aug_period_meas_types
+    production = [
+        p for p, m in meas_types.items() if m == MeasurementType.ENDOGENOUS_FACTORS
+    ][:-1]
+    names = getattr(t_f_module, f"params_{law}")(labels.all_factors)
+
+    free = [
+        (period, name)
+        for period in production
+        for name in names
+        if "inv_z" in name and ("transition", period, "fac1", name) not in pinned
+    ]
+
+    assert not free
 
 
 def test_get_constraints_pins_instrument_out_of_production() -> None:
@@ -360,14 +403,14 @@ def _to_dict(c: om.constraints.Constraint) -> dict[str, Any]:
     if isinstance(c, FixedConstraintWithValue):
         return {"loc": c.loc, "type": "fixed", "value": c.value}
     if isinstance(c, om.PairwiseEqualityConstraint):
-        locs = [s.keywords["loc"] for s in c.selectors]  # ty: ignore[unresolved-attribute]
+        locs = [s.keywords["loc"] for s in c.selectors]  # ty: ignore[missing-attribute]
         return {"loc": locs, "type": "pairwise_equality"}
     if isinstance(c, om.ProbabilityConstraint):
-        return {"loc": c.selector.keywords["loc"], "type": "probability"}  # ty: ignore[unresolved-attribute]
+        return {"loc": c.selector.keywords["loc"], "type": "probability"}  # ty: ignore[missing-attribute]
     if isinstance(c, om.IncreasingConstraint):
-        return {"loc": c.selector.keywords["loc"], "type": "increasing"}  # ty: ignore[unresolved-attribute]
+        return {"loc": c.selector.keywords["loc"], "type": "increasing"}  # ty: ignore[missing-attribute]
     if isinstance(c, om.EqualityConstraint):
-        return {"loc": c.selector.keywords["loc"], "type": "equality"}  # ty: ignore[unresolved-attribute]
+        return {"loc": c.selector.keywords["loc"], "type": "equality"}  # ty: ignore[missing-attribute]
     raise TypeError(type(c))
 
 
@@ -843,3 +886,89 @@ def test_probit_scale_constraints_fix_every_probit_meas_sd_to_one() -> None:
         (("meas_sds", 0, "alive", "-"), 1.0),
         (("meas_sds", 1, "alive", "-"), 1.0),
     ]
+
+
+def _sds_of_alive(values, *, lower: float = -np.inf) -> tuple[pd.DataFrame, list]:
+    index = pd.MultiIndex.from_tuples(
+        [("meas_sds", t, "alive", "-") for t in range(len(values))],
+        names=["category", "aug_period", "name1", "name2"],
+    )
+    params = pd.DataFrame(
+        {"value": values, "lower_bound": lower, "upper_bound": np.inf}, index=index
+    )
+    return params, list(index)
+
+
+def _linear_constraint(selector, *, weights, value) -> om.LinearConstraint:
+    return om.LinearConstraint(selector=selector, weights=weights, value=value)
+
+
+def test_projection_of_start_values_keeps_fixed_parameters() -> None:
+    params, locs = _sds_of_alive([0.9, 0.5])
+    constraints = [
+        FixedConstraintWithValue(loc=locs[0], value=0.9),
+        _linear_constraint(lambda p: p["value"], weights=1.0, value=0.0),
+    ]
+    projected = project_start_to_linear_equalities(params, constraints)
+    np.testing.assert_allclose(projected["value"], [0.9, -0.9])
+
+
+@pytest.mark.parametrize("pairwise", [True, False])
+def test_projection_of_start_values_keeps_equality_groups(pairwise) -> None:
+    params, locs = _sds_of_alive([1.0, 1.0, 3.0])
+    if pairwise:
+        tie = om.PairwiseEqualityConstraint(
+            selectors=[functools.partial(select_by_loc, loc=[loc]) for loc in locs[:2]]
+        )
+    else:
+        tie = om.EqualityConstraint(functools.partial(select_by_loc, loc=locs[:2]))
+    linear = _linear_constraint(
+        lambda p: p["value"].iloc[1:], weights=np.array([1.0, -1.0]), value=0.0
+    )
+    projected = project_start_to_linear_equalities(params, [tie, linear])["value"]
+    assert projected.iloc[0] == pytest.approx(projected.iloc[1])
+    assert projected.iloc[1] == pytest.approx(projected.iloc[2])
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        lambda p: p,
+        lambda p: p["value"],
+        lambda p: p["value"].droplevel("name2"),
+        lambda p: p["value"].to_numpy(),
+    ],
+)
+def test_projection_of_start_values_accepts_the_selectors_of_optimagic(
+    selector,
+) -> None:
+    params, _ = _sds_of_alive([1.0, 2.0])
+    constraint = _linear_constraint(selector, weights=1.0, value=5.0)
+    projected = project_start_to_linear_equalities(params, [constraint])
+    np.testing.assert_allclose(projected["value"], [2.0, 3.0])
+
+
+def test_projection_of_start_values_accepts_a_single_parameter() -> None:
+    params, locs = _sds_of_alive([1.0, 2.0])
+    constraint = _linear_constraint(
+        lambda p: p.loc[locs[1], "value"], weights=2.0, value=6.0
+    )
+    projected = project_start_to_linear_equalities(params, [constraint])
+    np.testing.assert_allclose(projected["value"], [1.0, 3.0])
+
+
+def test_projection_of_start_values_refuses_to_leave_the_bounds() -> None:
+    params, _ = _sds_of_alive([0.1, 2.1], lower=0.001)
+    constraint = _linear_constraint(lambda p: p["value"], weights=1.0, value=1.0)
+    with pytest.raises(ValueError, match="violate the bounds"):
+        project_start_to_linear_equalities(params, [constraint])
+
+
+def test_projection_of_start_values_refuses_contradictions() -> None:
+    params, locs = _sds_of_alive([1.0, 2.0])
+    constraints = [
+        *(FixedConstraintWithValue(loc=loc, value=1.0) for loc in locs),
+        _linear_constraint(lambda p: p["value"], weights=1.0, value=1.0),
+    ]
+    with pytest.raises(ValueError, match="No start point"):
+        project_start_to_linear_equalities(params, constraints)

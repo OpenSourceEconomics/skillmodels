@@ -88,7 +88,7 @@ the knot is exactly $\beta_j$ (plus any interaction terms), and the convex or co
 tail is confined to values below it.
 
 Both one-sided squares are continuously differentiable in $s_j$ and in $\kappa_j$, so
-the unscented filter, the gradient and the optimiser see a smooth function.
+the likelihood has a continuous gradient.
 
 **Nesting**: with $\gamma^+_j = \gamma^-_j = \gamma_j$ the function is a `translog`
 whose linear coefficients are shifted by $-2\gamma_j\kappa_j$ and whose constant is
@@ -98,8 +98,21 @@ shifted by $\sum_j \gamma_j \kappa_j^2$; with all knots at zero as well it equal
 **Knots** are parameters, one per factor, estimated by default. To fix a knot (e.g. to
 profile the likelihood over a grid of knots), fix the parameter
 `("transition", period, factor, "<regressor> knot")` like any other parameter, e.g. via
-`fixed_params`. A knot is not identified when its two curvature coefficients are equal
-(zero included): the knot is then absorbed by the linear term and the constant.
+`fixed_params`. In CHS models with endogenous factors, `period` is the *augmented*
+period: production of the states between calendar periods `t` and `t + 1` is augmented
+period `2 * t + 1`. A pin at an even period leaves the production knot free.
+
+A knot is not identified in two cases:
+
+- Its two curvature coefficients are equal (zero included). The linear term and the
+  constant then absorb the knot. If you fix both curvatures to zero, fix the knot too.
+- All values of the factor lie on one side of the knot. The coefficient of the other
+  side then has no effect, and the knot can drift far away while the optimizer still
+  reports success. Standard errors have no meaning there.
+
+Prefer to fix the knot, to profile the likelihood over a grid of knots, or to bound the
+knot to the range of the factor. If you estimate it freely, check that it lies well
+inside that range.
 
 There is no clipping. A convex tail can still produce an unstable fixed point far from
 the data, so check the fixed points of the estimated equations before using them as a

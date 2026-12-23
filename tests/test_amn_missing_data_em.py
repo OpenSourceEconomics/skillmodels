@@ -177,7 +177,7 @@ def test_missing_data_em_raises_on_never_observed_column_by_default():
     A column observed in no row contributes nothing to the likelihood: its mean
     and (co)variances are arbitrary, not estimated. Returning a neutral seed for
     it silently feeds noise into the downstream structural moments, so standalone
-    estimation must fail loudly rather than warn. Regression for audit finding F7.
+    estimation must fail loudly rather than warn.
     """
     rng = np.random.default_rng(5)
     data = rng.normal(size=(200, 3))
@@ -195,7 +195,7 @@ def test_missing_data_em_allows_never_observed_column_when_opted_in():
     When the missing-data EM only seeds an estimator that re-fits every parameter
     from the data (e.g. `estimate_chs`), a never-observed column dropped by row
     subsampling must not crash the pipeline; it falls back to a neutral seed and
-    warns. Regression for audit finding F7.
+    warns.
     """
     rng = np.random.default_rng(5)
     data = rng.normal(size=(200, 3))

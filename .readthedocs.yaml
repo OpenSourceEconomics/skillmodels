@@ -3,6 +3,7 @@ version: 2
 build:
   os: ubuntu-24.04
   tools:
+    # Not used: pixi installs the project's Python. 3.14 is the newest one here.
     python: '3.14'
     nodejs: '22'
   jobs:

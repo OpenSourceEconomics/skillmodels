@@ -8,6 +8,7 @@ and one `("cutpoints", aug_period, y, "cutpoint_k")` row per `k = 1..K-1` and pe
 with `cutpoint_1` fixed to 0 and the cutpoints of one period increasing.
 """
 
+import itertools
 import math
 
 import numpy as np
@@ -206,12 +207,14 @@ def test_first_cutpoint_and_error_sd_are_fixed() -> None:
 
 
 def test_cutpoints_of_a_period_are_constrained_to_increase() -> None:
-    increasing = [
-        c for c in _inputs()["constraints"] if isinstance(c, om.IncreasingConstraint)
-    ]
+    linear = [c for c in _inputs()["constraints"] if isinstance(c, om.LinearConstraint)]
     template = _inputs()["params_template"]
-    selected = [list(c.selector(template).index) for c in increasing]
-    assert selected == [_cutpoint_locs(p) for p in range(3)]
+    selected = [list(c.selector(template).index) for c in linear]
+    assert selected == [
+        list(pair) for p in range(3) for pair in itertools.pairwise(_cutpoint_locs(p))
+    ]
+    # Neighbours keep a distance: an empty category has no finite gradient.
+    assert all(list(c.weights) == [-1.0, 1.0] and c.lower_bound > 0 for c in linear)
 
 
 def test_seeded_start_cutpoints_start_at_zero_and_increase() -> None:

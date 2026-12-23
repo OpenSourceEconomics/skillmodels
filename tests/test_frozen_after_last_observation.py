@@ -17,6 +17,7 @@ from numpy.testing import assert_allclose
 
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
+from skillmodels.common.decorators import register_params
 from skillmodels.common.model_spec import FactorSpec, ModelSpec
 
 jax.config.update("jax_enable_x64", True)
@@ -31,21 +32,21 @@ REFERENCE_FILE = (
 )
 
 
-def _model() -> ModelSpec:
+def _model(n_periods: int = N_PERIODS, transition="translog") -> ModelSpec:
     factors = {
         f: FactorSpec(
-            measurements=((f"{f}_m1", f"{f}_m2"),) * N_PERIODS,
-            transition_function="translog",
+            measurements=((f"{f}_m1", f"{f}_m2"),) * n_periods,
+            transition_function=transition,
         )
         for f in LATENT
     }
     return ModelSpec(factors=factors)
 
 
-def _data() -> pd.DataFrame:
+def _data(n_periods: int = N_PERIODS) -> pd.DataFrame:
     rng = np.random.default_rng(0)
     idx = pd.MultiIndex.from_product(
-        [range(N_PERSONS), range(N_PERIODS)], names=["id", "period"]
+        [range(N_PERSONS), range(n_periods)], names=["id", "period"]
     )
     cols = [f"{f}_m{j}" for f in LATENT for j in (1, 2)]
     df = pd.DataFrame(rng.normal(size=(len(idx), len(cols))), index=idx, columns=cols)
@@ -109,13 +110,46 @@ def test_gradient_matches_finite_differences_with_exploding_post_exit_prediction
     step = 1e-6
     numerical = []
     for i in np.flatnonzero(free):
-        up, down = params.copy(), params.copy()
-        up.iloc[i, up.columns.get_loc("value")] += step
-        down.iloc[i, down.columns.get_loc("value")] -= step
+        change = step * (np.arange(len(params)) == i)
+        up = params.assign(value=params["value"] + change)
+        down = params.assign(value=params["value"] - change)
         numerical.append(
             (float(inputs["loglike"](up)) - float(inputs["loglike"](down))) / (2 * step)
         )
     assert_allclose(np.asarray(grad)[free], numerical, rtol=1e-5, atol=1e-5)
+
+
+def test_gradient_is_finite_with_many_periods_after_the_last_observation() -> None:
+    n_periods = 14
+    inputs = get_maximization_inputs(
+        _model(n_periods),
+        _data(n_periods),
+        chs_options=CHSEstimationOptions(start_params_strategy="none"),
+    )
+    params = _params(inputs["params_template"], squares=1.0, seed=None)
+    _, grad = inputs["loglike_and_gradient"](params)
+    assert np.isfinite(np.asarray(grad)).all()
+
+
+@register_params(params=["scale", "exponent"])
+def _power_law(fac1, params):
+    return params["scale"] * fac1 ** params["exponent"]
+
+
+def test_gradient_is_finite_if_the_transition_is_undefined_at_zero() -> None:
+    inputs = get_maximization_inputs(
+        _model(transition=_power_law),
+        _data() + 5.0,
+        chs_options=CHSEstimationOptions(start_params_strategy="none"),
+    )
+    params = _params(inputs["params_template"], squares=0.0, seed=None)
+    category = params.index.get_level_values("category")
+    name2 = params.index.get_level_values("name2")
+    params.loc[category == "initial_states", "value"] = 5.0
+    params.loc[name2 == "scale", "value"] = 5.0**0.2
+    params.loc[name2 == "exponent", "value"] = 0.8
+    _, grad = inputs["loglike_and_gradient"](params)
+    assert np.isfinite(np.asarray(grad)).all()
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
@@ -126,7 +160,7 @@ def test_loglikeobs_equal_reference_values(inputs: dict, seed: int) -> None:
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
-def test_gradient_equals_reference_values_where_finite(inputs: dict, seed: int) -> None:
+def test_gradient_equals_reference_values(inputs: dict, seed: int) -> None:
     params = _params(inputs["params_template"], squares=0.6, seed=seed)
     expected = json.loads(REFERENCE_FILE.read_text())["gradient"][str(seed)]
     _, grad = inputs["loglike_and_gradient"](params)

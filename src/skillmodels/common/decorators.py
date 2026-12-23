@@ -86,7 +86,7 @@ def register_params(
     """Register parameter names for a transition function."""
 
     def decorator_register_params(func: Callable) -> Callable:
-        func.__registered_params__ = params  # ty: ignore[unresolved-attribute]
+        func.__registered_params__ = params  # ty: ignore[missing-attribute]
         return func
 
     if callable(func):

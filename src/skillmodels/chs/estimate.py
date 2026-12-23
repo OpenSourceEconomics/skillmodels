@@ -116,6 +116,7 @@ def estimate_chs(
         overlay = start_params["value"].reindex(start.index)
         start.loc[overlay.notna(), "value"] = overlay[overlay.notna()]
 
+    _fail_if_unknown_parameters(start.index, lower_bounds, upper_bounds)
     if lower_bounds is not None:
         replacement = lower_bounds.reindex(start.index)
         locs = replacement.dropna().index
@@ -199,7 +200,7 @@ def _fail_if_bounds_exclude_probit_scale(
             measurement_models=model_spec.measurement_models,
         )
     ]
-    bounds = start.loc[locs, ["lower_bound", "upper_bound"]]
+    bounds = start[start.index.isin(locs)]
     bad = bounds[(bounds["lower_bound"] > 1.0) | (bounds["upper_bound"] < 1.0)]
     if len(bad) > 0:
         msg = (
@@ -207,3 +208,16 @@ def _fail_if_bounds_exclude_probit_scale(
             f"bounds exclude 1 for {list(bad.index)}."
         )
         raise ValueError(msg)
+
+
+def _fail_if_unknown_parameters(
+    params_index: pd.Index,
+    lower_bounds: pd.Series | None,
+    upper_bounds: pd.Series | None,
+) -> None:
+    """Raise if bounds are given for parameters that the model does not have."""
+    for name, bounds in (("lower", lower_bounds), ("upper", upper_bounds)):
+        if bounds is not None and not bounds.index.isin(params_index).all():
+            unknown = list(bounds.index[~bounds.index.isin(params_index)])
+            msg = f"`{name}_bounds` contains parameters not in the model: {unknown}"
+            raise KeyError(msg)

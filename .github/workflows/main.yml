@@ -61,10 +61,10 @@ jobs:
               --deselect tests/test_chs_estimate.py::test_estimate_chs_enforces_user_fixed_constraint_value
       # yamllint enable rule:line-length
     steps:
-      - uses: actions/checkout@v7
-      - uses: prefix-dev/setup-pixi@v0.10.0
+      - uses: actions/checkout@v7.0.1
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
-          pixi-version: v0.74.0
+          pixi-version: v0.87.0
           cache: true
           cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
           environments: tests-cpu
@@ -75,21 +75,33 @@ jobs:
         run: pixi run -e tests-cpu pytest ${{ matrix.pytest_args }}
       - name: Upload coverage report
         if: runner.os == 'Linux'
-        uses: codecov/codecov-action@v7
+        uses: codecov/codecov-action@v7.1.1
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
   run-ty:
     name: Run ty
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: prefix-dev/setup-pixi@v0.10.0
+      - uses: actions/checkout@v7.0.1
         with:
-          pixi-version: v0.74.0
+          # `.ai-instructions` carries the scripts of the local hooks.
+          submodules: true
+      - uses: prefix-dev/setup-pixi@v0.11.4
+        with:
+          pixi-version: v0.87.0
           cache: true
           cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
           frozen: true
-          environments: type-checking
+          environments: tests-cpu
       - name: Run ty
-        run: pixi run --locked -e type-checking prek run ty --all-files
+        run: pixi run --locked -e tests-cpu prek run ty --all-files
+        shell: bash -el {0}
+      - name: Refuse dead internal and test code
+        run: pixi run --locked -e tests-cpu prek run dead-code --all-files
+        shell: bash -el {0}
+      - name: Refuse imprecise annotations
+        run: pixi run --locked -e tests-cpu prek run precise-annotations --all-files
+        shell: bash -el {0}
+      - name: Refuse mutable values and changes to existing objects
+        run: pixi run --locked -e tests-cpu prek run immutability --all-files
         shell: bash -el {0}

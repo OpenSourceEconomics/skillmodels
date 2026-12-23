@@ -6,18 +6,55 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 
 ## Unreleased
 
+- Require Python 3.15.
+- `univariate_densities` draws its figures itself: Plotly 7 removed
+  `create_distplot`, which left every figure empty with only a warning.
+- Update the tooling to the current boilerplate: new pre-commit hooks (codespell, dead
+  code, precise annotations, immutability, stale lock file on push), pixi 0.87, a fresh
+  `pixi.lock`; ty resolves imports from `tests-cpu`, and the `type-checking`
+  environment is gone.
+- Fix AMN start values and estimates of models with a control function: the transition
+  estimates of the skill factors were assigned to the wrong parameters when the
+  transition was not `linear` or a member of the `log_ces` family.
+- Pin `log_ces_general`'s exponents of the excluded instruments, which were free
+  although their shares are zero.
+- CHS integrates missing observed factors out of the likelihood: name the columns with
+  the mean and variance of each factor in `ModelSpec.missing_observed_factor_moments`.
+- **Breaking:** `split_dataset` moved from `get_maximization_inputs` to
+  `CHSEstimationOptions`, and `chs_options` is now required there and in the functions
+  that return individual states.
+- **Breaking:** `ModelSpec.from_dict` rejects unknown top-level keys.
+- **Breaking:** a non-finite likelihood or gradient raises an error. Set
+  `CHSEstimationOptions(error_handling="continue")` to let the optimizer continue.
+- `estimate_chs` accepts `lower_bounds` and `upper_bounds`, and moves the start values
+  onto linear equality constraints. Fixed parameters and equality groups stay as they
+  are; an error is raised if the bounds do not allow it.
+- CHS does not predict persons beyond their last observation. The likelihood is the
+  same, but explosive transitions no longer make its gradient non-finite. The states
+  that `get_individual_states` returns are missing in these periods, so state ranges
+  and variance decompositions leave these persons out and can change.
+- Add the transition function `asymmetric_translog`: a translog whose curvature differs
+  below and above a knot in each factor.
+- Transition plots use the person-periods in which all factors are observed.
 - Support probit and Tobit measurements (`ModelSpec.measurement_models`) in the CHS
   estimator in every period, via an exact half-line update under the Gaussian
   predicted state with moment-matched filtered states.
+- CHS processes the Gaussian measurements of a period before its probit and Tobit
+  measurements, because only the update for the latter is an approximation. The
+  likelihood no longer depends on whether a factor lists a limited measurement first.
+  The rows of the parameter index follow this order, so match saved parameters by
+  index, not by position.
 - Support ordered-probit measurements (`OrderedProbitMeasurement`) in the CHS
   estimator, the shared measurement kernel and `simulate_dataset`, with per-period
-  cutpoint parameters.
+  cutpoint parameters. Neighbouring cutpoints keep a distance of at least
+  `CHSEstimationOptions.bounds_distance`.
 - The shared measurement kernel evaluates the log probability of an ordered-probit
   category with `skillmodels.common.normal_terms.log_normal_interval_mass`, which keeps
   the finite mass and derivatives of arbitrarily narrow categories.
 - `TobitMeasurement(interval_columns=(lo, hi))` observes a person either exactly or
   only by an interval of the latent response read from two data columns, with shared
-  intercept, loadings and error SD (CHS; AF raises `NotImplementedError`).
+  intercept, loadings and error SD (CHS; AF raises `NotImplementedError`). Start values
+  take the mean of the finite ends.
 
 ## 0.1.1
 

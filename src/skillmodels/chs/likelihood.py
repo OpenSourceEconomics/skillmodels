@@ -299,10 +299,12 @@ def predict_if_observed_later(
     """Predict the persons with a later observation; keep all others unchanged.
 
     After the last observed measurement of a person, states and covariances stay at
-    their last filtered values. The predict step runs on placeholder inputs (zero
-    states, identity covariance) for these persons and its result is discarded.
-    The placeholders keep the predict step and its derivatives finite, which a
-    covariance that is predicted over many unobserved periods does not do.
+    their last filtered values. The predict step still runs for these persons and its
+    result is discarded. It always starts from the last filtered values, so its
+    derivatives stay finite. Predictions over many unobserved periods would explode.
+
+    Anchoring outcomes count as observations: persons with an anchoring outcome in
+    every period are never frozen.
 
     Args:
         predict_kwargs: Keyword arguments of `predict_func`, with `states` of shape
@@ -321,18 +323,11 @@ def predict_if_observed_later(
     upper_chols = predict_kwargs["upper_chols"]
     keep_states = observed_later.reshape(-1, 1, 1)
     keep_chols = observed_later.reshape(-1, 1, 1, 1)
-    safe_kwargs = {
-        **predict_kwargs,
-        "states": jnp.where(keep_states, states, 0.0),
-        "upper_chols": jnp.where(
-            keep_chols, upper_chols, jnp.eye(states.shape[-1], dtype=upper_chols.dtype)
-        ),
-    }
     new_states, new_upper_chols = jax.lax.cond(
         is_predict_iteration,
         lambda kwargs: predict_func(**kwargs),
         lambda kwargs: (kwargs["states"], kwargs["upper_chols"]),
-        safe_kwargs,
+        predict_kwargs,
     )
     return (
         jnp.where(keep_states, new_states, states),
@@ -353,9 +348,7 @@ def _scan_body(
     *,
     has_intervals: bool = False,
 ) -> tuple[dict[str, Array], dict[str, Array]]:
-    # ==================================================================================
     # create arguments needed for update
-    # ==================================================================================
     t = loop_args["period"]
     states = carry["states"]
     upper_chols = carry["upper_chols"]
@@ -373,9 +366,7 @@ def _scan_body(
         **{k: loop_args[k] for k in LIMITED_LOOP_KEYS if k in loop_args},
     }
 
-    # ==================================================================================
     # do a measurement or anchoring update
-    # ==================================================================================
     if "is_limited" in loop_args:
         states, upper_chols, log_mixture_weights, loglikes = _mixed_model_update(
             update_kwargs,
@@ -390,9 +381,7 @@ def _scan_body(
             update_kwargs,
         )
 
-    # ==================================================================================
     # create arguments needed for predict step
-    # ==================================================================================
     predict_kwargs = {
         "states": states,
         "upper_chols": upper_chols,
@@ -408,9 +397,7 @@ def _scan_body(
         "observed_factor_vars": observed_factor_vars[t],
     }
 
-    # ==================================================================================
     # Do a predict step for persons observed later; freeze all others
-    # ==================================================================================
     filtered_states = states
     states, upper_chols = predict_if_observed_later(
         predict_kwargs=predict_kwargs,
@@ -454,7 +441,7 @@ def get_limited_loop_args(
         "cut_table": get_cut_table(limited_updates, params),
         "codes_from_values": jnp.asarray(limited_updates.codes_from_values),
         "meas_sds": jnp.where(
-            jnp.asarray(limited_updates.is_unit_scale), 1.0, meas_sds
+            jnp.asarray(limited_updates.codes_from_values), 1.0, meas_sds
         ),
     }
 
