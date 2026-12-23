@@ -190,3 +190,21 @@ def test_process_data_rejects_invalid_probit_values() -> None:
     model = _model({"y2": ProbitMeasurement()})
     with pytest.raises(ValueError, match="probit"):
         _process(model, _data([0.0, 1.0, 0.5], [0.1, 0.2, 0.3]))
+
+
+def test_invalid_values_are_reported_with_measurement_and_period() -> None:
+    model = process_model(_model({"y2": ProbitMeasurement()}))
+    data = pd.DataFrame(
+        {name: [0.0, 0.0, 1.0, 1.0, 0.0, 1.0] for name in ("y1", "y2", "y3")},
+        index=pd.MultiIndex.from_product([range(3), range(2)], names=["id", "period"]),
+    )
+    data.loc[(1, 1), "y2"] = 2.0
+    with pytest.raises(ValueError, match=r"'y2', period 1: A probit .* found \[2.0\]"):
+        process_data(
+            df=data,
+            has_endogenous_factors=False,
+            labels=model.labels,
+            update_info=model.update_info,
+            anchoring_info=model.anchoring,
+            measurement_models={"y2": ProbitMeasurement()},
+        )

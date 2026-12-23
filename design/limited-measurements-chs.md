@@ -180,7 +180,11 @@ of report put them on one scale.
   `lo < y* <= hi` of the latent interval; NaN where no interval is observed; `-inf` /
   `inf` for an open end. `lower` and `upper` may both be `None` with interval columns.
 - Invalid rows raise in `process_data`: a value together with an interval, one NaN end,
-  `lo >= hi`, or two infinite ends.
+  `lo >= hi`, two infinite ends, or a finite end outside the censoring bounds or above
+  1e100 in absolute value.
+- Assumptions: the intervals are the cells of a partition that does not depend on `y*`;
+  whether an observation is a value, an interval or missing does not depend on `y*` or
+  the factors, given the observed data.
 - An integer score treated as continuous maps the observed scores `k_lo, ..., k_hi` to
   the latent interval `(k_lo - 0.5, k_hi + 0.5]`, with an infinite end where the range
   reaches a censoring bound. This is the application's choice, documented on the class.
@@ -195,13 +199,10 @@ predicted state `N(m, P)`, with `μ = a + λ'm`, `s² = σ² + λ'Pλ`:
   `P − Pλλ'P (1 − Var[z])/s²` with the moments of `z ~ N(0,1)` truncated to `(α, β]`
   (`normal_interval_terms`, narrow-safe);
 - `lo = −∞` / `hi = ∞`: the half-line update of §3 with threshold `hi` / `lo`.
-- The width of `(α, β]` is `(hi − lo)/s`, passed to `normal_interval_terms` next to
-  `α` and `β`, because rounding `α` and `β` separately can collapse or distort a
+- The width of `(α, β]` is `(hi − lo)/s`, which `normal_interval_terms` computes from
+  the original ends, because rounding `α` and `β` separately can collapse or distort a
   narrow interval: `(0, 1e-17]` with `μ = 1`, `s = 1` gives `α = β = −1` in float64
-  while `ℓ = −40.5629`. The narrow series takes the width from `(hi − lo)/s`; wide
-  intervals (span above `s`) keep the endpoint formula, whose rounding error is of
-  the order of the formula's own error at the rounded ends. Models without interval
-  columns keep the difference of the standardized cutpoints.
+  while `ℓ = −40.5629`.
 
 This is the ordered-probit interval update of §5 with a free `σ` in `s` and the ends
 taken from the data instead of the cutpoint parameters; the square-root update

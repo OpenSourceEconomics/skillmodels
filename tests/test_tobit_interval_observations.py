@@ -313,11 +313,37 @@ def test_interval_observations_are_half_lines_or_intervals() -> None:
         (np.nan, 0.5, 0.4, "below its upper end"),
         (np.nan, -_INF, _INF, "at least one finite end"),
         (np.nan, 0.5, _UPPER + 0.1, "outside the censoring bounds"),
+        (np.nan, _LOWER - 0.1, 0.5, "outside the censoring bounds"),
     ],
 )
 def test_invalid_interval_observations_raise(value, low, high, match) -> None:
     with pytest.raises(ValueError, match=match):
         _classify([value], [low], [high])
+
+
+def test_interval_ends_stored_in_32_bit_may_equal_a_bound() -> None:
+    bounds = (0.3, 1.6)
+    stored = np.array(bounds, dtype=np.float32).astype(float)
+    assert stored[0] != bounds[0]
+    assert stored[1] > bounds[1]
+    got = classify_observations(
+        np.array([np.nan]),
+        MeasurementFamily.TOBIT,
+        *bounds,
+        interval_bounds=stored[None],
+    )
+    assert got == [E.INTERVAL]
+
+
+def test_an_open_end_is_not_marked_by_a_huge_number() -> None:
+    with pytest.raises(ValueError, match="Mark an open end by -inf or inf"):
+        classify_observations(
+            np.array([np.nan]),
+            MeasurementFamily.TOBIT,
+            -_INF,
+            _INF,
+            interval_bounds=np.array([[0.5, 1e300]]),
+        )
 
 
 def _process(model, data):

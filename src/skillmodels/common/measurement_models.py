@@ -71,6 +71,13 @@ class TobitMeasurement:
     scores `k_lo, ..., k_hi` to the latent interval `(k_lo - 0.5, k_hi + 0.5]`
     (with an infinite end at a censoring bound). Simulation draws the censored value
     for every observation.
+
+    The likelihood is valid if two assumptions hold. The intervals are the cells of a
+    partition that does not depend on `y*`. Whether an observation is a value, an
+    interval or missing does not depend on `y*` or the factors, given the observed data.
+
+    If the intervals of a period have only one finite end in common and no value is
+    observed inside the bounds, the data do not determine the scale: fix or tie `sigma`.
     """
 
     lower: float | None = 0.0
@@ -313,6 +320,10 @@ def classify_observations(
     return events.astype(np.int8)
 
 
+# The derivatives of the likelihood use the square of the standardized ends.
+_LARGEST_INTERVAL_END = 1e100
+
+
 def _with_interval_events(
     events: np.ndarray,
     missing: np.ndarray,
@@ -342,10 +353,21 @@ def _with_interval_events(
         msg = "A Tobit interval needs at least one finite end."
         raise ValueError(msg)
     ends = np.concatenate([lo, hi])
-    if (np.isfinite(ends) & ((ends < lower) | (ends > upper))).any():
+    ends = ends[np.isfinite(ends)]
+    # Data stored in 32 bit have the rounded bound.
+    beyond_lower = (ends < lower) & (ends != np.float32(lower))
+    beyond_upper = (ends > upper) & (ends != np.float32(upper))
+    if (beyond_lower | beyond_upper).any():
         msg = (
             f"A finite end of a Tobit interval lies outside the censoring bounds "
-            f"({lower}, {upper}). Mark an end at or beyond a bound by -inf or inf."
+            f"({lower}, {upper}). Mark an end beyond a bound by -inf or inf."
+        )
+        raise ValueError(msg)
+    if (np.abs(ends) > _LARGEST_INTERVAL_END).any():
+        msg = (
+            "A finite end of a Tobit interval is larger than "
+            f"{_LARGEST_INTERVAL_END:g} in absolute value. Mark an open end by -inf "
+            "or inf."
         )
         raise ValueError(msg)
     interval_events = np.where(
