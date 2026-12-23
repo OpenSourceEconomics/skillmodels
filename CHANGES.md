@@ -28,6 +28,11 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - Models with a control function: fix the first-stage coefficients of the half-periods
   in which they have no effect. They were free, which made the information matrix
   singular.
+- **Breaking:** with a control function, CHS keeps the excluded instruments out of the
+  production of all state factors, as AMN does, not only of the `targets`.
+- AMN: a registered transition function of the investment factor may take an instrument.
+  It was fitted to the values of another factor. Transitions that take a factor without
+  measurements in the period are left out of the estimates, with a warning.
 - The `log_ces` family has finite derivatives at zero weights, and factors with a zero
   weight have no effect, however large their values are.
 - CHS integrates missing observed factors out of the likelihood: name the columns with

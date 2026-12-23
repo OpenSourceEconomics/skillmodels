@@ -16,6 +16,7 @@ but generalises beyond the paper's CES-only case.
 """
 
 import inspect
+import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
@@ -249,9 +250,7 @@ def _resolve_transition_callable(
     For built-in transitions this is the function imported from
     `skillmodels.common.transition_functions`; for user functions it is
     `_make_user_transition_callable(...)` applied to the raw callable on
-    the model spec. A factor that the user callable takes but the design lacks is
-    read past the end of the design row and clamped by `jax` -- a throwaway seed
-    value the CHS MLE re-fits.
+    the model spec. The design must have all factors that it takes.
     """
     factor_spec = model_spec.factors.get(factor)
     if factor_spec is None:
@@ -277,10 +276,7 @@ def _resolve_transition_callable(
         msg = "ProcessedModel has no transition_info; cannot run Stage 3."
         raise ValueError(msg)
     param_names = tuple(transition_info.param_names[factor])
-    absent = [f for f in processed_model.labels.all_factors if f not in regressor_names]
-    wrapped = _make_user_transition_callable(
-        raw, (*regressor_names, *absent), param_names
-    )
+    wrapped = _make_user_transition_callable(raw, tuple(regressor_names), param_names)
     return wrapped, param_names
 
 
@@ -614,7 +610,7 @@ class _ProductionContext:
     """Per-period design context for the Stage-3 production regressions."""
 
     x_design: np.ndarray
-    """All-present-factor design (non-control-function path)."""
+    """All-present-factor design (non-control-function path, registered functions)."""
     present_factor_names: list[str]
     """Names matching `x_design`'s columns."""
     x_design_production: np.ndarray
@@ -649,18 +645,15 @@ def _fit_period_production(
     investment factor's own transition. Only the `CorrectionSpec` instruments are
     excluded; other observed factors remain production inputs.
     Without `run_cf` the regressors are all present factors (legacy behaviour).
+    Registered functions always get all present factors, of which they read their
+    arguments: that of the investment factor may take an instrument, those of the
+    states must not (`process_model` checks it).
 
     Return:
-        Transition / shock_sd parameter rows for this period.
+        Transition / shock_sd parameter rows for this period. A factor has none if
+        its registered function takes a factor that is not in the panel.
 
     """
-    if run_cf:
-        fit_x_design = context.x_design_production
-        fit_names = context.production_factor_names
-    else:
-        fit_x_design = context.x_design
-        fit_names = context.present_factor_names
-
     transition_rows: list[tuple[str, int, str, str, float]] = []
     for factor in processed_model.labels.latent_factors:
         target_col = _slot_column(next_period, factor)
@@ -670,6 +663,24 @@ def _fit_period_production(
         if trans_name == "constant":
             continue
         y = panel[target_col].to_numpy()
+
+        raw = model_spec.factors[factor].transition_function
+        if callable(raw):
+            args = set(inspect.signature(raw).parameters) - {"params"}
+            if absent := sorted(args - set(context.present_factor_names)):
+                warnings.warn(
+                    f"AMN does not estimate the transition function of {factor!r} in "
+                    f"period {period}: it takes {absent}, which have no measurements "
+                    "in that period.",
+                    stacklevel=2,
+                )
+                continue
+        if run_cf and not callable(raw):
+            fit_x_design = context.x_design_production
+            fit_names = context.production_factor_names
+        else:
+            fit_x_design = context.x_design
+            fit_names = context.present_factor_names
 
         inject_cf = run_cf and factor in targets
         cf: np.ndarray | None = None
