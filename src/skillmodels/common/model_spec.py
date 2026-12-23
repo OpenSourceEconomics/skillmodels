@@ -257,6 +257,10 @@ class ModelSpec:
     the same missing input's joint posterior. Such inputs raise `NotImplementedError`;
     zero-variance fills, complete inputs, and terminal-only missing inputs remain
     supported.
+
+    For transitions that use the unscented predict step, one missing value of a factor
+    adds sigma points for all persons and periods. The approximation of the likelihood
+    then differs slightly from that of the same model with complete data.
     """
 
     def __init__(
