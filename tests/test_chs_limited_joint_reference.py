@@ -41,7 +41,7 @@ _FAMILIES = {
 }
 
 
-def _inputs(data: pd.DataFrame, measures=None) -> dict:
+def _inputs(data: pd.DataFrame, measures=None) -> frozendict:
     measures = measures or _MEASURES
     factors = {
         f: FactorSpec(

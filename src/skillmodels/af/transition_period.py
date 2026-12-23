@@ -13,7 +13,7 @@ theta_t once Y_0 and the modeled transition history are conditioned on.
 """
 
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 
 import jax
 import jax.numpy as jnp
@@ -81,8 +81,8 @@ def estimate_transition_period(
     observed_factor_data: Array | None = None,
     start_params: pd.DataFrame | None = None,
     fixed_params: pd.DataFrame | None = None,
-    user_constraints: list[om.constraints.Constraint] | None = None,
-    frames_by_period: Mapping[int, pd.DataFrame] | None = None,
+    user_constraints: tuple[om.constraints.Constraint, ...] | None = None,
+    frames_by_period: frozendict[int, pd.DataFrame] | None = None,
     historical: HistoricalParams | None = None,
 ) -> tuple[AFPeriodResult, ConditionalDistribution]:
     """Estimate a transition period (Step t, t >= 1) of the AF procedure.
@@ -164,7 +164,9 @@ def estimate_transition_period(
         [factors.index(f) for f in state_factors], dtype=jnp.int32
     )
 
-    normalizations = get_normalizations_for_period(model_spec.factors, period=period)
+    normalizations = get_normalizations_for_period(
+        frozendict(model_spec.factors), period=period
+    )
 
     measurements, all_measures, loading_mask, params_template, step_arrays = (
         _assemble_target_measurements(
@@ -209,7 +211,7 @@ def estimate_transition_period(
         period,
     )
 
-    _seed_probability_start_values(
+    params_template = _seed_probability_start_values(
         params_template, transition_constraints, fixed_params
     )
 
@@ -394,11 +396,11 @@ def _assemble_target_measurements(
     endogenous_factors: tuple[str, ...],
     observed_factors: tuple[str, ...],
     measurements: Array,
-    frames_by_period: Mapping[int, pd.DataFrame] | None,
+    frames_by_period: frozendict[int, pd.DataFrame] | None,
     historical: HistoricalParams | None,
-    normalizations: dict[str, dict[tuple[str, str], float]],
+    normalizations: frozendict[str, frozendict[tuple[str, str], float]],
     bounds_distance: float = 0.001,
-) -> tuple[Array, list[str], np.ndarray, pd.DataFrame, AFStepArrays | None]:
+) -> tuple[Array, tuple[str, ...], np.ndarray, pd.DataFrame, AFStepArrays | None]:
     """Build the target measurements, names, loading mask, params template, arrays.
 
     With endogenous or static-persistent factors the target block mixes calendars
@@ -419,7 +421,9 @@ def _assemble_target_measurements(
         for f in state_factors
     )
     if not use_layout:
-        measurements_pt = get_measurements_per_factor(model_spec.factors, period=period)
+        measurements_pt = get_measurements_per_factor(
+            frozendict(model_spec.factors), period=period
+        )
         all_measures = _get_ordered_measures(measurements_pt)
         loading_mask = _build_loading_mask(all_measures, factors, measurements_pt)
         params_index = get_transition_period_params_index(
@@ -468,7 +472,7 @@ def _assemble_target_measurements(
         period=period,
         latent_factors=state_factors,
         transition_info=transition_info,
-        measurements_at_period={},
+        measurements_at_period=frozendict({}),
         controls=controls_names,
         endogenous_factors=endogenous_factors,
         observed_factors=observed_factors,
@@ -478,18 +482,18 @@ def _assemble_target_measurements(
         ),
     )
     params_template = create_af_params_template(
-        params_index, {}, period=period, bounds_distance=bounds_distance
+        params_index, frozendict({}), period=period, bounds_distance=bounds_distance
     )
     params_template = _apply_layout_normalizations(
         params_template, model_spec, target_terms
     )
-    return measurements, all_measures, loading_mask, params_template, step_arrays
+    return measurements, tuple(all_measures), loading_mask, params_template, step_arrays
 
 
 def _factor_infos_from_spec(
     model_spec: ModelSpec,
     endogenous_factors: tuple[str, ...],
-) -> list[AFFactorInfo]:
+) -> tuple[AFFactorInfo, ...]:
     """Build per-factor AF role + measurement info for the layout compiler.
 
     The source-investment calendar is defined only for a *reconstructed* endogenous
@@ -517,7 +521,7 @@ def _factor_infos_from_spec(
         infos.append(
             AFFactorInfo(name=name, role=role, measurements_by_period=spec.measurements)
         )
-    return infos
+    return tuple(infos)
 
 
 def _fail_if_endogenous_precedes_state(
@@ -590,7 +594,7 @@ def _apply_layout_normalizations(
     at `s`, so normalizations must be applied per row's `param_period` rather than at a
     single period (which `create_af_params_template` assumes).
     """
-    params = params_template
+    params = params_template.copy()
     for term in target_terms:
         period = term.param_period
         for factor in term.factor_loadings:
@@ -622,14 +626,14 @@ def _run_transition_optimization(
     n_shock: int,
     shock_factor_indices: Array,
     state_factor_indices_in_latent: Array,
-    all_measures: list[str],
+    all_measures: tuple[str, ...],
     controls_names: tuple[str, ...],
     measurements: Array,
     controls: Array,
     prev_measurements: Array,
     prev_controls: Array,
     loading_mask: np.ndarray,
-    prev_dist_arrays: dict[str, Array | np.ndarray],
+    prev_dist_arrays: frozendict[str, Array | np.ndarray],
     chain_links: tuple[ChainLink, ...],
     obs_factor_values_chain: Array,
     joint_nodes: Array,
@@ -640,9 +644,9 @@ def _run_transition_optimization(
     n_inv_eq_params_per: int,
     obs_factor_values: Array,
     af_options: AFEstimationOptions,
-    transition_constraints: list[om.constraints.Constraint],
+    transition_constraints: tuple[om.constraints.Constraint, ...],
     fixed_params: pd.DataFrame | None,
-    user_constraints: list[om.constraints.Constraint] | None = None,
+    user_constraints: tuple[om.constraints.Constraint, ...] | None = None,
     importance: AFStepArrays | None = None,
 ) -> tuple[pd.DataFrame, om.OptimizeResult]:
     """Build likelihood, run the optimizer, and return updated params.
@@ -751,9 +755,11 @@ def _run_transition_optimization(
     within_step_constraints = filter_within_step_constraints(
         user_constraints, full_params_df.index
     )
-    combined_constraints = (
-        list(transition_constraints) + list(fixed_constraints) + within_step_constraints
-    )
+    combined_constraints = [
+        *transition_constraints,
+        *fixed_constraints,
+        *within_step_constraints,
+    ]
     full_params_df = reconcile_start_to_equality(
         full_params_df, within_step_constraints
     )
@@ -782,7 +788,7 @@ def _collect_transition_constraints(
     factors: tuple[str, ...],
     all_factors: tuple[str, ...],
     period: int,
-) -> list[om.constraints.Constraint]:
+) -> tuple[om.constraints.Constraint, ...]:
     """Collect transition function constraints for the AF optimizer.
 
     Look for `constraints_{function_name}()` in `transition_functions.py`,
@@ -804,7 +810,7 @@ def _collect_transition_constraints(
                     aug_period=period - 1,
                 )
             )
-    return constraints
+    return tuple(constraints)
 
 
 def _extract_prev_measurement_params(
@@ -812,14 +818,14 @@ def _extract_prev_measurement_params(
     model_spec: ModelSpec,
     factors: tuple[str, ...],
     prev_period: int,
-) -> dict[str, Array]:
+) -> frozendict[str, Array]:
     """Extract estimated measurement params from the previous period.
 
     These are used as fixed (known) values when conditioning the transition
     likelihood on individual-specific previous-period data.
     """
     measurements_prev = get_measurements_per_factor(
-        model_spec.factors, period=prev_period
+        frozendict(model_spec.factors), period=prev_period
     )
     all_prev_measures = _get_ordered_measures(measurements_prev)
     loading_mask = _build_loading_mask(all_prev_measures, factors, measurements_prev)
@@ -847,7 +853,7 @@ def _extract_prev_measurement_params(
     ctrl_params_list = _collect_ctrl_params(
         prev_params,
         all_prev_measures,
-        ctrl_names,
+        tuple(ctrl_names),
         prev_period,
     )
     control_params = jnp.array(ctrl_params_list).reshape(
@@ -863,20 +869,22 @@ def _extract_prev_measurement_params(
                 float(prev_params.loc[loc, "value"])  # ty: ignore[invalid-argument-type]
             )
 
-    return {
-        "loading_mask": jnp.array(loading_mask),
-        "loadings_flat": jnp.array(loadings_list),
-        "control_params": control_params,
-        "meas_sds": jnp.array(meas_sds_list),
-    }
+    return frozendict(
+        {
+            "loading_mask": jnp.array(loading_mask),
+            "loadings_flat": jnp.array(loadings_list),
+            "control_params": control_params,
+            "meas_sds": jnp.array(meas_sds_list),
+        }
+    )
 
 
 def _collect_ctrl_params(
     prev_params: pd.DataFrame,
-    measures: list[str],
-    ctrl_names: list[str],
+    measures: tuple[str, ...],
+    ctrl_names: tuple[str, ...],
     prev_period: int,
-) -> list[float]:
+) -> tuple[float, ...]:
     """Collect control parameter values from the previous period's estimate."""
     result = []
     for meas in measures:
@@ -888,7 +896,7 @@ def _collect_ctrl_params(
                 )
             else:
                 result.append(0.0)
-    return result
+    return tuple(result)
 
 
 def _get_raw_transition_functions(
@@ -896,7 +904,7 @@ def _get_raw_transition_functions(
     factors: tuple[str, ...],
     *,
     all_factors: tuple[str, ...],
-    param_names: Mapping[str, tuple[str, ...]],
+    param_names: frozendict[str, tuple[str, ...]],
 ) -> tuple[Callable, ...]:
     """Get the raw (non-vmapped) transition functions for each factor.
 
@@ -968,7 +976,7 @@ def _prepare_transition_inputs(
     transition_info: TransitionInfo,
     factors: tuple[str, ...],
     n_obs: int,
-) -> tuple[dict[str, Array | np.ndarray], int]:
+) -> tuple[frozendict[str, Array | np.ndarray], int]:
     """Pack the period-0 conditional distribution payload for the likelihood.
 
     Returns a dict the transition likelihood reads to seed its on-demand
@@ -1015,19 +1023,20 @@ def _prepare_transition_inputs(
         if f in transition_info.param_names
     )
 
-    return prev_dist_arrays, total_n_transition_params
+    return frozendict(prev_dist_arrays), total_n_transition_params
 
 
 def _seed_probability_start_values(
     params_template: pd.DataFrame,
-    transition_constraints: list[om.constraints.Constraint],
+    transition_constraints: tuple[om.constraints.Constraint, ...],
     fixed_params: pd.DataFrame | None,
-) -> None:
+) -> pd.DataFrame:
     """Seed start values for probability-constrained selectors.
 
     Distribute ``1 - sum(fixed_values)`` uniformly over the unfixed entries
     so the simplex sums to one before optimization.
     """
+    params_template = params_template.copy()
     fixed_loc = set(fixed_params.index) if fixed_params is not None else set()
     for constr in transition_constraints:
         if not isinstance(constr, om.ProbabilityConstraint):
@@ -1044,6 +1053,7 @@ def _seed_probability_start_values(
             params_template.loc[free_prob_idx, "value"] = (1.0 - fixed_sum) / len(
                 free_prob_idx
             )
+    return params_template
 
 
 def _initialize_transition_params(
@@ -1060,7 +1070,7 @@ def _initialize_transition_params(
     observed_factor_data: Array | None = None,
     prev_measurements: Array | None = None,
     af_options: AFEstimationOptions | None = None,
-    normalizations: dict[str, dict[tuple[str, str], float]] | None = None,
+    normalizations: frozendict[str, frozendict[tuple[str, str], float]] | None = None,
 ) -> pd.DataFrame:
     """Initialize transition period parameters with reasonable defaults.
 
@@ -1131,14 +1141,14 @@ def _initialize_transition_params(
             state_factors=state_factors,
             endogenous_factors=endogenous_factors,
             observed_factors=observed_factors,
-            normalizations=normalizations or {},
+            normalizations=normalizations or frozendict(),
         )
 
     if start_params is not None:
-        apply_start_params(params, start_params)
+        params = apply_start_params(params, start_params)
 
     if fixed_params is not None:
-        apply_fixed_params(params, fixed_params)
+        params = apply_fixed_params(params, fixed_params)
 
     return params
 
@@ -1154,7 +1164,7 @@ def _apply_moment_based_overrides_transition(  # noqa: C901, PLR0912, PLR0915
     state_factors: tuple[str, ...],
     endogenous_factors: tuple[str, ...],
     observed_factors: tuple[str, ...],
-    normalizations: dict[str, dict[tuple[str, str], float]],
+    normalizations: frozendict[str, frozendict[tuple[str, str], float]],
 ) -> pd.DataFrame:
     """Override transition-period params with Spearman cross-cov moments.
 
@@ -1167,7 +1177,9 @@ def _apply_moment_based_overrides_transition(  # noqa: C901, PLR0912, PLR0915
     """
     out = params.copy()
     meas_np = np.array(measurements)
-    measurements_pt = get_measurements_per_factor(model_spec.factors, period=period)
+    measurements_pt = get_measurements_per_factor(
+        frozendict(model_spec.factors), period=period
+    )
     all_measures = _get_ordered_measures(measurements_pt)
     meas_index = {m: i for i, m in enumerate(all_measures)}
     loading_norms = normalizations.get("loadings", {})
@@ -1230,7 +1242,7 @@ def _apply_moment_based_overrides_transition(  # noqa: C901, PLR0912, PLR0915
     if prev_measurements is not None and len(state_factors) > 0:
         prev_meas_np = np.array(prev_measurements)
         prev_measurements_pt = get_measurements_per_factor(
-            model_spec.factors, period=period - 1
+            frozendict(model_spec.factors), period=period - 1
         )
         prev_all_measures = _get_ordered_measures(prev_measurements_pt)
         prev_meas_index = {m: i for i, m in enumerate(prev_all_measures)}

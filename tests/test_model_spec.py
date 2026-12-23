@@ -180,7 +180,7 @@ def test_from_dict_with_correction_parses_and_auto_registers_instruments() -> No
             },
         },
     }
-    model = ModelSpec.from_dict(d)
+    model = ModelSpec.from_dict(frozendict(d))
     corr = model.factors["investment"].correction
     assert corr is not None
     assert corr.instruments == ("iv1", "iv2")

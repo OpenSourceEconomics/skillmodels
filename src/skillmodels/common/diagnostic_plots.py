@@ -1,26 +1,24 @@
 """Functions to create diagnostic plots for model evaluation."""
 
-from typing import Any
-
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from beartype import beartype
 
-from skillmodels._beartype_conf import DIAGNOSTICS_CONF
+from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
+from skillmodels._typing import KeywordArguments, LooseKeywordArguments
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_model import process_model
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def plot_residual_boxplots(
     model_spec: ModelSpec,
     *,
     residuals: pd.DataFrame,
     period: int | None = None,
     show_reference_line: bool = True,
-    layout_kwargs: dict[str, Any] | None = None,
-) -> go.Figure | dict[int, go.Figure]:
+    layout_kwargs: LooseKeywordArguments | None = None,
+) -> go.Figure | frozendict[int, go.Figure]:
     """Create boxplots of measurement residuals by measurement variable.
 
     Residuals are the difference between observed measurements and their
@@ -76,19 +74,21 @@ def plot_residual_boxplots(
             period=aug_period,
             period_col=period_col,
             show_reference_line=show_reference_line,
-            layout_kwargs=layout_kwargs,
+            layout_kwargs=frozendict(layout_kwargs or {}),
         )
 
-    return {
-        ap_to_p.get(p, p): _create_residual_boxplot_for_period(
-            residuals_df=residuals_df,
-            period=p,
-            period_col=period_col,
-            show_reference_line=show_reference_line,
-            layout_kwargs=layout_kwargs,
-        )
-        for p in available_periods
-    }
+    return frozendict(
+        {
+            ap_to_p.get(p, p): _create_residual_boxplot_for_period(
+                residuals_df=residuals_df,
+                period=p,
+                period_col=period_col,
+                show_reference_line=show_reference_line,
+                layout_kwargs=frozendict(layout_kwargs or {}),
+            )
+            for p in available_periods
+        }
+    )
 
 
 def _create_residual_boxplot_for_period(
@@ -97,7 +97,7 @@ def _create_residual_boxplot_for_period(
     period_col: str,
     *,
     show_reference_line: bool,
-    layout_kwargs: dict[str, Any] | None,
+    layout_kwargs: KeywordArguments | None,
 ) -> go.Figure:
     """Create a single residual boxplot figure for one period."""
     period_data = residuals_df[residuals_df[period_col] == period]
@@ -136,14 +136,14 @@ def _create_residual_boxplot_for_period(
     return fig
 
 
-@beartype(conf=DIAGNOSTICS_CONF)
+@entry_point(DIAGNOSTICS_CONF)
 def plot_likelihood_contributions(
     model_spec: ModelSpec,
     *,
     contributions: pd.DataFrame,
     period: int | None = None,
-    layout_kwargs: dict[str, Any] | None = None,
-) -> go.Figure | dict[int, go.Figure]:
+    layout_kwargs: LooseKeywordArguments | None = None,
+) -> go.Figure | frozendict[int, go.Figure]:
     """Create boxplots of log-likelihood contributions by measurement.
 
     The caller is responsible for producing the contributions DataFrame
@@ -194,25 +194,27 @@ def plot_likelihood_contributions(
             contributions_df=contributions_df,
             period=aug_period,
             period_col=period_col,
-            layout_kwargs=layout_kwargs,
+            layout_kwargs=frozendict(layout_kwargs or {}),
         )
 
-    return {
-        ap_to_p.get(p, p): _create_likelihood_boxplot_for_period(
-            contributions_df=contributions_df,
-            period=p,
-            period_col=period_col,
-            layout_kwargs=layout_kwargs,
-        )
-        for p in available_periods
-    }
+    return frozendict(
+        {
+            ap_to_p.get(p, p): _create_likelihood_boxplot_for_period(
+                contributions_df=contributions_df,
+                period=p,
+                period_col=period_col,
+                layout_kwargs=frozendict(layout_kwargs or {}),
+            )
+            for p in available_periods
+        }
+    )
 
 
 def _create_likelihood_boxplot_for_period(
     contributions_df: pd.DataFrame,
     period: int | np.integer,
     period_col: str,
-    layout_kwargs: dict[str, Any] | None,
+    layout_kwargs: KeywordArguments | None,
 ) -> go.Figure:
     """Create a single likelihood contribution boxplot figure for one period."""
     period_data = contributions_df[contributions_df[period_col] == period]

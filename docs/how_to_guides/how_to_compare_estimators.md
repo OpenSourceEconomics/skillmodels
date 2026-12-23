@@ -65,8 +65,9 @@ chs_result = estimate_chs(
 
 If you drive the optimiser yourself via `get_maximization_inputs`, you can call
 `estimagic.estimate_ml` directly on `max_inputs["loglikeobs"]` and the
-`max_inputs["constraints"]`, choosing `hessian=True`/`False` to pick the sandwich or the
-OPG/inverse-score covariance.
+`max_inputs["constraints"]`. Pass `jacobian=max_inputs["scores"]`; without it, estimagic
+computes the scores by numerical derivatives, which is slow for many parameters. Choose
+`hessian=True`/`False` to pick the sandwich or the OPG/inverse-score covariance.
 
 ## AF: propagated influence-function score bootstrap
 

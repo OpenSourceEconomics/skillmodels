@@ -138,7 +138,7 @@ def test_validate_af_model_accepts_period0_loading_via_equality_constraint() -> 
     ]
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
-        assert validate_af_model(model, constraints=constraints) is None
+        assert validate_af_model(model, constraints=tuple(constraints)) is None
 
 
 def test_validate_af_model_log_ces_requires_initial_intercept_anchor() -> None:

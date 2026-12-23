@@ -1,6 +1,7 @@
 """Utility functions for manipulating model specifications and parameters."""
 
 import warnings
+from collections.abc import Sequence
 from dataclasses import replace
 
 import numpy as np
@@ -20,7 +21,7 @@ from skillmodels.common.process_model import (
 
 
 def extract_factors(
-    factors: str | list[str],
+    factors: str | Sequence[str],
     model_spec: ModelSpec,
     params: pd.DataFrame | None = None,
 ) -> ModelSpec | tuple[ModelSpec, pd.DataFrame]:
@@ -39,15 +40,17 @@ def extract_factors(
 
     """
     if isinstance(factors, str):
-        factors = [factors]
+        factors = (factors,)
 
     to_remove = list(set(model_spec.factors).difference(factors))
-    return remove_factors(factors=to_remove, model_spec=model_spec, params=params)
+    return remove_factors(
+        factors=tuple(to_remove), model_spec=model_spec, params=params
+    )
 
 
 def update_parameter_values(
     params: pd.DataFrame,
-    others: pd.DataFrame | list[pd.DataFrame],
+    others: pd.DataFrame | Sequence[pd.DataFrame],
 ) -> pd.DataFrame:
     """Update the "value" column of params with values from other.
 
@@ -63,7 +66,7 @@ def update_parameter_values(
 
     """
     if isinstance(others, pd.DataFrame):
-        others = [others]
+        others = (others,)
 
     out = params.copy(deep=True)
 
@@ -81,7 +84,7 @@ def update_parameter_values(
 
 
 def remove_factors(
-    factors: str | list[str],
+    factors: str | Sequence[str],
     model_spec: ModelSpec,
     params: pd.DataFrame | None = None,
 ) -> ModelSpec | tuple[ModelSpec, pd.DataFrame]:
@@ -103,10 +106,10 @@ def remove_factors(
 
     """
     if isinstance(factors, str):
-        factors = [factors]
+        factors = (factors,)
 
     # We need this for the full model when endogenous factors are present.
-    has_endogenous_factors = get_has_endogenous_factors(model_spec.factors)
+    has_endogenous_factors = get_has_endogenous_factors(frozendict(model_spec.factors))
 
     new_factors = {k: v for k, v in model_spec.factors.items() if k not in factors}
 
@@ -150,7 +153,7 @@ def remove_factors(
 
 
 def remove_measurements(
-    measurements: str | list[str],
+    measurements: str | Sequence[str],
     model_spec: ModelSpec,
     params: pd.DataFrame | None = None,
 ) -> ModelSpec | tuple[ModelSpec, pd.DataFrame]:
@@ -169,7 +172,7 @@ def remove_measurements(
 
     """
     if isinstance(measurements, str):
-        measurements = [measurements]
+        measurements = (measurements,)
 
     new_factors: dict[str, FactorSpec] = {}
     for factor, fspec in model_spec.factors.items():
@@ -216,7 +219,7 @@ def remove_measurements(
 
 
 def remove_controls(
-    controls: str | list[str],
+    controls: str | Sequence[str],
     model_spec: ModelSpec,
     params: pd.DataFrame | None = None,
 ) -> ModelSpec | tuple[ModelSpec, pd.DataFrame]:
@@ -235,7 +238,7 @@ def remove_controls(
 
     """
     if isinstance(controls, str):
-        controls = [controls]
+        controls = (controls,)
 
     new_controls = tuple(c for c in model_spec.controls if c not in controls)
     out = model_spec._replace(controls=new_controls)
@@ -423,5 +426,5 @@ def _get_params_index(
         dimensions=mod.dimensions,
         transition_info=mod.transition_info,
         endogenous_factors_info=mod.endogenous_factors_info,
-        measurement_models=model_spec.measurement_models,
+        measurement_models=frozendict(model_spec.measurement_models),
     )

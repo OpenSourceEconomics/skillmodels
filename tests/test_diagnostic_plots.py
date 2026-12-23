@@ -59,7 +59,7 @@ def test_plot_residual_boxplots_all_periods(model2, model2_debug) -> None:
         residuals=model2_debug["residuals"],
         period=None,
     )
-    assert isinstance(result, dict)
+    assert isinstance(result, frozendict)
     for fig in result.values():
         assert isinstance(fig, go.Figure)
 
@@ -105,7 +105,7 @@ def test_plot_likelihood_contributions_all_periods(model2, model2_debug) -> None
         contributions=model2_debug["all_contributions"],
         period=None,
     )
-    assert isinstance(result, dict)
+    assert isinstance(result, frozendict)
     for fig in result.values():
         assert isinstance(fig, go.Figure)
 

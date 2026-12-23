@@ -19,6 +19,8 @@ import numpy as np
 import pandas as pd
 from sklearn.mixture import GaussianMixture
 
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
+from skillmodels._typing import read_only
 from skillmodels.amn.missing_data_em import fit_gaussian_mixture_missing
 from skillmodels.amn.types import AugmentedMeasureLayout, MixtureFitResult
 from skillmodels.common.types import ProcessedModel
@@ -36,6 +38,7 @@ class InsufficientCompleteCasesError(ValueError):
     """
 
 
+@entry_point(ESTIMATION_CONF)
 def build_augmented_measure_layout(
     processed_model: ProcessedModel,
 ) -> AugmentedMeasureLayout:
@@ -122,7 +125,7 @@ def _build_period_views(
     periods: tuple[int, ...],
     period_level: str,
     caseids: pd.Index,
-) -> dict[int, pd.DataFrame]:
+) -> frozendict[int, pd.DataFrame]:
     """Return one (n_obs, n_cols) DataFrame per period, reindexed by caseids."""
     period_views: dict[int, pd.DataFrame] = {}
     for period in periods:
@@ -131,16 +134,17 @@ def _build_period_views(
             sub = sub.to_frame()
         sub = sub.reindex(caseids)
         period_views[int(period)] = sub
-    return period_views
+    return frozendict(period_views)
 
 
 def _fill_controls(
     out: np.ndarray,
-    period_views: dict[int, pd.DataFrame],
+    period_views: frozendict[int, pd.DataFrame],
     layout: AugmentedMeasureLayout,
     periods: tuple[int, ...],
-) -> None:
+) -> np.ndarray:
     """Fill control slots from the first period each control is observed in."""
+    out = out.copy()
     for slot, ctrl in zip(layout.control_slots, layout.control_meta, strict=True):
         for period in periods:
             sub = period_views[int(period)]
@@ -149,8 +153,10 @@ def _fill_controls(
             col = sub[ctrl].to_numpy()
             mask = np.isnan(out[:, slot])
             out[mask, slot] = col[mask]
+    return out
 
 
+@entry_point(ESTIMATION_CONF)
 def build_augmented_measure_matrix(
     data: pd.DataFrame,
     processed_model: ProcessedModel,
@@ -201,7 +207,7 @@ def build_augmented_measure_matrix(
             out[:, slot] = sub[of_name].to_numpy()
 
     if layout.control_slots:
-        _fill_controls(out, period_views, layout, periods)
+        out = _fill_controls(out, period_views, layout, periods)
 
     return out
 
@@ -265,6 +271,7 @@ def _fit_complete_case(
     )
 
 
+@entry_point(ESTIMATION_CONF)
 def fit_mixture_em(
     augmented: np.ndarray,
     *,
@@ -367,9 +374,9 @@ def fit_mixture_em(
         )
 
     return MixtureFitResult(
-        weights=weights,
-        means=means,
-        covariances=covs,
+        weights=read_only(weights),
+        means=read_only(means),
+        covariances=read_only(covs),
         loglikelihood=loglik,
         n_iter=n_iter,
         converged=converged,

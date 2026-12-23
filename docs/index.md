@@ -24,7 +24,7 @@ nonlinear latent-factor model. Key features:
   [Estimator Prerequisites](reference_guides/estimator_prerequisites.md) for the full
   comparison before choosing one.
 
-- **Strongly-typed, immutable model spec**: frozen dataclasses with `MappingProxyType`
+- **Strongly-typed, immutable model spec**: frozen dataclasses with `frozendict`
   containers throughout.
 
 - **JAX everywhere**: jitted likelihoods, autodiff gradients, optional GPU.

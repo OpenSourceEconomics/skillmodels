@@ -976,7 +976,7 @@ def test_prev_period_inv_meas_does_not_affect_transition_loglik_gradient() -> No
             prev_control_params=prev_control_params,
             prev_loadings_flat=prev_loadings_flat,
             prev_meas_sds=prev_meas_sds,
-            prev_distribution=prev_distribution,
+            prev_distribution=frozendict(prev_distribution),
             chain_links=chain_links,
             obs_factor_values_chain=obs_factor_values_chain,
             joint_nodes=joint_nodes,
@@ -1373,7 +1373,7 @@ def test_af_joint_halton_recovers_sigma_prod_argmax() -> None:  # noqa: PLR0915
             prev_control_params=jnp.zeros((n_prev_measures, n_controls)),
             prev_loadings_flat=prev_loadings_flat,
             prev_meas_sds=prev_meas_sds,
-            prev_distribution=prev_distribution,
+            prev_distribution=frozendict(prev_distribution),
             chain_links=(),
             obs_factor_values_chain=jnp.zeros((n_obs, 0, n_obs_factors)),
             joint_nodes=jnp.array(
@@ -2149,7 +2149,7 @@ def test_af_estimate_with_register_params_user_transition() -> None:
     first transition-step call.
     """
 
-    @register_params(params=["constant", "skill"])
+    @register_params(params=("constant", "skill"))
     def f_skill(skill: jax.Array, params: dict[str, float]) -> jax.Array:
         return params["constant"] + params["skill"] * skill
 

@@ -1,7 +1,7 @@
 """Functions to process and prepare data for model estimation."""
 
 import warnings
-from collections.abc import Mapping
+from collections.abc import Sequence
 from typing import Any, Literal
 
 import jax.numpy as jnp
@@ -27,8 +27,8 @@ def process_data(
     update_info: pd.DataFrame,
     anchoring_info: Anchoring,
     purpose: Literal["estimation", "anything", "simulation"] = "estimation",
-    measurement_models: Mapping[str, MeasurementModel] | None = None,
-) -> dict[str, Any]:
+    measurement_models: frozendict[str, MeasurementModel] | None = None,
+) -> frozendict[str, Any]:  # noqa: PAN002 - arrays and column names
     """Process the data for estimation.
 
     Args:
@@ -81,7 +81,7 @@ def process_data(
 
     variables = tuple(update_info.index.get_level_values("variable"))
     families, lowers, uppers = measurement_family_arrays(
-        measurement_models or {}, variables
+        measurement_models or frozendict(), variables
     )
     n_categories = tuple(
         model.n_categories
@@ -160,12 +160,12 @@ def process_data(
             out["measurements"] = jnp.asarray(measurements, dtype="float64")
         else:
             out["measurements"] = jnp.array(measurements, dtype="float32")
-    return out
+    return frozendict(out)
 
 
 def pre_process_data(
     df: pd.DataFrame,
-    periods: tuple[int, ...] | list[int],
+    periods: Sequence[int],
 ) -> pd.DataFrame:
     """Balance panel data in long format, drop unnecessary periods and set index.
 
@@ -336,29 +336,33 @@ def _check_data(  # noqa: C901
 
 def _observed_factor_problems(
     period_data: pd.DataFrame, factor: str, moments: tuple[str, str] | None
-) -> dict[str, str]:
+) -> frozendict[str, str]:
     """Map variables to problems with an observed factor and its fill moments.
 
     Without `moments`, any missing value is a problem. With `moments`, missing
     values need a finite fill mean and a finite, non-negative fill variance.
     """
     if factor not in period_data.columns:
-        return {factor: "Variable is missing"}
+        return frozendict({factor: "Variable is missing"})
     missing = period_data[factor].isna()
     if moments is None:
-        return {factor: "Variable has missings"} if missing.any() else {}
+        return frozendict({factor: "Variable has missings"} if missing.any() else {})
     absent = [col for col in moments if col not in period_data.columns]
     if absent:
-        return dict.fromkeys(absent, "Variable is missing")
+        return frozendict(dict.fromkeys(absent, "Variable is missing"))
     mean, var = (period_data.loc[missing, col] for col in moments)
     if mean.isna().any() or var.isna().any():
-        return {factor: f"Variable has missings without fill moments {moments}"}
+        return frozendict(
+            {factor: f"Variable has missings without fill moments {moments}"}
+        )
     if not (np.isfinite(mean) & np.isfinite(var) & (var >= 0)).all():
-        return {
-            factor: f"Variable has missings with infinite fill moments {moments} "
-            "or a negative fill variance"
-        }
-    return {}
+        return frozendict(
+            {
+                factor: f"Variable has missings with infinite fill moments {moments} "
+                "or a negative fill variance"
+            }
+        )
+    return frozendict({})
 
 
 def _handle_controls_with_missings(
@@ -371,9 +375,8 @@ def _handle_controls_with_missings(
     for aug_period in aug_periods:
         period_data = df.query(f"aug_period == {aug_period}")
         control_data = period_data[list(controls)]
-        meas_data = period_data[
-            _get_period_measurements(update_info=update_info, aug_period=aug_period)
-        ]
+        meas = _get_period_measurements(update_info=update_info, aug_period=aug_period)
+        meas_data = period_data[list(meas)]
         problem = control_data.isna().any(axis=1) & meas_data.notna().any(axis=1)
         problematic_index = problematic_index.union(period_data[problem].index)
 
@@ -382,6 +385,7 @@ def _handle_controls_with_missings(
         msg = "Set measurements to NaN because there are NaNs in the controls for:\n{}"
         msg = msg.format(list(map(tuple, old_names.to_numpy().tolist())))
         warnings.warn(msg, stacklevel=2)
+        df = df.copy()
         df.loc[problematic_index] = np.nan
     return df
 
@@ -389,12 +393,12 @@ def _handle_controls_with_missings(
 def _get_period_measurements(
     update_info: pd.DataFrame,
     aug_period: int,
-) -> list[str]:
+) -> tuple[str, ...]:
     if aug_period in update_info.index:
         measurements = list(update_info.loc[aug_period].index)
     else:
         measurements = []
-    return measurements
+    return tuple(measurements)
 
 
 def _generate_measurements_array(

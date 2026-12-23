@@ -2,7 +2,6 @@
 
 import functools
 from collections.abc import Callable
-from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -10,6 +9,7 @@ import numpy as np
 from jax import Array
 from numpy.typing import NDArray
 
+from skillmodels._typing import KeywordArguments
 from skillmodels.chs.clipping import soft_clipping
 from skillmodels.chs.halfline import (
     LIMITED_LOOP_KEYS,
@@ -195,34 +195,40 @@ def log_likelihood_obs(
         n_obs=n_obs,
     )
 
-    carry = {
-        "states": states,
-        "upper_chols": upper_chols,
-        "log_mixture_weights": log_mixture_weights,
-    }
+    carry = frozendict(
+        {
+            "states": states,
+            "upper_chols": upper_chols,
+            "log_mixture_weights": log_mixture_weights,
+        }
+    )
 
     is_update = iteration_to_update >= 0
     # Iterations without update get any parameters and only missing measurements.
     measurements = jnp.where(
         is_update[:, None], measurements[iteration_to_update], jnp.nan
     )
-    loop_args = {
-        "period": iteration_to_period,
-        "loadings": parsed_params.loadings[iteration_to_update],
-        "control_params": parsed_params.controls[iteration_to_update],
-        "meas_sds": parsed_params.meas_sds[iteration_to_update],
-        "measurements": measurements,
-        "is_measurement_iteration": is_measurement_iteration,
-        "is_predict_iteration": is_predict_iteration,
-        "observed_later": get_observation_masks(measurements, iteration_to_period)[0],
-        **get_limited_loop_args(
-            events=events,
-            limited_updates=limited_updates,
-            meas_sds=parsed_params.meas_sds,
-            params=params,
-            iteration_to_update=iteration_to_update,
-        ),
-    }
+    loop_args = frozendict(
+        {
+            "period": iteration_to_period,
+            "loadings": parsed_params.loadings[iteration_to_update],
+            "control_params": parsed_params.controls[iteration_to_update],
+            "meas_sds": parsed_params.meas_sds[iteration_to_update],
+            "measurements": measurements,
+            "is_measurement_iteration": is_measurement_iteration,
+            "is_predict_iteration": is_predict_iteration,
+            "observed_later": get_observation_masks(measurements, iteration_to_period)[
+                0
+            ],
+            **get_limited_loop_args(
+                events=events,
+                limited_updates=limited_updates,
+                meas_sds=parsed_params.meas_sds,
+                params=params,
+                iteration_to_update=iteration_to_update,
+            ),
+        }
+    )
 
     _body = functools.partial(
         _scan_body,
@@ -285,7 +291,7 @@ def get_observation_masks(
 
 def predict_if_observed_later(
     *,
-    predict_kwargs: dict[str, Any],
+    predict_kwargs: KeywordArguments,
     observed_later: Array | np.ndarray,
     is_predict_iteration: Array | np.ndarray,
     predict_func: Callable,
@@ -320,7 +326,9 @@ def predict_if_observed_later(
     live = jnp.asarray(observed_later)
     donor = jnp.max(jnp.where(live, jnp.arange(live.size), -1))
 
-    def predict(kwargs: dict[str, Any]) -> tuple[Array, Array]:
+    def predict(
+        kwargs: KeywordArguments,
+    ) -> tuple[Array, Array]:
         def active_inputs(values: Array) -> Array:
             mask = live.reshape((live.size,) + (1,) * (values.ndim - 1))
             copy = jax.lax.stop_gradient(values[donor])
@@ -351,8 +359,8 @@ def predict_if_observed_later(
 
 
 def _scan_body(
-    carry: dict[str, Array],
-    loop_args: dict[str, Array],
+    carry: frozendict[str, Array],
+    loop_args: frozendict[str, Array],
     controls: Array,
     parsed_params: ParsedParams,
     sigma_scaling_factor: float | Array,
@@ -362,24 +370,26 @@ def _scan_body(
     observed_factor_vars: Array | np.ndarray,
     *,
     has_intervals: bool = False,
-) -> tuple[dict[str, Array], dict[str, Array]]:
+) -> tuple[frozendict[str, Array], frozendict[str, Array]]:
     # create arguments needed for update
     t = loop_args["period"]
     states = carry["states"]
     upper_chols = carry["upper_chols"]
     log_mixture_weights = carry["log_mixture_weights"]
 
-    update_kwargs = {
-        "states": states,
-        "upper_chols": upper_chols,
-        "loadings": loop_args["loadings"],
-        "control_params": loop_args["control_params"],
-        "meas_sd": loop_args["meas_sds"],
-        "measurements": loop_args["measurements"],
-        "controls": controls[t],
-        "log_mixture_weights": log_mixture_weights,
-        **{k: loop_args[k] for k in LIMITED_LOOP_KEYS if k in loop_args},
-    }
+    update_kwargs = frozendict(
+        {
+            "states": states,
+            "upper_chols": upper_chols,
+            "loadings": loop_args["loadings"],
+            "control_params": loop_args["control_params"],
+            "meas_sd": loop_args["meas_sds"],
+            "measurements": loop_args["measurements"],
+            "controls": controls[t],
+            "log_mixture_weights": log_mixture_weights,
+            **{k: loop_args[k] for k in LIMITED_LOOP_KEYS if k in loop_args},
+        }
+    )
 
     # do a measurement or anchoring update
     if "is_limited" in loop_args:
@@ -397,20 +407,26 @@ def _scan_body(
         )
 
     # create arguments needed for predict step
-    predict_kwargs = {
-        "states": states,
-        "upper_chols": upper_chols,
-        "sigma_scaling_factor": sigma_scaling_factor,
-        "sigma_weights": sigma_weights,
-        "trans_coeffs": {k: arr[t] for k, arr in parsed_params.transition.items()},
-        "shock_sds": parsed_params.shock_sds[t],
-        "anchoring_scaling_factors": parsed_params.anchoring_scaling_factors[
-            jnp.array([t, t + 1])
-        ],
-        "anchoring_constants": parsed_params.anchoring_constants[jnp.array([t, t + 1])],
-        "observed_factors": observed_factors[t],
-        "observed_factor_vars": observed_factor_vars[t],
-    }
+    predict_kwargs = frozendict(
+        {
+            "states": states,
+            "upper_chols": upper_chols,
+            "sigma_scaling_factor": sigma_scaling_factor,
+            "sigma_weights": sigma_weights,
+            "trans_coeffs": frozendict(
+                {k: arr[t] for k, arr in parsed_params.transition.items()}
+            ),
+            "shock_sds": parsed_params.shock_sds[t],
+            "anchoring_scaling_factors": parsed_params.anchoring_scaling_factors[
+                jnp.array([t, t + 1])
+            ],
+            "anchoring_constants": parsed_params.anchoring_constants[
+                jnp.array([t, t + 1])
+            ],
+            "observed_factors": observed_factors[t],
+            "observed_factor_vars": observed_factor_vars[t],
+        }
+    )
 
     # Do a predict step for persons observed later; freeze all others
     filtered_states = states
@@ -421,14 +437,16 @@ def _scan_body(
         predict_func=predict_func,
     )
 
-    new_state = {
-        "states": states,
-        "upper_chols": upper_chols,
-        "log_mixture_weights": log_mixture_weights,
-    }
+    new_state = frozendict(
+        {
+            "states": states,
+            "upper_chols": upper_chols,
+            "log_mixture_weights": log_mixture_weights,
+        }
+    )
 
     static_out = {"loglikes": loglikes, "states": filtered_states}
-    return new_state, static_out
+    return new_state, frozendict(static_out)
 
 
 def get_limited_loop_args(
@@ -437,7 +455,7 @@ def get_limited_loop_args(
     meas_sds: Array,
     params: Array,
     iteration_to_update: NDArray[np.integer],
-) -> dict[str, Array]:
+) -> frozendict[str, Array]:
     """Return the scan inputs of limited measurements for each iteration.
 
     Empty without limited measurements, so an all-Gaussian model runs the plain
@@ -447,7 +465,7 @@ def get_limited_loop_args(
     an update (-1 in `iteration_to_update`) all events are missing.
     """
     if events is None or limited_updates is None:
-        return {}
+        return frozendict({})
     is_update = iteration_to_update >= 0
     per_update = {
         "is_limited": jnp.asarray(limited_updates.is_limited),
@@ -457,16 +475,20 @@ def get_limited_loop_args(
             jnp.asarray(limited_updates.codes_from_values), 1.0, meas_sds
         ),
     }
-    return {
-        **{key: val[iteration_to_update] for key, val in per_update.items()},
-        "events": jnp.where(
-            is_update[:, None], events[iteration_to_update], ObservationEvent.MISSING
-        ),
-    }
+    return frozendict(
+        {
+            **{key: val[iteration_to_update] for key, val in per_update.items()},
+            "events": jnp.where(
+                is_update[:, None],
+                events[iteration_to_update],
+                ObservationEvent.MISSING,
+            ),
+        }
+    )
 
 
 def _mixed_model_update(
-    kwargs: dict[str, Array],
+    kwargs: frozendict[str, Array],
     *,
     is_measurement_iteration: Array,
     has_intervals: bool,
@@ -481,7 +503,7 @@ def _mixed_model_update(
     limited branch.
     """
 
-    def limited(kw: dict[str, Array]) -> tuple[Array, Array, Array, Array]:
+    def limited(kw: frozendict[str, Array]) -> tuple[Array, Array, Array, Array]:
         update = limited_update_from_loop_kwargs(kw, has_intervals=has_intervals)
         return update[0], update[1], update[2], update[3]
 
@@ -500,14 +522,14 @@ def _mixed_model_update(
 
 
 def kalman_update_from_kwargs(
-    kwargs: dict[str, Array],
+    kwargs: frozendict[str, Array],
 ) -> tuple[Array, Array, Array, Array]:
     """Run the Gaussian Kalman update on update arguments of one scan iteration."""
     return kalman_update(**gaussian_update_kwargs(kwargs))
 
 
 def _one_arg_anchoring_update(
-    kwargs: dict[str, Array],
+    kwargs: frozendict[str, Array],
 ) -> tuple[Array, Array, Array, Array]:
     _, _, new_log_mixture_weights, new_loglikes = kalman_update(
         **gaussian_update_kwargs(kwargs)
@@ -520,6 +542,6 @@ def _one_arg_anchoring_update(
     )
 
 
-def gaussian_update_kwargs(kwargs: dict[str, Array]) -> dict[str, Array]:
+def gaussian_update_kwargs(kwargs: frozendict[str, Array]) -> frozendict[str, Array]:
     """Return the update arguments without the limited-measurement inputs."""
-    return {k: v for k, v in kwargs.items() if k not in LIMITED_LOOP_KEYS}
+    return frozendict({k: v for k, v in kwargs.items() if k not in LIMITED_LOOP_KEYS})

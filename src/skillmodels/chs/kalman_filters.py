@@ -1,6 +1,6 @@
 """Kalman filter operations for state estimation using the square-root form."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 
 import jax
 import jax.numpy as jnp
@@ -12,7 +12,7 @@ from skillmodels.common.transitions import apply_anchored_transition
 LINEAR_FUNCTION_NAMES = frozenset({"linear", "constant"})
 
 
-def is_all_linear(function_names: Mapping[str, str]) -> bool:
+def is_all_linear(function_names: frozendict[str, str]) -> bool:
     """Return True if every factor uses a linear or constant transition function."""
     return all(name in LINEAR_FUNCTION_NAMES for name in function_names.values())
 
@@ -205,7 +205,7 @@ def reset_negligible_mixture_components(
 
 def calculate_sigma_scaling_factor_and_weights(
     n_states: int,
-    kappa: float = 2,
+    kappa: float = 2.0,
 ) -> tuple[Array, Array]:
     """Calculate the scaling factor and weights for sigma points according to Julier.
 
@@ -234,7 +234,7 @@ def kalman_predict(
     upper_chols: Array,
     sigma_scaling_factor: float | Array,
     sigma_weights: Array,
-    trans_coeffs: dict[str, Array],
+    trans_coeffs: frozendict[str, Array],
     shock_sds: Array,
     anchoring_scaling_factors: Array,
     anchoring_constants: Array,
@@ -354,7 +354,7 @@ def linear_kalman_predict(
     upper_chols: Array,
     sigma_scaling_factor: float | Array,  # noqa: ARG001
     sigma_weights: Array,  # noqa: ARG001
-    trans_coeffs: dict[str, Array],
+    trans_coeffs: frozendict[str, Array],
     shock_sds: Array,
     anchoring_scaling_factors: Array,
     anchoring_constants: Array,
@@ -469,7 +469,7 @@ def _build_f_and_c(
     latent_factors: tuple[str, ...],
     constant_factor_indices: frozenset[int],
     n_all_factors: int,
-    trans_coeffs: dict[str, Array],
+    trans_coeffs: frozendict[str, Array],
 ) -> tuple[Array, Array]:
     """Build F matrix and c vector from transition coefficients.
 
@@ -619,7 +619,7 @@ def _augment_by_missing_observed_factors(
 def transform_sigma_points(
     sigma_points: Array,
     transition_func: Callable,
-    trans_coeffs: dict[str, Array],
+    trans_coeffs: frozendict[str, Array],
     anchoring_scaling_factors: Array,
     anchoring_constants: Array,
 ) -> Array:

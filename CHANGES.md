@@ -7,6 +7,20 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 ## Unreleased
 
 - Require Python 3.15.
+- **Breaking:** public functions return `frozendict` and `tuple` where they returned
+  `dict` and `list`, and model specifications store `frozendict` in place of
+  `MappingProxyType`. A `frozendict` is not an instance of `dict`; copy it with
+  `dict(...)` to change it. The `constraints` of `get_maximization_inputs` are still a
+  list, as optimagic requires. `register_params` stores a tuple of names.
+- Public functions take any mapping or sequence where they took only a `dict`, `list` or
+  `tuple`.
+- Equality and probability constraints whose `loc` is a tuple of parameter names, and not
+  a list, now also apply to the start values and to the constraints within an AF step.
+  They were skipped without a message.
+- A selector that lists two to four parameters as a tuple of tuples selects these
+  parameters. pandas read it as one label per index level, which raised an error in
+  anchored CHS models with two to four periods.
+- **Breaking:** the arrays in estimation results are read-only.
 - **Breaking:** CHS individual states for endogenous models now have one row per
   person and represented calendar period. Each factor uses its own measurement
   half. Investment is missing when the last period has no investment step.
@@ -87,16 +101,50 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - User constraints in `estimate_chs` cannot fix the error SD of a probit or the first
   cutpoint to another value than the normalization.
 - CHS scores anchoring outcomes after all measurements of a period, also after limited
-  ones. If `AnchoringSpec.outcomes` lists the factors in another order than the model,
-  each factor gets the loading of its own outcome; they were interchanged.
-- A selector that lists two to four parameters as a tuple of tuples selects these
-  parameters. pandas read it as one label per index level, which raised an error in
-  anchored CHS models with two to four periods.
-- `estimate_chs` maximizes with `optimagic.maximize` and then computes the inference
-  with `estimagic.estimate_ml`.
+  ones.
 - `simulate_dataset` also returns the simulated measurements (`"aug_observed_data"`).
 - `simulate_dataset` returns missing values of (ordered) probit measurements if a
   control is missing. It returned a category.
+- `estimate_chs` maximizes with `optimagic.maximize` and then computes the inference
+  with `estimagic.estimate_ml`.
+- `get_maximization_inputs` returns `scores`, the derivatives of the per-observation
+  log-likelihoods. `estimate_chs` uses them for the standard errors in place of
+  numerical derivatives. Set `estimate_ml_options={"jacobian": None}` for the latter.
+- `estimate_chs` raises an error for optimizers that need a least-squares or likelihood
+  structure or are not installed, before it computes start values.
+- The configuration records (`ModelSpec`, `FactorSpec`, `CorrectionSpec`,
+  `AnchoringSpec`, `Normalizations`, the measurement models and the three estimation
+  options classes) are Pydantic dataclasses that validate every field and every
+  container entry on construction and store one type per field: an `int` passed to a
+  float field is stored as a `float`, a `list` as a `tuple`, a mapping as a frozen
+  `MappingProxyType`. Booleans, strings and NumPy scalars are refused for numeric
+  fields, and integer fields (counts, `stagemap`, `n_categories`) accept a Python
+  `int` only. NaN and counts below one are refused. Invalid field data raises `ModelSpecInitializationError` or
+  `OptionsInitializationError`, naming each failing field; domain checks keep raising
+  `ValueError`.
+- Behaviour changes: `ModelSpec(measurement_models=None)` and
+  `ModelSpec(missing_observed_factor_moments=None)` are refused (pass `{}` or omit);
+  `AFEstimationOptions(optimizer_options=None)` and
+  `AMNEstimationOptions(optimizer_options=None)` likewise. `ModelSpec.factors` is a
+  field rather than a property.
+- Policies of `simulate_dataset` and `simulate_policy_effect` accept only the documented
+  keys, with numbers (also NumPy scalars) for `effect_size` and `standard_deviation`.
+- **Breaking:** a policy with `"period"` on an endogenous factor shifts the value of the
+  factor in that period. It shifted the value carried over from the previous period, so
+  the effect was scaled by the coefficient of the lag. Policies in the last period are
+  applied; they were ignored. An unknown factor, or a period in which the factor has no
+  value, raises `SimulationCallError`.
+- If `AnchoringSpec.outcomes` lists the factors in another order than the model, each
+  factor gets the loading of its own outcome; they were interchanged.
+- `ModelSpec.from_dict` also refuses unknown keys of factors, normalizations and
+  measurement models. A misspelled key was ignored.
+- The likelihood functions accept an integer `value` column in the params and refuse
+  strings and booleans.
+- Pickled `ModelSpec` objects of earlier versions can still be loaded. If they contain
+  NumPy scalars, build them again from Python numbers.
+- Public functions convert a Python `int` passed to a `float` parameter to a `float`,
+  also inside tuples and lists, and refuse booleans for numbers (`skillmodels._beartype_conf.entry_point`). The test suite checks internal code
+  without the numeric tower, so internal code receives exactly the annotated type.
 
 ## 0.1.1
 

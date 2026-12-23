@@ -10,17 +10,18 @@ power-user escape hatch for callers who want to drive the optimiser themselves.
 
 import contextlib
 import dataclasses
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 
 import numpy as np
 import optimagic as om
 import pandas as pd
-from beartype import beartype
-from estimagic import estimate_ml
+from estimagic import LikelihoodResult, estimate_ml
+from optimagic.algorithms import ALL_ALGORITHMS, AVAILABLE_ALGORITHMS
 from optimagic.exceptions import InvalidConstraintError
+from optimagic.typing import AggregationLevel
 from scipy import optimize
 
-from skillmodels._beartype_conf import ESTIMATION_CONF
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.chs.types import CHSEstimationResult
@@ -51,14 +52,14 @@ from skillmodels.common.process_model import process_model
 from skillmodels.common.types import to_plain_dict
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def estimate_chs(
     model_spec: ModelSpec,
     data: pd.DataFrame,
     options: CHSEstimationOptions | None = None,
     start_params: pd.DataFrame | None = None,
     fixed_params: pd.DataFrame | None = None,
-    constraints: list[om.constraints.Constraint] | None = None,
+    constraints: Sequence[om.constraints.Constraint] | None = None,
     lower_bounds: pd.Series | None = None,
     upper_bounds: pd.Series | None = None,
     *,
@@ -116,9 +117,12 @@ def estimate_chs(
 
     """
     options = options or CHSEstimationOptions()
+    _fail_if_algorithm_is_unsupported(options.optimizer_algorithm)
     if require_initial_anchors:
-        fail_if_initial_state_unanchored(model_spec, fixed_params, constraints)
-        warn_if_overrestricted(model_spec, fixed_params, constraints)
+        fail_if_initial_state_unanchored(
+            model_spec, fixed_params, tuple(constraints or ())
+        )
+        warn_if_overrestricted(model_spec, fixed_params, tuple(constraints or ()))
 
     max_inputs = get_maximization_inputs(
         model_spec=model_spec,
@@ -150,8 +154,8 @@ def estimate_chs(
         )
 
     scales = _fail_if_bounds_exclude_probit_scale(start, model_spec)
-    all_constraints = [*max_inputs["constraints"], *(constraints or [])]
-    pins = _limited_pins(start, scales, constraints or [])
+    all_constraints = (*max_inputs["constraints"], *(constraints or ()))
+    pins = _limited_pins(start, scales, tuple(constraints or ()))
     _fail_if_empty_category_is_unidentified(model_spec, data, start, all_constraints)
 
     # Write every `FixedConstraintWithValue`'s target into the start vector.
@@ -178,11 +182,18 @@ def estimate_chs(
 
     # Default to OPG/jacobian-based inference (`hessian=False`): the numerical
     # Hessian costs O(n_params**2) Kalman passes and is prohibitive on real
-    # models. Overridable via `options.estimate_ml_options`.
+    # models. The OPG uses the AD scores, which cost about one gradient; a
+    # numerical Jacobian costs about n_params likelihood evaluations. Both are
+    # overridable via `options.estimate_ml_options`.
     estimate_ml_kwargs = {
         "hessian": False,
+        "jacobian": max_inputs["scores"],
         **to_plain_dict(options.estimate_ml_options),
     }
+    if estimate_ml_kwargs["jacobian"] is max_inputs["scores"]:
+        # The scores need more memory than the gradient. Compute them once here, so
+        # that a lack of memory shows before the optimization and not after it.
+        max_inputs["scores"](start)
 
     bounds = om.Bounds(lower=start["lower_bound"], upper=start["upper_bound"])
 
@@ -194,7 +205,7 @@ def estimate_chs(
             algorithm=options.optimizer_algorithm,
             algo_options=to_plain_dict(options.optimizer_options) or None,
             bounds=bounds,
-            constraints=all_constraints,
+            constraints=list(all_constraints),
             error_handling=options.error_handling,
             logging=estimate_ml_kwargs.pop("logging", None),
         )
@@ -206,6 +217,7 @@ def estimate_chs(
         constraints=[_allow_rounding_error(c) for c in all_constraints],
         **estimate_ml_kwargs,
     )
+    res = _with_score_matrix(res)
     res = dataclasses.replace(res, _optimize_result=optimize_result)
 
     loglikelihood = float(max_inputs["loglike"](res.params))
@@ -218,6 +230,34 @@ def estimate_chs(
         optimize_result=optimize_result,
         likelihood_result=res,
     )
+
+
+def _with_score_matrix(result: LikelihoodResult) -> LikelihoodResult:
+    """Return `result` with a matrix of scores, also if there is only one person.
+
+    optimagic flattens a derivative with one row when it converts the constraints.
+    """
+    scores = result._internal_jacobian  # noqa: SLF001
+    if scores is None or scores.ndim > 1:
+        return result
+    return dataclasses.replace(result, _internal_jacobian=scores[None, :])
+
+
+def _fail_if_algorithm_is_unsupported(algorithm: str) -> None:
+    """Raise unless `algorithm` is an optimagic algorithm for scalar functions."""
+    if algorithm not in ALL_ALGORITHMS:
+        msg = f"optimagic has no algorithm '{algorithm}'."
+        raise ValueError(msg)
+    if ALL_ALGORITHMS[algorithm].algo_info.solver_type != AggregationLevel.SCALAR:
+        msg = (
+            f"The algorithm '{algorithm}' exploits a least-squares or likelihood "
+            "structure, which `estimate_chs` does not provide. Use an algorithm for "
+            "scalar functions, such as 'scipy_lbfgsb' or 'fides'."
+        )
+        raise ValueError(msg)
+    if algorithm not in AVAILABLE_ALGORITHMS:
+        msg = f"The package for the optimagic algorithm '{algorithm}' is not installed."
+        raise ValueError(msg)
 
 
 @contextlib.contextmanager
@@ -245,7 +285,7 @@ def _explain_limit_of_cutpoint_constraints(params_index: pd.Index) -> Generator[
 
 def _reconcile_start(
     start: pd.DataFrame,
-    constraints: list[om.constraints.Constraint],
+    constraints: tuple[om.constraints.Constraint, ...],
     pins: pd.Series,
 ) -> pd.DataFrame:
     """Move the start values to a point that satisfies ties and linear constraints."""
@@ -262,7 +302,7 @@ def _reconcile_start(
 def _limited_pins(
     start: pd.DataFrame,
     scales: pd.Index,
-    constraints: list[om.constraints.Constraint],
+    constraints: tuple[om.constraints.Constraint, ...],
 ) -> pd.Series:
     """Check all explicit overrides, including selectors spanning several pins."""
     targets = pd.DataFrame({"value": np.nan}, index=start.index)
@@ -291,7 +331,7 @@ def _fail_if_empty_category_is_unidentified(
     model_spec: ModelSpec,
     data: pd.DataFrame,
     params: pd.DataFrame,
-    constraints: list[om.constraints.Constraint],
+    constraints: tuple[om.constraints.Constraint, ...],
 ) -> None:
     """Raise if the data do not determine the cutpoints of an empty category.
 
@@ -325,7 +365,7 @@ def _fail_if_empty_category_is_unidentified(
         and resolve_measurement_family(models[var])[0] != MeasurementFamily.GAUSSIAN
     }
     empty = {
-        key: sorted(set(range(_n_categories(models[key[1]]))) - codes)
+        key: tuple(k for k in range(_n_categories(models[key[1]])) if k not in codes)
         for key, codes in observed.items()
     }
     if not any(empty.values()):
@@ -333,7 +373,7 @@ def _fail_if_empty_category_is_unidentified(
 
     row = pd.Series(range(len(params)), index=params.index)
     positions = {
-        (aug_period, var): [
+        (aug_period, var): tuple(
             int(row[loc])
             for loc in (
                 ("controls", aug_period, var, "constant"),
@@ -343,10 +383,12 @@ def _fail_if_empty_category_is_unidentified(
                     if isinstance(models[var], OrderedProbitMeasurement)
                 ),
             )
-        ]
+        )
         for aug_period, var in observed
     }
-    can_move = _can_move_without_loss(params, constraints, observed, positions)
+    can_move = _can_move_without_loss(
+        params, constraints, frozendict(observed), frozendict(positions)
+    )
     problems = [
         f"  - '{var}', period {labels.aug_periods_to_periods[aug_period]}: "
         + (
@@ -358,7 +400,7 @@ def _fail_if_empty_category_is_unidentified(
             else f"category {category}"
         )
         for (aug_period, var), categories in empty.items()
-        if categories and can_move[positions[aug_period, var]].any()
+        if categories and can_move[list(positions[aug_period, var])].any()
         for category in categories
     ]
     if problems:
@@ -379,27 +421,31 @@ def _n_categories(model: MeasurementModel) -> int:
     return model.n_categories if isinstance(model, OrderedProbitMeasurement) else 2
 
 
-def _observed_categories(values: pd.Series, model: MeasurementModel) -> set[int]:
+def _observed_categories(values: pd.Series, model: MeasurementModel) -> frozenset[int]:
     """Return the categories with observations; an uncensored Tobit value is in both."""
     values = values.dropna().astype(float)
     if not isinstance(model, TobitMeasurement):
-        return {int(value) for value in values.unique()}
+        return frozenset(int(value) for value in values.unique())
     events = classify_observations(
         values.to_numpy(), *resolve_measurement_family(model)
     )
-    categories = {
-        ObservationEvent.LOWER_TAIL: {0},
-        ObservationEvent.UPPER_TAIL: {1},
-        ObservationEvent.DENSITY: {0, 1},
-    }
-    return set().union(*(categories[ObservationEvent(e)] for e in np.unique(events)))
+    categories = frozendict(
+        {
+            ObservationEvent.LOWER_TAIL: (0,),
+            ObservationEvent.UPPER_TAIL: (1,),
+            ObservationEvent.DENSITY: (0, 1),
+        }
+    )
+    return frozenset(
+        k for e in np.unique(events) for k in categories[ObservationEvent(e)]
+    )
 
 
 def _can_move_without_loss(
     params: pd.DataFrame,
-    constraints: list[om.constraints.Constraint],
-    observed: dict[tuple[int, str], set[int]],
-    positions: dict[tuple[int, str], list[int]],
+    constraints: tuple[om.constraints.Constraint, ...],
+    observed: frozendict[tuple[int, str], frozenset[int]],
+    positions: frozendict[tuple[int, str], tuple[int, ...]],
 ) -> np.ndarray:
     """Return which intercepts and cutpoints can move without a loss of likelihood.
 
@@ -481,7 +527,7 @@ def _fail_if_bounds_exclude_probit_scale(
         c.loc
         for c in get_probit_scale_constraints(
             update_info=process_model(model_spec).update_info,
-            measurement_models=model_spec.measurement_models,
+            measurement_models=frozendict(model_spec.measurement_models),
         )
     ]
     bounds = start[start.index.isin(locs)]

@@ -28,8 +28,6 @@ The families:
 
 import enum
 import math
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -37,21 +35,31 @@ import numpy as np
 from jax import Array
 from jax.scipy.special import log_ndtr
 from jax.scipy.stats import norm
+from pydantic.dataclasses import dataclass
 
-from skillmodels._beartype_conf import MODEL_SPEC_CONF, beartype_init
+from skillmodels._input_validation import (
+    STRICT_CONFIG,
+    ConfigFloat,
+    ExactInt,
+    translate_validation_errors,
+)
+from skillmodels.exceptions import ModelSpecInitializationError
 
 
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class GaussianMeasurement:
     """Continuous measure with a free normal measurement-error SD (the default)."""
 
 
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class ProbitMeasurement:
     """Binary 0/1 measure with a standard-normal latent error (scale fixed to 1)."""
 
 
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class TobitMeasurement:
     """Censored-normal measure (not truncated, selected, or zero-inflated).
 
@@ -60,9 +68,9 @@ class TobitMeasurement:
     censored (tail mass); interior observations use the normal density.
     """
 
-    lower: float | None = 0.0
+    lower: ConfigFloat | None = 0.0
     """Lower censoring bound, or `None` for no lower censoring."""
-    upper: float | None = None
+    upper: ConfigFloat | None = None
     """Upper censoring bound, or `None` for no upper censoring."""
 
     def __post_init__(self) -> None:  # noqa: D105
@@ -81,8 +89,8 @@ class TobitMeasurement:
             raise ValueError(msg)
 
 
-@beartype_init(MODEL_SPEC_CONF)
-@dataclass(frozen=True)
+@translate_validation_errors(ModelSpecInitializationError)
+@dataclass(frozen=True, config=STRICT_CONFIG)
 class OrderedProbitMeasurement:
     """Ordered categorical measure with integer codes `0, ..., n_categories - 1`.
 
@@ -92,18 +100,10 @@ class OrderedProbitMeasurement:
     free. With `n_categories=2` the model equals `ProbitMeasurement`.
     """
 
-    n_categories: int
+    n_categories: ExactInt
     """Number of categories `K`; at least 2."""
 
     def __post_init__(self) -> None:  # noqa: D105
-        if isinstance(self.n_categories, bool) or not isinstance(
-            self.n_categories, int
-        ):
-            msg = (
-                "OrderedProbitMeasurement.n_categories must be an int, not "
-                f"{type(self.n_categories).__name__}."
-            )
-            raise TypeError(msg)
         if self.n_categories < 2:
             msg = (
                 "OrderedProbitMeasurement needs at least 2 categories, got "
@@ -113,7 +113,7 @@ class OrderedProbitMeasurement:
 
 
 # A measurement's observation model, attached per variable on `ModelSpec`.
-MeasurementModel = (
+type MeasurementModel = (
     GaussianMeasurement
     | ProbitMeasurement
     | TobitMeasurement
@@ -146,8 +146,8 @@ def resolve_measurement_family(
     if isinstance(model, ProbitMeasurement):
         return MeasurementFamily.PROBIT, -math.inf, math.inf
     if isinstance(model, TobitMeasurement):
-        lower = -math.inf if model.lower is None else float(model.lower)
-        upper = math.inf if model.upper is None else float(model.upper)
+        lower = -math.inf if model.lower is None else model.lower
+        upper = math.inf if model.upper is None else model.upper
         return MeasurementFamily.TOBIT, lower, upper
     if isinstance(model, OrderedProbitMeasurement):
         return MeasurementFamily.ORDERED_PROBIT, -math.inf, math.inf
@@ -155,8 +155,8 @@ def resolve_measurement_family(
 
 
 def measurement_family_arrays(
-    measurement_models: Mapping[str, MeasurementModel],
-    measure_names: Sequence[str],
+    measurement_models: frozendict[str, MeasurementModel],
+    measure_names: tuple[str, ...],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return `(family_codes, lowers, uppers)` aligned to `measure_names`.
 

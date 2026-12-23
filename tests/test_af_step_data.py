@@ -38,7 +38,7 @@ def test_step_measurement_array_preserves_non_integer_ids() -> None:
     frame0 = pd.DataFrame({"sk_a": [10.0, 11.0], "inv_a": [1.0, 2.0]}, index=["b", "a"])
     frame1 = pd.DataFrame({"sk_a": [100.0, 200.0]}, index=["a", "b"])
     ids, values, term_order = build_step_measurement_array(
-        _step_0_to_1_targets(), {0: frame0, 1: frame1}
+        _step_0_to_1_targets(), frozendict({0: frame0, 1: frame1})
     )
     assert ids.tolist() == ["a", "b"]
     inv_col = term_order.index(("inv_a", 0))
@@ -53,7 +53,7 @@ def test_step_measurement_array_sources_each_term_from_its_data_period() -> None
     )
     frame1 = pd.DataFrame({"sk_a": [100.0, 200.0, 300.0]}, index=[3, 1, 2])
     ids, values, term_order = build_step_measurement_array(
-        _step_0_to_1_targets(), {0: frame0, 1: frame1}
+        _step_0_to_1_targets(), frozendict({0: frame0, 1: frame1})
     )
 
     assert ids.tolist() == [1, 2, 3]
@@ -72,7 +72,7 @@ def test_step_measurement_array_uses_id_intersection_under_attrition() -> None:
     )
     frame1 = pd.DataFrame({"sk_a": [100.0, 200.0]}, index=[1, 2])
     ids, values, term_order = build_step_measurement_array(
-        _step_0_to_1_targets(), {0: frame0, 1: frame1}
+        _step_0_to_1_targets(), frozendict({0: frame0, 1: frame1})
     )
     assert ids.tolist() == [1, 2]
     inv_col = term_order.index(("inv_a", 0))
@@ -85,7 +85,7 @@ def test_step_measurement_array_does_not_mispair_positionally() -> None:
     frame0 = pd.DataFrame({"sk_a": [0.0, 0.0], "inv_a": [99.0, 7.0]}, index=[2, 1])
     frame1 = pd.DataFrame({"sk_a": [100.0, 500.0]}, index=[1, 2])
     ids, values, term_order = build_step_measurement_array(
-        _step_0_to_1_targets(), {0: frame0, 1: frame1}
+        _step_0_to_1_targets(), frozendict({0: frame0, 1: frame1})
     )
     inv_col = term_order.index(("inv_a", 0))
     sk_col = term_order.index(("sk_a", 1))

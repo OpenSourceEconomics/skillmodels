@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from skillmodels._typing import read_only
 from skillmodels.amn.simulate_and_regress import (
     _draw_factor_panel,
     _fit_generic_nls,
@@ -30,7 +31,7 @@ from skillmodels.common.process_model import process_model
 from skillmodels.common.transition_functions import log_ces_general
 
 
-@register_params(params=["self_coef", "ctrl_coef", "constant"])
+@register_params(params=("self_coef", "ctrl_coef", "constant"))
 def _skills_with_obs_control(skills, obs_ctrl, params):
     """Registered transition that uses an observed control factor."""
     return (
@@ -103,8 +104,8 @@ def _make_structural(
         loadings=pd.DataFrame(),
         measurement_intercepts=pd.DataFrame(),
         measurement_sds=pd.DataFrame(),
-        factor_mixture_means=means,
-        factor_mixture_covariances=covs,
+        factor_mixture_means=read_only(means),
+        factor_mixture_covariances=read_only(covs),
         factor_period_slots=slots,
         objective_value=0.0,
         success=True,
@@ -117,7 +118,7 @@ def test_fit_linear_recovers_known_coefficients():
     x_design = rng.normal(size=(n, 2))
     y = 0.5 * x_design[:, 0] - 0.3 * x_design[:, 1] + 1.2 + rng.normal(0, 0.1, size=n)
 
-    params, sd = _fit_linear(y, x_design, ["a", "b"])
+    params, sd = _fit_linear(y, x_design, ("a", "b"))
 
     assert params["a"] == _pytest_approx(0.5, 0.05)
     assert params["b"] == _pytest_approx(-0.3, 0.05)
@@ -146,7 +147,7 @@ def test_fit_log_ces_recovers_known_rho_and_share():
     )
     y = log_inside / rho_true + rng.normal(0, 0.05, size=n)
 
-    params, sd = _fit_log_ces(y, x_design, ["a", "b"], with_constant=False)
+    params, sd = _fit_log_ces(y, x_design, ("a", "b"), with_constant=False)
 
     assert params["a"] == _pytest_approx(0.65, 0.15)
     assert params["b"] == _pytest_approx(0.35, 0.15)
@@ -231,8 +232,8 @@ def test_simulate_and_regress_handles_translog():
         loadings=pd.DataFrame(),
         measurement_intercepts=pd.DataFrame(),
         measurement_sds=pd.DataFrame(),
-        factor_mixture_means=truth_means,
-        factor_mixture_covariances=truth_covs,
+        factor_mixture_means=read_only(truth_means),
+        factor_mixture_covariances=read_only(truth_covs),
         factor_period_slots=slots,
         objective_value=0.0,
         success=True,
@@ -382,7 +383,7 @@ def test_fit_investment_residual_recovers_first_stage():
     x_determinants = np.column_stack([theta0, income])
 
     coefs, sd, residual = _fit_investment_residual(
-        y_invest, x_determinants, ["skills", "income"]
+        y_invest, x_determinants, ("skills", "income")
     )
 
     assert coefs["skills"] == _pytest_approx(_CF_B_I, abs_tol=0.03)
@@ -518,7 +519,7 @@ def test_simulate_and_regress_keeps_non_instrument_observed_controls():
     assert ("transition", 0, "skills", "income") not in prod.index
 
 
-@register_params(params=["skills", "ses"])
+@register_params(params=("skills", "ses"))
 def _skills_with_ses(skills, ses, params):
     return params["skills"] * skills + params["ses"] * ses
 
@@ -552,7 +553,7 @@ def test_fit_transition_names_follow_the_design_without_the_instrument(
         model,
         y,
         design,
-        ["skills", "investment", "ses", "region"],
+        ("skills", "investment", "ses", "region"),
     )
 
     assert not [name for name in params if "income" in name]
@@ -595,7 +596,7 @@ def test_simulate_and_regress_skips_transition_with_argument_absent_from_panel()
     assert result.production_params.empty
 
 
-@register_params(params=["b_skills", "b_income"])
+@register_params(params=("b_skills", "b_income"))
 def _investment_with_instrument(skills, income, params):
     return params["b_skills"] * skills + params["b_income"] * income
 

@@ -4,7 +4,7 @@ All functions are JAX-compatible (jittable, differentiable via jax.grad).
 """
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 
 import jax
@@ -273,7 +273,7 @@ def _parse_initial_params(
     n_mixture_components: int,
     n_measures: int,
     n_controls: int,
-) -> dict[str, Array]:
+) -> frozendict[str, Array]:
     """Parse flat parameter vector into structured initial-period params."""
     idx = 0
 
@@ -310,14 +310,16 @@ def _parse_initial_params(
     # Measurement SDs
     meas_sds = params[idx : idx + n_measures]
 
-    return {
-        "mixture_weights": mixture_weights,
-        "mixture_means": mixture_means,
-        "mixture_chol_covs": mixture_chol_covs,
-        "control_params": control_params,
-        "loadings": loadings_flat,
-        "meas_sds": meas_sds,
-    }
+    return frozendict(
+        {
+            "mixture_weights": mixture_weights,
+            "mixture_means": mixture_means,
+            "mixture_chol_covs": mixture_chol_covs,
+            "control_params": control_params,
+            "loadings": loadings_flat,
+            "meas_sds": meas_sds,
+        }
+    )
 
 
 def _map_over_obs(
@@ -708,7 +710,7 @@ def af_per_obs_loglike_transition(
     prev_control_params: Array,
     prev_loadings_flat: Array,
     prev_meas_sds: Array,
-    prev_distribution: Mapping[str, Array | np.ndarray],
+    prev_distribution: frozendict[str, Array | np.ndarray],
     chain_links: tuple[ChainLink, ...],
     obs_factor_values_chain: Array,
     joint_nodes: Array,
@@ -831,7 +833,7 @@ def af_loglike_transition(
     prev_control_params: Array,
     prev_loadings_flat: Array,
     prev_meas_sds: Array,
-    prev_distribution: Mapping[str, Array | np.ndarray],
+    prev_distribution: frozendict[str, Array | np.ndarray],
     chain_links: tuple[ChainLink, ...],
     obs_factor_values_chain: Array,
     joint_nodes: Array,
@@ -1010,7 +1012,7 @@ def _parse_transition_params(
     _n_inv_eq_params_per: int,
     *,
     n_shock_factors: int | None = None,
-) -> dict[str, Array]:
+) -> frozendict[str, Array]:
     """Parse flat parameter vector for a transition period."""
     effective_n_shock = n_state_factors if n_shock_factors is None else n_shock_factors
     idx = 0
@@ -1044,15 +1046,17 @@ def _parse_transition_params(
     # Measurement SDs
     meas_sds = params[idx : idx + n_measures]
 
-    return {
-        "transition_params": transition_params,
-        "shock_sds": shock_sds,
-        "inv_eq_params": inv_eq_params,
-        "inv_sds": inv_sds,
-        "control_params": control_params,
-        "loadings_flat": loadings_flat,
-        "meas_sds": meas_sds,
-    }
+    return frozendict(
+        {
+            "transition_params": transition_params,
+            "shock_sds": shock_sds,
+            "inv_eq_params": inv_eq_params,
+            "inv_sds": inv_sds,
+            "control_params": control_params,
+            "loadings_flat": loadings_flat,
+            "meas_sds": meas_sds,
+        }
+    )
 
 
 def _transition_loglike_per_obs(
@@ -1073,7 +1077,7 @@ def _transition_loglike_per_obs(
     prev_meas_mask: Array,
     prev_full_loadings: Array,
     prev_meas_sds: Array,
-    prev_distribution: Mapping[str, Array | np.ndarray],
+    prev_distribution: frozendict[str, Array | np.ndarray],
     chain_links: tuple[ChainLink, ...],
     obs_factor_values_chain: Array,
     joint_nodes: Array,
@@ -1528,7 +1532,7 @@ def _log_normal_pdf(x: Array, mean: Array, sd: Array) -> Array:
 
 def create_loglike_and_gradient(
     loglike_fn: Callable,
-    **kwargs: Any,  # noqa: ANN401
+    **kwargs: Any,  # noqa: ANN401, PAN002 - passed on to `loglike_fn`
 ) -> Callable:
     """Create a jitted function returning (loglike, gradient).
 

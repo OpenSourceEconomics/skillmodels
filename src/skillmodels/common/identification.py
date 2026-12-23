@@ -66,11 +66,11 @@ sides of the diagnostic:
 
 import math
 import warnings
-from collections.abc import Iterable
 
 import optimagic as om
 import pandas as pd
 
+from skillmodels._typing import ParamsKey
 from skillmodels.common.constraints import _equality_constraint_loc
 from skillmodels.common.model_spec import FactorSpec, ModelSpec
 
@@ -126,7 +126,7 @@ def _is_location_anchor_value(value: float) -> bool:
 def _pinned_values(
     model_spec: ModelSpec,
     fixed_params: pd.DataFrame | None,
-) -> dict[tuple[object, ...], float]:
+) -> frozendict[ParamsKey, float]:
     """Map every numerically pinned parameter key to its value.
 
     Combines `Normalizations` (loadings to `("loadings", period, meas, factor)`,
@@ -135,7 +135,7 @@ def _pinned_values(
     category-specific anchor rule: a loading pins scale only when finite and
     nonzero, a location anchor needs only finiteness.
     """
-    pinned: dict[tuple[object, ...], float] = {}
+    pinned: dict[ParamsKey, float] = {}
     for factor, spec in model_spec.factors.items():
         norms = spec.normalizations
         if norms is None:
@@ -150,24 +150,24 @@ def _pinned_values(
         values = fixed_params["value"].to_numpy()
         for idx, value in zip(fixed_params.index, values, strict=True):
             pinned[tuple(idx)] = float(value)
-    return pinned
+    return frozendict(pinned)
 
 
 def _equality_components(
-    constraints: list[om.constraints.Constraint] | None,
-) -> list[frozenset[tuple[object, ...]]]:
+    constraints: tuple[om.constraints.Constraint, ...] | None,
+) -> tuple[frozenset[ParamsKey], ...]:
     """Return connected components of keys tied equal by `select_by_loc` groups.
 
     Two keys share a component when one equality group lists them together or a
     chain of overlapping groups connects them; standalone keys are omitted.
     """
-    components: list[set[tuple[object, ...]]] = []
+    components: list[set[ParamsKey]] = []
     for constraint in constraints or []:
         loc = _equality_constraint_loc(constraint)
         if loc is None:
             continue
         merged = {tuple(idx) for idx in loc}
-        disjoint: list[set[tuple[object, ...]]] = []
+        disjoint: list[set[ParamsKey]] = []
         for component in components:
             if component & merged:
                 merged |= component
@@ -175,13 +175,13 @@ def _equality_components(
                 disjoint.append(component)
         disjoint.append(merged)
         components = disjoint
-    return [frozenset(component) for component in components]
+    return tuple(frozenset(component) for component in components)
 
 
 def _propagate_equality_values(
-    pinned: dict[tuple[object, ...], float],
-    components: list[frozenset[tuple[object, ...]]],
-) -> dict[tuple[object, ...], float]:
+    pinned: frozendict[ParamsKey, float],
+    components: tuple[frozenset[ParamsKey], ...],
+) -> frozendict[ParamsKey, float]:
     """Spread each equality component's agreed value to all its members (Pro F3).
 
     A member inherits a value only when its component's pinned members agree on a
@@ -196,13 +196,13 @@ def _propagate_equality_values(
             (value,) = component_values
             for key in component:
                 propagated[key] = value
-    return propagated
+    return frozendict(propagated)
 
 
 def fail_if_initial_state_unanchored(
     model_spec: ModelSpec,
     fixed_params: pd.DataFrame | None = None,
-    constraints: list[om.constraints.Constraint] | None = None,
+    constraints: tuple[om.constraints.Constraint, ...] | None = None,
 ) -> None:
     """Raise if any factor's initial-period affine orbit is unanchored.
 
@@ -232,8 +232,8 @@ def fail_if_initial_state_unanchored(
 def check_initial_anchors(
     model_spec: ModelSpec,
     fixed_params: pd.DataFrame | None = None,
-    constraints: list[om.constraints.Constraint] | None = None,
-) -> list[str]:
+    constraints: tuple[om.constraints.Constraint, ...] | None = None,
+) -> tuple[str, ...]:
     """Return problems with the initial-period affine anchoring of each factor.
 
     Empty list means every factor with an initial distribution has both a period-0
@@ -295,15 +295,17 @@ def check_initial_anchors(
                 f"`fixed_params` pin on one initial-component mean "
                 f"(`initial_states`, the CHS convention), or an equality constraint."
             )
-    return problems
+    return tuple(problems)
 
 
 def _initial_anchor_keys(
     factor_name: str,
     spec: FactorSpec,
-    pinned: dict[tuple[object, ...], float],
+    pinned: frozendict[ParamsKey, float],
     n_mixtures: int,
-) -> tuple[list[tuple[str, int, str, str]], list[tuple[str, int, str, str]]]:
+) -> tuple[
+    tuple[tuple[str, int, str, str], ...], tuple[tuple[str, int, str, str], ...]
+]:
     """Return the pinned period-0 scale and location anchor keys for a factor.
 
     Scale keys are finite-nonzero period-0 loadings; location keys are finite
@@ -327,43 +329,43 @@ def _initial_anchor_keys(
         if (key := ("initial_states", 0, f"mixture_{component}", factor_name)) in pinned
         and _is_location_anchor_value(pinned[key])
     ]
-    return scale_keys, location_keys
+    return tuple(scale_keys), tuple(location_keys)
 
 
-def _scale_excess_message(factor_name: str, n_scale: int) -> list[str]:
+def _scale_excess_message(factor_name: str, n_scale: int) -> tuple[str, ...]:
     """Return the per-factor scale over-restriction message, if any."""
     if n_scale <= 1:
-        return []
-    return [
+        return ()
+    return (
         (
             f"Factor '{factor_name}' period 0: {n_scale} independent scale pins "
             f"(loadings), but the initial scale orbit has one direction. "
             f"{n_scale - 1} of them are testable restrictions, not normalizations -- "
             f"they constrain identified features and can move the estimate under "
             f"misspecification."
-        )
-    ]
+        ),
+    )
 
 
-def _location_excess_message(factor_name: str, n_location: int) -> list[str]:
+def _location_excess_message(factor_name: str, n_location: int) -> tuple[str, ...]:
     """Return the per-factor location over-restriction message, if any."""
     if n_location <= 1:
-        return []
-    return [
+        return ()
+    return (
         (
             f"Factor '{factor_name}' period 0: {n_location} independent location pins "
             f"(measurement intercept and/or initial-component mean), but the initial "
             f"location orbit has one direction. {n_location - 1} of them are testable "
             f"restrictions, not normalizations."
-        )
-    ]
+        ),
+    )
 
 
 def find_excess_initial_restrictions(
     model_spec: ModelSpec,
     fixed_params: pd.DataFrame | None = None,
-    constraints: list[om.constraints.Constraint] | None = None,
-) -> list[str]:
+    constraints: tuple[om.constraints.Constraint, ...] | None = None,
+) -> tuple[str, ...]:
     """Report period-0 anchoring restrictions that exceed the affine orbit (Pro F4).
 
     `check_initial_anchors` is one-sided: it flags *too few* anchors. This is the
@@ -394,18 +396,18 @@ def find_excess_initial_restrictions(
     """
     pinned = _pinned_values(model_spec, fixed_params)
     components = _equality_components(constraints)
-    component_of: dict[tuple[object, ...], int] = {}
+    component_of: dict[ParamsKey, int] = {}
     for index, component in enumerate(components):
         for key in component:
             component_of[key] = index
 
-    def _independent_count(keys: Iterable[tuple[object, ...]]) -> int:
+    def _independent_count(keys: tuple[ParamsKey, ...]) -> int:
         return len({component_of.get(key, key) for key in keys})
 
     ces_system = _restricted_ces_scale_system(model_spec)
 
     messages: list[str] = []
-    system_scale_keys: list[tuple[object, ...]] = []
+    system_scale_keys: list[ParamsKey] = []
     for factor_name, spec in model_spec.factors.items():
         if not spec.has_initial_distribution:
             continue
@@ -427,7 +429,7 @@ def find_excess_initial_restrictions(
             _location_excess_message(factor_name, _independent_count(location_keys))
         )
 
-    n_system_scale = _independent_count(system_scale_keys)
+    n_system_scale = _independent_count(tuple(system_scale_keys))
     if n_system_scale > 1:
         members = ", ".join(f"'{name}'" for name in sorted(ces_system))
         messages.append(
@@ -437,13 +439,13 @@ def find_excess_initial_restrictions(
             f"anchor. {n_system_scale - 1} of them are testable restrictions, not "
             f"normalizations."
         )
-    return messages
+    return tuple(messages)
 
 
 def warn_if_overrestricted(
     model_spec: ModelSpec,
     fixed_params: pd.DataFrame | None = None,
-    constraints: list[om.constraints.Constraint] | None = None,
+    constraints: tuple[om.constraints.Constraint, ...] | None = None,
     *,
     stacklevel: int = 3,
 ) -> None:
