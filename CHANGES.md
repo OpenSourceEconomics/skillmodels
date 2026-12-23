@@ -18,6 +18,20 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   transition was not `linear` or a member of the `log_ces` family.
 - Pin `log_ces_general`'s exponents of the excluded instruments, which were free
   although their shares are zero.
+- CHS integrates missing observed factors out of the likelihood: name the columns with
+  the mean and variance of each factor in `ModelSpec.missing_observed_factor_moments`.
+- **Breaking:** `split_dataset` moved from `get_maximization_inputs` to
+  `CHSEstimationOptions`, and `chs_options` is now required there and in the functions
+  that return individual states.
+- **Breaking:** `ModelSpec.from_dict` rejects unknown top-level keys.
+- **Breaking:** CHS rejects models with probit or Tobit measurements instead of treating
+  them as Gaussian.
+- **Breaking:** a non-finite likelihood or gradient raises an error. Set
+  `CHSEstimationOptions(error_handling="continue")` to let the optimizer continue.
+- `estimate_chs` accepts `lower_bounds` and `upper_bounds`, and moves the start values
+  onto linear equality constraints. Fixed parameters and equality groups stay as they
+  are; an error is raised if the bounds do not allow it.
+- Transition plots use the person-periods in which all factors are observed.
 
 ## 0.1.1
 

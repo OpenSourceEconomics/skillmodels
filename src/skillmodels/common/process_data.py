@@ -139,8 +139,12 @@ def _get_period_data_for_endogenous_factors(
     meas = _get_period_measurements(update_info=update_info, aug_period=aug_period)
     controls = labels.controls
     observed = labels.observed_factors
+    # `_check_data` reports absent moment columns where they are needed.
     moment_cols = [
-        col for cols in labels.missing_observed_factor_moments.values() for col in cols
+        col
+        for cols in labels.missing_observed_factor_moments.values()
+        for col in cols
+        if col in df.columns
     ]
 
     # Several factor mappings may share a physical moment column, or reuse a
@@ -259,7 +263,7 @@ def _observed_factor_problems(
     """Map variables to problems with an observed factor and its fill moments.
 
     Without `moments`, any missing value is a problem. With `moments`, missing
-    values need a non-missing fill mean and a non-negative fill variance.
+    values need a finite fill mean and a finite, non-negative fill variance.
     """
     if factor not in period_data.columns:
         return {factor: "Variable is missing"}
@@ -272,9 +276,10 @@ def _observed_factor_problems(
     mean, var = (period_data.loc[missing, col] for col in moments)
     if mean.isna().any() or var.isna().any():
         return {factor: f"Variable has missings without fill moments {moments}"}
-    if (var < 0).any():
+    if not (np.isfinite(mean) & np.isfinite(var) & (var >= 0)).all():
         return {
-            factor: f"Variable has missings with negative fill variance in {moments[1]}"
+            factor: f"Variable has missings with infinite fill moments {moments} "
+            "or a negative fill variance"
         }
     return {}
 
