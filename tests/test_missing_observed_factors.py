@@ -419,7 +419,7 @@ def _analytic_prediction(inp):
             b_mat = np.diag(1 / s_out) @ inp["f_obs"]
             covs[i, k] = (
                 g_mat @ inp["covs"][i, k] @ g_mat.T
-                + np.diag((inp["shock_sds"] / s_out) ** 2)
+                + np.diag(inp["shock_sds"] ** 2)
                 + b_mat @ np.diag(inp["obs_vars"][i]) @ b_mat.T
             )
     return means, covs
@@ -471,8 +471,6 @@ def test_unscented_predict_integrates_out_missing_observed_factors(
     inp = _predict_inputs()
     exp_means, exp_covs = _analytic_prediction(inp)
     scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(4, 2)
-    # The unscented predict adds shocks in the unanchored output scale.
-    shock_sds = inp["shock_sds"] / inp["scaling"][1, :2]
     means, chols = kalman_predict(
         _linear_transition,
         jnp.array(inp["states"]),
@@ -480,7 +478,7 @@ def test_unscented_predict_integrates_out_missing_observed_factors(
         scaling_factor,
         weights,
         _linear_trans_coeffs(inp),
-        jnp.array(shock_sds),
+        jnp.array(inp["shock_sds"]),
         jnp.array(inp["scaling"]),
         jnp.array(inp["constants"]),
         jnp.array(inp["observed"]),

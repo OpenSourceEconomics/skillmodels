@@ -100,13 +100,13 @@ $$
 \hat{P} = G\, P\, G^\top + Q
 $$
 
-where $Q = \operatorname{diag}(\sigma / s^{\text{out}})^2$ and $\sigma$ is the vector of
-shock standard deviations. In square-root form, the upper Cholesky factor $\hat{R}$ of
+where $Q = \operatorname{diag}(\sigma)^2$ and $\sigma$ is the vector of shock standard
+deviations. They are in the un-anchored (internal) scale, as in the unscented predict
+and in `simulate_dataset`. In square-root form, the upper Cholesky factor $\hat{R}$ of
 $\hat{P}$ is obtained via a single QR decomposition of the stacked matrix
 
 $$
-S = \begin{bmatrix} R\, G^\top \\ \operatorname{diag}(\sigma / s^{\text{out}})
-    \end{bmatrix}
+S = \begin{bmatrix} R\, G^\top \\ \operatorname{diag}(\sigma) \end{bmatrix}
 $$
 
 which has shape $(2n) \times n$. The upper-triangular $R$-factor of $S$ (its first $n$
