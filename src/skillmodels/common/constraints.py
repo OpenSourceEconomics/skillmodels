@@ -201,69 +201,143 @@ def project_start_to_linear_equalities(
     params: pd.DataFrame,
     constraints: Iterable[om.constraints.Constraint],
 ) -> pd.DataFrame:
-    """Move the start point onto every linear equality constraint.
+    """Pool CHS equality components, then project onto the linear equations.
 
-    `om.minimize` raises `InvalidParamsError` when a constraint is violated at the
-    starting point. Free parameters take the smallest change (in least squares) that
-    satisfies all `om.LinearConstraint`s with a `value` (e.g. the least-squares line
-    for second-difference constraints). Fixed parameters stay where they are, and
-    equality groups stay tied.
-
-    Args:
-        params: Start values that satisfy the fixed and equality constraints.
-        constraints: All constraints of the optimization problem.
-
-    Returns:
-        Copy of `params` with the new values.
-
-    Raises:
-        ValueError: If the linear constraints contradict the fixed or tied
-            parameters, or if the new start point violates the bounds.
-
+    Apply fixed values before calling. Pool each tied group within its common
+    interval, using its pinned value if present. Starting from this point,
+    minimize squared displacement across the original coordinates. As before,
+    reject an affine projection outside the box even if a different point fits.
     """
     constraints = list(constraints)
-    x = params["value"].to_numpy(dtype=float)
-    rows: list[np.ndarray] = []
-    targets: list[float] = []
-    for c in constraints:
-        if isinstance(c, om.LinearConstraint) and c.value is not None:
-            row = np.zeros(len(x))
-            row[_selected_positions(c.selector, params)] = c.weights
-            rows.append(row)
-            targets.append(float(c.value))
-    tolerance = 1e-10
-    if not rows or np.allclose(np.array(rows) @ x, targets, rtol=0, atol=tolerance):
+    linear = [
+        c
+        for c in constraints
+        if isinstance(c, om.LinearConstraint) and c.value is not None
+    ]
+    ties = [group for c in constraints for group in _tied_positions(c, params)]
+    if not linear and not ties:
         return params
 
-    is_free = np.ones(len(x), dtype=bool)
+    fixed = np.zeros(len(params), dtype=bool)
     for c in constraints:
         if isinstance(c, om.FixedConstraint):
-            is_free[_selected_positions(c.selector, params)] = False
-        for group in _tied_positions(c, params):
-            for first, second in itertools.pairwise(group):
-                row = np.zeros(len(x))
-                row[first], row[second] = 1.0, -1.0
-                rows.append(row)
-                targets.append(0.0)
-    a, b = np.array(rows), np.array(targets)
+            fixed[_selected_positions(c.selector, params)] = True
+    group = _component_indices(len(params), ties)
+    x, pinned, bounds = _pool_components(params, group, fixed)
+    if not linear:
+        return params.assign(value=x[group])
 
-    change = np.zeros(len(x))
-    change[is_free] = np.linalg.lstsq(a[:, is_free], b - a @ x, rcond=None)[0]
-    new = np.where(np.abs(change) > tolerance, x + change, x)
-    if not np.allclose(a @ new, b, rtol=0, atol=1e-8):
-        msg = (
-            "No start point satisfies the linear constraints together with the "
-            "fixed and equality constraints."
-        )
-        raise ValueError(msg)
-
-    out = params.assign(value=new)
-    _fail_if_outside_bounds(out[new != x])
+    # In a group of k coordinates, changing the shared parameter by d costs
+    # k*d**2. Solve in sqrt(k)*d, eliminating pinned components altogether.
+    a = np.zeros((len(linear), len(x)))
+    b = np.empty(len(linear))
+    for i, constraint in enumerate(linear):
+        selected = _selected_positions(constraint.selector, params)
+        weights = np.asarray(constraint.weights, dtype=float)
+        np.add.at(a[i], group[selected], weights)
+        b[i] = constraint.value
+    projected = _project_components(x, a, b, pinned, group, bounds)
+    out = params.assign(value=projected[group])
+    _fail_if_outside_bounds(out[~fixed])
     return out
 
 
+def _component_indices(size: int, ties: list[tuple[int, ...]]) -> np.ndarray:
+    """Number connected equality groups, including singleton parameters."""
+    parent = list(range(size))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for members in ties:
+        for i, j in itertools.pairwise(members):
+            parent[root(j)] = root(i)
+    return np.unique([root(i) for i in range(size)], return_inverse=True)[1]
+
+
+def _pool_components(
+    params: pd.DataFrame, group: np.ndarray, fixed: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, tuple[np.ndarray, np.ndarray]]:
+    """Intersect free members' bounds and propagate all pins transitively."""
+    values = params["value"].to_numpy(dtype=float)
+    counts = np.bincount(group)
+    start = np.bincount(group, weights=values) / counts
+    pinned = np.zeros(len(counts), dtype=bool)
+    for i in np.flatnonzero(fixed):
+        j = group[i]
+        if pinned[j] and start[j] != values[i]:
+            raise ValueError("Conflicting fixed values in an equality group.")
+        pinned[j] = True
+        start[j] = values[i]
+
+    # A model pin (e.g. zero shock SD) overrides a generic robust floor.
+    # The driver checks explicit user replacements separately, including pins.
+    lower = np.full(len(start), -np.inf)
+    upper = np.full(len(start), np.inf)
+    if {"lower_bound", "upper_bound"} <= set(params.columns):
+        lo = params["lower_bound"].to_numpy(dtype=float)
+        hi = params["upper_bound"].to_numpy(dtype=float)
+        np.maximum.at(lower, group[~fixed], lo[~fixed])
+        np.minimum.at(upper, group[~fixed], hi[~fixed])
+        conflict = (lower > upper) | (pinned & ((start < lower) | (start > upper)))
+        if conflict.any():
+            raise ValueError("Equality groups or fixed values violate the bounds.")
+        tied = (counts > 1) & ~pinned
+        start[tied] = np.clip(start[tied], lower[tied], upper[tied])
+    return start, pinned, (lower, upper)
+
+
+def _project_components(
+    x: np.ndarray,
+    a: np.ndarray,
+    b: np.ndarray,
+    pinned: np.ndarray,
+    group: np.ndarray,
+    bounds: tuple[np.ndarray, np.ndarray],
+) -> np.ndarray:
+    """Solve the weighted affine projection with row equilibration."""
+    free = ~pinned & np.any(a != 0, axis=0)
+    cost = np.sqrt(np.bincount(group)[free])
+    reduced = a[:, free] / cost
+    scale = np.max(np.abs(reduced), axis=1, initial=0.0)
+    active = scale > 0
+    new = x.copy()
+    if active.any():
+        matrix = reduced[active] / scale[active, None]
+        rhs = (b[active] - a[active] @ x) / scale[active]
+        step = np.linalg.lstsq(matrix, rhs, rcond=None)[0]
+        new[free] += step / cost
+
+    # Snap a tiny overshoot only if the resulting point also passes the
+    # equation check below. Leave larger violations for the bounds diagnostic.
+    roundoff = 32 * np.finfo(float).eps * max(a.shape)
+    clipped = np.clip(new, *bounds)
+    near = np.abs(clipped - new) <= roundoff * (np.abs(x) + np.abs(new))
+    new[near] = clipped[near]
+
+    # Check every equation, even those with no free component. Scale the
+    # residual by roundoff in this row, never by a fixed unit of measurement.
+    error = np.abs(a @ new - b)
+    size = np.abs(b) + np.abs(a) @ (np.abs(x) + np.abs(new))
+    allowance = roundoff * size
+    if not (
+        np.isfinite(new).all()
+        and np.isfinite(allowance).all()
+        and np.all(error <= allowance)
+    ):
+        msg = (
+            "No start point satisfies the linear constraints together with the "
+            "fixed and equality constraints to working precision."
+        )
+        raise ValueError(msg)
+    return new
+
+
 def _fail_if_outside_bounds(moved: pd.DataFrame) -> None:
-    """Raise if start values that were moved violate their bounds."""
+    """Reject an out-of-bounds free start even if the affine step was zero."""
     if not {"lower_bound", "upper_bound"} <= set(moved.columns):
         return
     inside = moved["value"].between(moved["lower_bound"], moved["upper_bound"])

@@ -21,6 +21,13 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - CHS integrates missing observed factors out of the likelihood: name the columns with
   the mean and variance of each factor in `ModelSpec.missing_observed_factor_moments`.
   AF raises an error if such a factor has missing values.
+- CHS: a missing control removes the measurements of that period, but no longer the
+  observed factors that enter the transition.
+- CHS applies the transition out of periods in which no measurement is declared. It was
+  skipped, so the likelihood of models with such periods before the last measurement
+  was wrong. Filtered states are labelled with their true period in these models.
+- CHS start values: equality groups are pooled within the bounds of all members, and the
+  projection onto linear constraints does not depend on how these are scaled.
 - **Breaking:** `split_dataset` moved from `get_maximization_inputs` to
   `CHSEstimationOptions`, and `chs_options` is now required there and in the functions
   that return individual states.

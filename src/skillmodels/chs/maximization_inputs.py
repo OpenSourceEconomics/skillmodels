@@ -440,10 +440,13 @@ def _partial_some_log_likelihood(
     chs_options: CHSEstimationOptions,
 ) -> Callable:
     update_info = model.update_info
-    is_measurement_iteration = (update_info["purpose"] == "measurement").to_numpy()
-    _aug_periods = pd.Series(
+    iteration_periods, iteration_to_update = _get_iterations(
         update_info.index.get_level_values("aug_period").to_numpy()
     )
+    is_measurement_iteration = (update_info["purpose"] == "measurement").to_numpy()[
+        iteration_to_update
+    ] | (iteration_to_update < 0)
+    _aug_periods = pd.Series(iteration_periods)
     is_predict_iteration = ((_aug_periods - _aug_periods.shift(-1)) == -1).to_numpy()
     # iteration_to_period is used as an indexer to loop over arrays of different lengths
     # in a jax.lax.scan. It needs to work for arrays of length n_aug_periods and not
@@ -464,7 +467,7 @@ def _partial_some_log_likelihood(
         else model.labels.aug_periods[-1]
     )
     iteration_to_period = _aug_periods.replace(last_aug_period, -1).to_numpy()
-    if max(iteration_to_period) != last_aug_period - 1:
+    if max(iteration_to_period) >= last_aug_period:
         raise ValueError("Unexpected iteration_to_period configuration")
 
     # A control function makes the production equation non-linear in the raw
@@ -493,6 +496,7 @@ def _partial_some_log_likelihood(
             kalman_predict,
             model.transition_info.func,
             missing_observed_indices=missing_observed_indices,
+            local_kappa=chs_options.sigma_points_scale,
         )
 
     return functools.partial(
@@ -506,12 +510,31 @@ def _partial_some_log_likelihood(
         dimensions=model.dimensions,
         labels=model.labels,
         chs_estimation_options=chs_options,
+        iteration_to_update=iteration_to_update,
         is_measurement_iteration=is_measurement_iteration,
         is_predict_iteration=is_predict_iteration,
         iteration_to_period=iteration_to_period,
         observed_factors=observed_factors,
         observed_factor_vars=observed_factor_vars,
     )
+
+
+def _get_iterations(
+    update_periods: NDArray[np.integer],
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Return the period and the update of each iteration of the filter.
+
+    Periods without any measurement get one iteration without an update, marked by -1.
+    Otherwise the transition out of these periods would be skipped. Periods after the
+    last update do not matter for the likelihood and get no iteration.
+    """
+    iterations = [
+        (period, update)
+        for period in range(update_periods.max() + 1)
+        for update in np.flatnonzero(update_periods == period).tolist() or [-1]
+    ]
+    periods, updates = np.array(iterations).T
+    return periods, updates
 
 
 def _to_numpy(obj: Any) -> Any:  # noqa: ANN401
