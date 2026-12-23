@@ -2,17 +2,17 @@
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import optimagic as om
 import pytest
 from numpy.testing import assert_array_almost_equal as aaae
 
+import skillmodels.common.transition_functions as t_f_module
 from skillmodels.common.transition_functions import (
     constant,
     constraints_log_ces,
     identity_constraints_linear,
     identity_constraints_linear_and_squares,
-    identity_constraints_log_ces,
-    identity_constraints_log_ces_general,
     identity_constraints_robust_translog,
     identity_constraints_translog,
     linear,
@@ -291,15 +291,25 @@ def test_identity_constraints_linear_and_squares() -> None:
         assert c.value == pytest.approx(0.0)
 
 
-def test_identity_constraints_log_ces_is_noop() -> None:
-    # log_ces carry-forward identity is a no-op (see docstring); the
-    # gammas are already pinned by the ProbabilityConstraint from
-    # `constraints_log_ces`.
-    assert identity_constraints_log_ces("a", 0, ("a", "b")) == []
-
-
-def test_identity_constraints_log_ces_general_is_noop() -> None:
-    assert identity_constraints_log_ces_general("a", 0, ("a", "b")) == []
+@pytest.mark.parametrize(
+    "law",
+    sorted(
+        name.removeprefix("identity_constraints_")
+        for name in vars(t_f_module)
+        if name.startswith("identity_constraints_")
+    ),
+)
+def test_identity_constraints_carry_the_factor_forward(law) -> None:
+    factors = ("a", "b", "z")
+    constraints = getattr(t_f_module, f"identity_constraints_{law}")("b", 2, factors)
+    names = getattr(t_f_module, f"params_{law}")(factors)
+    assert [c.loc for c in constraints] == [("transition", 2, "b", n) for n in names]
+    params = jnp.array([c.value for c in constraints])
+    states = jnp.array([-3.0, 0.7, 2000.0])
+    func = getattr(t_f_module, law)
+    aaae(func(states, params), 0.7)
+    aaae(jax.grad(func)(states, params), [0.0, 1.0, 0.0])
+    assert np.isfinite(jax.grad(func, argnums=1)(states, params)).all()
 
 
 def test_constraints_log_ces() -> None:

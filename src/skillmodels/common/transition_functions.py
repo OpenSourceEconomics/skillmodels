@@ -28,9 +28,9 @@ should not be jitted yet.
 """
 
 import functools
+from collections.abc import Iterable
 from itertools import combinations
 
-import jax
 import jax.numpy as jnp
 import optimagic as om
 from jax import Array
@@ -51,18 +51,30 @@ def params_linear(factors: tuple[str, ...]) -> list[str]:
     return [*factors, "constant"]
 
 
+def _identity_constraints(
+    factor: str, aug_period: int, names: Iterable[str], ones: tuple[str, ...]
+) -> list[FixedConstraintWithValue]:
+    """Fix the parameters `ones` to 1 and all others to 0."""
+    return [
+        FixedConstraintWithValue(
+            loc=("transition", aug_period, factor, name), value=float(name in ones)
+        )
+        for name in names
+    ]
+
+
 def identity_constraints_linear(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
 ) -> list[FixedConstraintWithValue]:
     """Identity constraints for linear transition function."""
-    constraints: list[FixedConstraintWithValue] = []
-    for regressor in params_linear(all_factors):
-        val = 1.0 if factor == regressor else 0.0
-        loc = ("transition", aug_period, factor, regressor)
-        constraints.append(FixedConstraintWithValue(loc=loc, value=val))
-    return constraints
+    return _identity_constraints(
+        factor=factor,
+        aug_period=aug_period,
+        names=params_linear(all_factors),
+        ones=(factor,),
+    )
 
 
 def translog(states: Array, params: Array) -> Array:
@@ -164,6 +176,18 @@ def identity_constraints_translog_af(
     return constraints
 
 
+def _log_weighted_sum(weights: Array, exponents: Array) -> Array:
+    """Return `log(sum(weights * exp(exponents)))`, also if some weights are zero.
+
+    Not `logsumexp(log(weights) + exponents)`: its derivative is not finite at a zero
+    weight. Summands with a zero weight neither set the scale nor overflow.
+    """
+    largest = jnp.max(jnp.where(weights == 0, -jnp.inf, exponents))
+    cap = jnp.log(jnp.finfo(exponents.dtype).max) / 2
+    shifted = jnp.exp(jnp.minimum(exponents - largest, cap))
+    return largest + jnp.log(jnp.sum(weights * shifted))
+
+
 def log_ces(states: Array, params: Array) -> Array:
     """Log CES production function (KLS version).
 
@@ -195,10 +219,7 @@ def log_ces(states: Array, params: Array) -> Array:
     gammas = params[:-1]
     scaling_factor = 1 / phi
 
-    exponents = states * phi
-    max_exp = jnp.max(exponents)
-    shifted = jnp.exp(exponents - max_exp)
-    unscaled = max_exp + jnp.log(jnp.sum(gammas * shifted))
+    unscaled = _log_weighted_sum(gammas, states * phi)
     return unscaled * scaling_factor
 
 
@@ -219,24 +240,17 @@ def constraints_log_ces(
 
 
 def identity_constraints_log_ces(
-    factor: str,  # noqa: ARG001
-    aug_period: int,  # noqa: ARG001
-    all_factors: tuple[str, ...],  # noqa: ARG001
-) -> list[om.constraints.Constraint]:
-    """Identity constraints for log_ces in carry-forward aug periods.
-
-    Returns an empty list. `log_ces` factors carry their own
-    `ProbabilityConstraint` on the gammas (`constraints_log_ces`),
-    which already pins the simplex. The carry-forward identity
-    constraints used for `linear` / `translog` would conflict with
-    that probability fold, so we no-op here -- the natural carry-
-    forward in aug periods comes from the upstream model setup
-    (e.g. `has_production_shock=False` for time-invariant factors).
-
-    The signature matches `identity_constraints_linear` so callers
-    can dispatch by name without case-splitting.
-    """
-    return []
+    factor: str,
+    aug_period: int,
+    all_factors: tuple[str, ...],
+) -> list[FixedConstraintWithValue]:
+    """Identity constraints for log_ces: the factor has the full share."""
+    return _identity_constraints(
+        factor=factor,
+        aug_period=aug_period,
+        names=params_log_ces(all_factors),
+        ones=(factor, "phi"),
+    )
 
 
 def log_ces_af(states: Array, params: Array) -> Array:
@@ -267,11 +281,8 @@ def identity_constraints_log_ces_af(
     factor: str,
     aug_period: int,
     all_factors: tuple[str, ...],
-) -> list[om.constraints.Constraint]:
-    """Identity constraints for `log_ces_af` -- no-op.
-
-    See :func:`identity_constraints_log_ces` for the rationale.
-    """
+) -> list[FixedConstraintWithValue]:
+    """Identity constraints for log_ces_af."""
     return identity_constraints_log_ces(
         factor=factor, aug_period=aug_period, all_factors=all_factors
     )
@@ -303,10 +314,7 @@ def log_ces_with_constant(states: Array, params: Array) -> Array:
     gammas = params[:-2]
     scaling_factor = 1 / phi
 
-    exponents = states * phi
-    max_exp = jnp.max(exponents)
-    shifted = jnp.exp(exponents - max_exp)
-    unscaled = max_exp + jnp.log(jnp.sum(gammas * shifted))
+    unscaled = _log_weighted_sum(gammas, states * phi)
     return constant_term + unscaled * scaling_factor
 
 
@@ -328,15 +336,17 @@ def constraints_log_ces_with_constant(
 
 
 def identity_constraints_log_ces_with_constant(
-    factor: str,  # noqa: ARG001
-    aug_period: int,  # noqa: ARG001
-    all_factors: tuple[str, ...],  # noqa: ARG001
-) -> list[om.constraints.Constraint]:
-    """Identity constraints for ``log_ces_with_constant`` -- no-op.
-
-    See :func:`identity_constraints_log_ces` for the rationale.
-    """
-    return []
+    factor: str,
+    aug_period: int,
+    all_factors: tuple[str, ...],
+) -> list[FixedConstraintWithValue]:
+    """Identity constraints for log_ces_with_constant."""
+    return _identity_constraints(
+        factor=factor,
+        aug_period=aug_period,
+        names=params_log_ces_with_constant(all_factors),
+        ones=(factor, "phi"),
+    )
 
 
 def constant(state: Array, params: Array) -> Array:  # noqa: ARG001
@@ -420,12 +430,7 @@ def log_ces_general(states: Array, params: Array) -> Array:
     gammas = params[:n]
     sigmas = params[n : 2 * n]
 
-    # note: once the b argument is supported in jax.scipy.special.logsumexp, we can set
-    # b = gammas instead of adding the log of gammas to sigma_points * phi
-
-    # the log step for gammas underflows for gamma = 0, but this is handled correctly
-    # by logsumexp and does not raise a warning.
-    unscaled = jax.scipy.special.logsumexp(jnp.log(gammas) + states * sigmas)
+    unscaled = _log_weighted_sum(gammas, states * sigmas)
     return unscaled * tfp
 
 
@@ -435,12 +440,14 @@ def params_log_ces_general(factors: tuple[str, ...]) -> list[str]:
 
 
 def identity_constraints_log_ces_general(
-    factor: str,  # noqa: ARG001
-    aug_period: int,  # noqa: ARG001
-    all_factors: tuple[str, ...],  # noqa: ARG001
-) -> list[om.constraints.Constraint]:
-    """Identity constraints for log_ces_general -- no-op.
-
-    See :func:`identity_constraints_log_ces` for the rationale.
-    """
-    return []
+    factor: str,
+    aug_period: int,
+    all_factors: tuple[str, ...],
+) -> list[FixedConstraintWithValue]:
+    """Identity constraints for log_ces_general."""
+    return _identity_constraints(
+        factor=factor,
+        aug_period=aug_period,
+        names=params_log_ces_general(all_factors),
+        ones=(factor, f"sigma_{factor}", "tfp"),
+    )
