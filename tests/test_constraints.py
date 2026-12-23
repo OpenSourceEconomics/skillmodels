@@ -25,6 +25,7 @@ from skillmodels.common.constraints import (
     _get_transition_constraints,
     add_bounds,
     get_constraints,
+    project_start_to_linear_equalities,
     reconcile_start_to_equality,
 )
 from skillmodels.common.model_spec import CorrectionSpec, FactorSpec, ModelSpec
@@ -893,3 +894,112 @@ def test_get_constraints_for_augmented_periods(simplest_augmented_model) -> None
         {"loc": ("shock_sds", 1, "fac2", "-"), "type": "fixed", "value": 0.00000001},
     ]
     assert_list_equal_except_for_order(as_dicts, expected)
+
+
+def test_project_start_to_linear_equalities_fits_a_line() -> None:
+    """Second-difference equalities make the start the least-squares line."""
+    index = pd.MultiIndex.from_tuples(
+        [("meas_sds", t, "alive", "-") for t in range(5)] + [("loadings", 0, "y", "f")],
+        names=["category", "aug_period", "name1", "name2"],
+    )
+    values = np.array([0.2, 0.25, 0.2, 0.35, 0.5, 7.0])
+    params = pd.DataFrame({"value": values}, index=index)
+    sds = list(index[:5])
+    constraints = [
+        om.LinearConstraint(
+            selector=functools.partial(select_by_loc, loc=sds[t : t + 3]),
+            weights=np.array([1.0, -2.0, 1.0]),
+            value=0.0,
+        )
+        for t in range(3)
+    ]
+    slope, intercept = np.polyfit(np.arange(5), values[:5], deg=1)
+    expected = np.append(intercept + slope * np.arange(5), 7.0)
+    projected = project_start_to_linear_equalities(params, constraints)
+    np.testing.assert_allclose(projected["value"].to_numpy(), expected, atol=1e-12)
+
+
+def _sds_of_alive(values, *, lower: float = -np.inf) -> tuple[pd.DataFrame, list]:
+    index = pd.MultiIndex.from_tuples(
+        [("meas_sds", t, "alive", "-") for t in range(len(values))],
+        names=["category", "aug_period", "name1", "name2"],
+    )
+    params = pd.DataFrame(
+        {"value": values, "lower_bound": lower, "upper_bound": np.inf}, index=index
+    )
+    return params, list(index)
+
+
+def _linear_constraint(selector, *, weights, value) -> om.LinearConstraint:
+    return om.LinearConstraint(selector=selector, weights=weights, value=value)
+
+
+def test_projection_of_start_values_keeps_fixed_parameters() -> None:
+    params, locs = _sds_of_alive([0.9, 0.5])
+    constraints = [
+        FixedConstraintWithValue(loc=locs[0], value=0.9),
+        _linear_constraint(lambda p: p["value"], weights=1.0, value=0.0),
+    ]
+    projected = project_start_to_linear_equalities(params, constraints)
+    np.testing.assert_allclose(projected["value"], [0.9, -0.9])
+
+
+@pytest.mark.parametrize("pairwise", [True, False])
+def test_projection_of_start_values_keeps_equality_groups(pairwise) -> None:
+    params, locs = _sds_of_alive([1.0, 1.0, 3.0])
+    if pairwise:
+        tie = om.PairwiseEqualityConstraint(
+            selectors=[functools.partial(select_by_loc, loc=[loc]) for loc in locs[:2]]
+        )
+    else:
+        tie = om.EqualityConstraint(functools.partial(select_by_loc, loc=locs[:2]))
+    linear = _linear_constraint(
+        lambda p: p["value"].iloc[1:], weights=np.array([1.0, -1.0]), value=0.0
+    )
+    projected = project_start_to_linear_equalities(params, [tie, linear])["value"]
+    assert projected.iloc[0] == pytest.approx(projected.iloc[1])
+    assert projected.iloc[1] == pytest.approx(projected.iloc[2])
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        lambda p: p,
+        lambda p: p["value"],
+        lambda p: p["value"].droplevel("name2"),
+        lambda p: p["value"].to_numpy(),
+    ],
+)
+def test_projection_of_start_values_accepts_the_selectors_of_optimagic(
+    selector,
+) -> None:
+    params, _ = _sds_of_alive([1.0, 2.0])
+    constraint = _linear_constraint(selector, weights=1.0, value=5.0)
+    projected = project_start_to_linear_equalities(params, [constraint])
+    np.testing.assert_allclose(projected["value"], [2.0, 3.0])
+
+
+def test_projection_of_start_values_accepts_a_single_parameter() -> None:
+    params, locs = _sds_of_alive([1.0, 2.0])
+    constraint = _linear_constraint(
+        lambda p: p.loc[locs[1], "value"], weights=2.0, value=6.0
+    )
+    projected = project_start_to_linear_equalities(params, [constraint])
+    np.testing.assert_allclose(projected["value"], [1.0, 3.0])
+
+
+def test_projection_of_start_values_refuses_to_leave_the_bounds() -> None:
+    params, _ = _sds_of_alive([0.1, 2.1], lower=0.001)
+    constraint = _linear_constraint(lambda p: p["value"], weights=1.0, value=1.0)
+    with pytest.raises(ValueError, match="violate the bounds"):
+        project_start_to_linear_equalities(params, [constraint])
+
+
+def test_projection_of_start_values_refuses_contradictions() -> None:
+    params, locs = _sds_of_alive([1.0, 2.0])
+    constraints = [
+        *(FixedConstraintWithValue(loc=loc, value=1.0) for loc in locs),
+        _linear_constraint(lambda p: p["value"], weights=1.0, value=1.0),
+    ]
+    with pytest.raises(ValueError, match="No start point"):
+        project_start_to_linear_equalities(params, constraints)

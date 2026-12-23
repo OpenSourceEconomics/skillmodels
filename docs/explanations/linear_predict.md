@@ -100,13 +100,13 @@ $$
 \hat{P} = G\, P\, G^\top + Q
 $$
 
-where $Q = \operatorname{diag}(\sigma / s^{\text{out}})^2$ and $\sigma$ is the vector of
-shock standard deviations. In square-root form, the upper Cholesky factor $\hat{R}$ of
+where $Q = \operatorname{diag}(\sigma)^2$ and $\sigma$ is the vector of shock standard
+deviations. They are in the un-anchored (internal) scale, as in the unscented predict
+and in `simulate_dataset`. In square-root form, the upper Cholesky factor $\hat{R}$ of
 $\hat{P}$ is obtained via a single QR decomposition of the stacked matrix
 
 $$
-S = \begin{bmatrix} R\, G^\top \\ \operatorname{diag}(\sigma / s^{\text{out}})
-    \end{bmatrix}
+S = \begin{bmatrix} R\, G^\top \\ \operatorname{diag}(\sigma) \end{bmatrix}
 $$
 
 which has shape $(2n) \times n$. The upper-triangular $R$-factor of $S$ (its first $n$
@@ -119,6 +119,12 @@ columns in $F$ and therefore influence the predicted mean through the matrix--ve
 product. However, they carry no uncertainty: their columns are excluded from the
 covariance propagation. This is why $G$ uses only the first $n_\text{latent}$ columns of
 $F$ rather than the full matrix.
+
+A missing observed factor is the exception: with fill moments $(m, v)$ it enters as
+$N(m, v)$, independent of the latent states. The mean uses $m$, and $S$ gets one more
+row per such factor, $\sqrt{v}\, F_{\cdot, x}^\top / s^{\text{out}}$, where
+$F_{\cdot, x}$ is the column of the factor in $F$. The row is zero where the factor is
+observed.
 
 ## Practical impact
 

@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
+from numpy.typing import NDArray
 
 from skillmodels.chs.clipping import soft_clipping
 from skillmodels.chs.kalman_filters_debug import kalman_update
@@ -32,10 +33,12 @@ def log_likelihood(
     dimensions: Dimensions,
     labels: Labels,
     chs_estimation_options: CHSEstimationOptions,
+    iteration_to_update: NDArray[np.integer],
     is_measurement_iteration: Array | np.ndarray,
     is_predict_iteration: Array | np.ndarray,
     iteration_to_period: Array | np.ndarray,
     observed_factors: Array | np.ndarray,
+    observed_factor_vars: Array | np.ndarray,
 ) -> dict[str, Any]:
     """Log likelihood of a skill formation model, returning debug data on top.
 
@@ -58,6 +61,8 @@ def log_likelihood(
         labels: Labels for the model quantities like factors, periods, controls,
             stagemap and stages.
         chs_estimation_options: Options for estimation including clipping bounds.
+        iteration_to_update: Array mapping iteration index to the row of
+            `measurements`, or to -1 in periods without any update.
         is_measurement_iteration: Boolean array indicating which iterations are
             measurement updates.
         is_predict_iteration: Boolean array indicating which iterations are predict
@@ -65,6 +70,9 @@ def log_likelihood(
         iteration_to_period: Array mapping iteration index to period.
         observed_factors: Array of shape (n_periods, n_obs, n_observed_factors) with
             data on the observed factors.
+        observed_factor_vars: Array of shape (n_periods, n_obs, n_missing) with
+            the variance of each possibly-missing observed factor (0 where it is
+            observed).
 
     Returns:
         All data relevant for debugging, e.g. the log likelihood contribution of
@@ -86,12 +94,16 @@ def log_likelihood(
         "log_mixture_weights": log_mixture_weights,
     }
 
+    is_update = iteration_to_update >= 0
     loop_args = {
         "period": iteration_to_period,
-        "loadings": parsed_params.loadings,
-        "control_params": parsed_params.controls,
-        "meas_sds": parsed_params.meas_sds,
-        "measurements": measurements,
+        # Iterations without update get any parameters and only missing measurements.
+        "loadings": parsed_params.loadings[iteration_to_update],
+        "control_params": parsed_params.controls[iteration_to_update],
+        "meas_sds": parsed_params.meas_sds[iteration_to_update],
+        "measurements": jnp.where(
+            is_update[:, None], measurements[iteration_to_update], jnp.nan
+        ),
         "is_measurement_iteration": is_measurement_iteration,
         "is_predict_iteration": is_predict_iteration,
     }
@@ -104,9 +116,11 @@ def log_likelihood(
         sigma_weights=sigma_weights,
         predict_func=predict_func,
         observed_factors=observed_factors,
+        observed_factor_vars=observed_factor_vars,
     )
 
     static_out = jax.lax.scan(_body, carry, loop_args)[1]
+    static_out = {key: val[is_update] for key, val in static_out.items()}
 
     # clip contributions before aggregation to preserve as much information as
     # possible.
@@ -156,6 +170,7 @@ def _scan_body(
     sigma_weights: Array,
     predict_func: Callable[..., tuple[Array, Array]],
     observed_factors: Array | np.ndarray,
+    observed_factor_vars: Array | np.ndarray,
 ) -> tuple[dict[str, Array], dict[str, Any]]:
     # create arguments needed for update
     t = loop_args["period"]
@@ -195,6 +210,7 @@ def _scan_body(
         ],
         "anchoring_constants": parsed_params.anchoring_constants[jnp.array([t, t + 1])],
         "observed_factors": observed_factors[t],
+        "observed_factor_vars": observed_factor_vars[t],
     }
 
     fixed_kwargs = {"predict_func": predict_func}

@@ -18,7 +18,7 @@ from skillmodels._beartype_conf import DIAGNOSTICS_CONF
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.params_index import get_params_index
 from skillmodels.common.parse_params import create_parsing_info, parse_params
-from skillmodels.common.process_data import process_data
+from skillmodels.common.process_data import pre_process_data
 from skillmodels.common.process_model import process_model
 from skillmodels.common.state_ranges import create_state_ranges
 from skillmodels.common.types import ParsedParams, ProcessedModel
@@ -194,6 +194,8 @@ def get_transition_plots(
             - "quantiles": Fix other factors at specified quantiles (default).
             - "median": Fix other factors at their median (0.5 quantile).
             - "average": Average over random draws of other factors.
+            All three methods use person-periods with all factors observed
+            for both the empirical ranges and the conditioning sample.
         n_points: Number of grid points per input. Default 50.
         n_draws: Number of randomly drawn values of the factors that are averaged
             out. Only relevant if aggregation_method is "average". Default 50.
@@ -352,7 +354,14 @@ def _get_dictionary_with_plots(
             states=states,
             observed_factors=observed_factors,
         )
-        all_states_data.append(period_states)
+        # Select the period before concatenating. The state table contains all
+        # periods, but the observed columns refer only to this one.
+        belongs = period_states["aug_period"].map(model.labels.aug_periods_to_periods)
+        complete = period_states.loc[belongs == period].dropna(subset=list(all_factors))
+        if complete.empty:
+            msg = f"No complete person-periods for transition period {period}."
+            raise ValueError(msg)
+        all_states_data.append(complete)
     states_data = pd.concat(all_states_data, ignore_index=True)
 
     params = _set_index_params(model=model, params=params)
@@ -546,14 +555,19 @@ def _get_state_ranges(
     all_factors: tuple[str, ...],
     quantile_cutoff: float | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Create state ranges if none is given."""
-    if state_ranges is None:
-        state_ranges = create_state_ranges(
+    """Complete the given state ranges with those of the other factors in the data."""
+    given = state_ranges or {}
+    missing = [factor for factor in all_factors if factor not in given]
+    if not missing:
+        return given
+    return {
+        **given,
+        **create_state_ranges(
             filtered_states=states_data,
-            factors=list(all_factors),
+            factors=missing,
             quantile_cutoff=quantile_cutoff,
-        )
-    return state_ranges
+        ),
+    }
 
 
 def _get_parsed_params(
@@ -609,39 +623,23 @@ def _get_states_data(
                 "'get_transition_plots' via the keyword 'data'."
             )
             raise TypeError(msg)
-        _observed_arr = process_data(
-            df=data,
-            has_endogenous_factors=model.endogenous_factors_info.has_endogenous_factors,
-            labels=model.labels,
-            update_info=model.update_info,
-            anchoring_info=model.anchoring,
-        )["observed_factors"]
-        # convert from jax to numpy
-        _observed_arr = np.array(_observed_arr)
-        if model.endogenous_factors_info.has_endogenous_factors:
-            both_aug_periods = [
-                aug_p
-                for aug_p, p in model.labels.aug_periods_to_periods.items()
-                if p == period
-            ]
-            to_concat = []
-            for aug_p in both_aug_periods:
-                df = pd.DataFrame(
-                    data=_observed_arr[aug_p],
-                    columns=observed_factors,
-                )
-                df["id"] = df.index
-                df["aug_period"] = aug_p
-                to_concat.append(df)
-            observed_data = pd.concat(to_concat)
-        else:
-            observed_data = pd.DataFrame(
-                data=_observed_arr[period],
-                columns=observed_factors,
-            )
-            observed_data["id"] = observed_data.index
-            observed_data["aug_period"] = period
-        # Do a left merge because we need all periods for the ranges
+        # Read the data directly: `process_data` puts fill means where an observed
+        # factor is missing, which are not draws from its distribution.
+        balanced = pre_process_data(data, periods=model.labels.periods)
+        # CHS numbers the rows of each balanced slice from zero. The
+        # MultiIndex codes can have gaps after a panel restriction.
+        observed = balanced.xs(period, level="period")[list(observed_factors)]
+        observed = observed.reset_index()
+        # Keep the existing join keys for other state ID conventions.
+        dense = pd.RangeIndex(len(observed))
+        ids = pd.Index(states["id"].unique())
+        if len(ids) == len(dense) and ids.isin(dense).all():
+            observed["id"] = dense
+        observed_data = pd.concat(
+            observed.assign(aug_period=aug_p)
+            for aug_p, p in model.labels.aug_periods_to_periods.items()
+            if p == period
+        )
         states_data = states.merge(
             observed_data,
             left_on=["id", "aug_period"],
@@ -760,7 +758,14 @@ def _prepare_data_for_one_plot_average_2d(
     period_data = states_data.query(f"aug_period == {aug_period}")
 
     sampled_factors = [factor for factor in all_factors if factor != input_factor]
-    draws = period_data[sampled_factors].sample(n=n_draws)
+    # Persons with a missing factor (e.g. an observed input) would make every mean
+    # NaN; draw from the complete rows, with a fixed seed for reproducible figures.
+    complete = period_data[sampled_factors].dropna()
+    draws = complete.sample(
+        n=n_draws,
+        replace=len(complete) < n_draws,
+        random_state=np.random.default_rng(0),
+    )
     input_min = state_ranges[input_factor].loc[aug_period]["minimum"]
     input_max = state_ranges[input_factor].loc[aug_period]["maximum"]
 

@@ -1,8 +1,9 @@
 """Constraint objects for a model specification."""
 
 import functools
+import itertools
 import warnings
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import numpy as np
@@ -195,6 +196,183 @@ def reconcile_start_to_equality(
                     members, out, fixed_values
                 )
     return out
+
+
+def project_start_to_linear_equalities(
+    params: pd.DataFrame,
+    constraints: Iterable[om.constraints.Constraint],
+) -> pd.DataFrame:
+    """Pool CHS equality components, then project onto the linear equations.
+
+    Apply fixed values before calling. Pool each tied group within its common
+    interval, using its pinned value if present. Starting from this point,
+    minimize squared displacement across the original coordinates. As before,
+    reject an affine projection outside the box even if a different point fits.
+    """
+    constraints = list(constraints)
+    linear = [
+        c
+        for c in constraints
+        if isinstance(c, om.LinearConstraint) and c.value is not None
+    ]
+    ties = [group for c in constraints for group in _tied_positions(c, params)]
+    if not linear and not ties:
+        return params
+
+    fixed = np.zeros(len(params), dtype=bool)
+    for c in constraints:
+        if isinstance(c, om.FixedConstraint):
+            fixed[_selected_positions(c.selector, params)] = True
+    group = _component_indices(len(params), ties)
+    x, pinned, bounds = _pool_components(params, group, fixed)
+    if not linear:
+        return params.assign(value=x[group])
+
+    # In a group of k coordinates, changing the shared parameter by d costs
+    # k*d**2. Solve in sqrt(k)*d, eliminating pinned components altogether.
+    a = np.zeros((len(linear), len(x)))
+    b = np.empty(len(linear))
+    for i, constraint in enumerate(linear):
+        selected = _selected_positions(constraint.selector, params)
+        weights = np.asarray(constraint.weights, dtype=float)
+        np.add.at(a[i], group[selected], weights)
+        b[i] = constraint.value
+    projected = _project_components(x, a, b, pinned, group, bounds)
+    out = params.assign(value=projected[group])
+    _fail_if_outside_bounds(out[~fixed])
+    return out
+
+
+def _component_indices(size: int, ties: list[tuple[int, ...]]) -> np.ndarray:
+    """Number connected equality groups, including singleton parameters."""
+    parent = list(range(size))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for members in ties:
+        for i, j in itertools.pairwise(members):
+            parent[root(j)] = root(i)
+    return np.unique([root(i) for i in range(size)], return_inverse=True)[1]
+
+
+def _pool_components(
+    params: pd.DataFrame, group: np.ndarray, fixed: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, tuple[np.ndarray, np.ndarray]]:
+    """Intersect free members' bounds and propagate all pins transitively."""
+    values = params["value"].to_numpy(dtype=float)
+    counts = np.bincount(group)
+    start = np.bincount(group, weights=values) / counts
+    pinned = np.zeros(len(counts), dtype=bool)
+    for i in np.flatnonzero(fixed):
+        j = group[i]
+        if pinned[j] and start[j] != values[i]:
+            raise ValueError("Conflicting fixed values in an equality group.")
+        pinned[j] = True
+        start[j] = values[i]
+
+    # A model pin (e.g. zero shock SD) overrides a generic robust floor.
+    # The driver checks explicit user replacements separately, including pins.
+    lower = np.full(len(start), -np.inf)
+    upper = np.full(len(start), np.inf)
+    if {"lower_bound", "upper_bound"} <= set(params.columns):
+        lo = params["lower_bound"].to_numpy(dtype=float)
+        hi = params["upper_bound"].to_numpy(dtype=float)
+        np.maximum.at(lower, group[~fixed], lo[~fixed])
+        np.minimum.at(upper, group[~fixed], hi[~fixed])
+        conflict = (lower > upper) | (pinned & ((start < lower) | (start > upper)))
+        if conflict.any():
+            raise ValueError("Equality groups or fixed values violate the bounds.")
+        tied = (counts > 1) & ~pinned
+        start[tied] = np.clip(start[tied], lower[tied], upper[tied])
+    return start, pinned, (lower, upper)
+
+
+def _project_components(
+    x: np.ndarray,
+    a: np.ndarray,
+    b: np.ndarray,
+    pinned: np.ndarray,
+    group: np.ndarray,
+    bounds: tuple[np.ndarray, np.ndarray],
+) -> np.ndarray:
+    """Solve the weighted affine projection with row equilibration."""
+    free = ~pinned & np.any(a != 0, axis=0)
+    cost = np.sqrt(np.bincount(group)[free])
+    reduced = a[:, free] / cost
+    scale = np.max(np.abs(reduced), axis=1, initial=0.0)
+    active = scale > 0
+    new = x.copy()
+    if active.any():
+        matrix = reduced[active] / scale[active, None]
+        rhs = (b[active] - a[active] @ x) / scale[active]
+        step = np.linalg.lstsq(matrix, rhs, rcond=None)[0]
+        new[free] += step / cost
+
+    # Snap a tiny overshoot only if the resulting point also passes the
+    # equation check below. Leave larger violations for the bounds diagnostic.
+    roundoff = 32 * np.finfo(float).eps * max(a.shape)
+    clipped = np.clip(new, *bounds)
+    near = np.abs(clipped - new) <= roundoff * (np.abs(x) + np.abs(new))
+    new[near] = clipped[near]
+
+    # Check every equation, even those with no free component. Scale the
+    # residual by roundoff in this row, never by a fixed unit of measurement.
+    error = np.abs(a @ new - b)
+    size = np.abs(b) + np.abs(a) @ (np.abs(x) + np.abs(new))
+    allowance = roundoff * size
+    if not (
+        np.isfinite(new).all()
+        and np.isfinite(allowance).all()
+        and np.all(error <= allowance)
+    ):
+        msg = (
+            "No start point satisfies the linear constraints together with the "
+            "fixed and equality constraints to working precision."
+        )
+        raise ValueError(msg)
+    return new
+
+
+def _fail_if_outside_bounds(moved: pd.DataFrame) -> None:
+    """Reject an out-of-bounds free start even if the affine step was zero."""
+    if not {"lower_bound", "upper_bound"} <= set(moved.columns):
+        return
+    inside = moved["value"].between(moved["lower_bound"], moved["upper_bound"])
+    if not inside.all():
+        msg = (
+            "The start values closest to the given ones that satisfy the linear "
+            f"constraints violate the bounds of {list(moved.index[~inside])}. Pass "
+            "`start_params` that satisfy the linear constraints."
+        )
+        raise ValueError(msg)
+
+
+def _selected_positions(
+    selector: Callable[[pd.DataFrame], Any], params: pd.DataFrame
+) -> np.ndarray:
+    """Return the row positions in `params` that an optimagic selector picks."""
+    positions = pd.DataFrame(
+        {"value": np.arange(len(params), dtype=float)}, index=params.index
+    )
+    return np.asarray(selector(positions), dtype=float).ravel().astype(int)
+
+
+def _tied_positions(
+    constraint: om.constraints.Constraint, params: pd.DataFrame
+) -> list[tuple[int, ...]]:
+    """Return the groups of row positions that `constraint` holds equal."""
+    if isinstance(constraint, om.EqualityConstraint):
+        return [tuple(_selected_positions(constraint.selector, params).tolist())]
+    if isinstance(constraint, om.PairwiseEqualityConstraint):
+        members = [
+            _selected_positions(s, params).tolist() for s in constraint.selectors
+        ]
+        return list(zip(*members, strict=True))
+    return []
 
 
 def collect_fixed_locs(

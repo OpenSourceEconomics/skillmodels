@@ -63,7 +63,9 @@ def qr_jvp_rule(
     (x,) = primals
     (dx,) = tangents
     q, r = qr_gpu(x)
-    dx_rinv = jax.lax.linalg.triangular_solve(r, dx)  # Right side solve by default
+    # Right side solve by default. A singular `r` gives a non-finite tangent, as in
+    # `jnp.linalg.qr`: changing `r` here would give finite but wrong gradients.
+    dx_rinv = jax.lax.linalg.triangular_solve(r, dx)
     qt_dx_rinv = _h(q) @ dx_rinv
     qt_dx_rinv_lower = _tril(m=qt_dx_rinv, k=-1)
     do = qt_dx_rinv_lower - _h(qt_dx_rinv_lower)  # This is skew-symmetric

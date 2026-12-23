@@ -32,6 +32,33 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   measurements in the period are left out of the estimates, with a warning.
 - The `log_ces` family has finite derivatives at zero weights, and factors with a zero
   weight have no effect, however large their values are.
+- CHS integrates missing observed factors out of the likelihood: name the columns with
+  the mean and variance of each factor in `ModelSpec.missing_observed_factor_moments`.
+  AF raises an error if such a factor has missing values.
+- CHS: a missing control removes the measurements of that period, but no longer the
+  observed factors that enter the transition.
+- CHS applies the transition out of periods in which no measurement is declared. It was
+  skipped, so the likelihood of models with such periods before the last measurement
+  was wrong. Filtered states are labelled with their true period in these models.
+- CHS start values: equality groups are pooled within the bounds of all members, and the
+  projection onto linear constraints does not depend on how these are scaled.
+- **Breaking:** `split_dataset` moved from `get_maximization_inputs` to
+  `CHSEstimationOptions`, and `chs_options` is now required there and in the functions
+  that return individual states.
+- **Breaking:** in anchored CHS models with only linear or constant transitions, the
+  shock SDs are in the scale of the factor, as in all other models and in
+  `simulate_dataset`. They were in the scale of the anchoring outcome. To get the
+  same likelihood with saved parameters, divide `shock_sds` by the loading of the
+  outcome in the next period.
+- **Breaking:** `ModelSpec.from_dict` rejects unknown top-level keys.
+- **Breaking:** CHS rejects models with probit or Tobit measurements instead of treating
+  them as Gaussian.
+- **Breaking:** a non-finite likelihood or gradient raises an error. Set
+  `CHSEstimationOptions(error_handling="continue")` to let the optimizer continue.
+- `estimate_chs` accepts `lower_bounds` and `upper_bounds`, and moves the start values
+  onto linear equality constraints. Fixed parameters and equality groups stay as they
+  are; an error is raised if the bounds do not allow it.
+- Transition plots use the person-periods in which all factors are observed.
 
 ## 0.1.1
 

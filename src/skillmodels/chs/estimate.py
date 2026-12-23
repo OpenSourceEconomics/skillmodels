@@ -11,6 +11,7 @@ inputs. `get_maximization_inputs` stays public as the power-user escape
 hatch for callers who want to drive the optimiser themselves.
 """
 
+import numpy as np
 import optimagic as om
 import pandas as pd
 from beartype import beartype
@@ -22,7 +23,7 @@ from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.chs.types import CHSEstimationResult
 from skillmodels.common.constraints import (
     enforce_fixed_constraints,
-    reconcile_start_to_equality,
+    project_start_to_linear_equalities,
 )
 from skillmodels.common.identification import (
     fail_if_initial_state_unanchored,
@@ -40,6 +41,8 @@ def estimate_chs(
     start_params: pd.DataFrame | None = None,
     fixed_params: pd.DataFrame | None = None,
     constraints: list[om.constraints.Constraint] | None = None,
+    lower_bounds: pd.Series | None = None,
+    upper_bounds: pd.Series | None = None,
     *,
     require_initial_anchors: bool = True,
 ) -> CHSEstimationResult:
@@ -64,6 +67,15 @@ def estimate_chs(
             fixed.
         constraints: Optional extra `optimagic` constraints, appended to the
             model-implied constraints from `get_maximization_inputs`.
+        lower_bounds: Optional lower bounds, indexed like the `params_template`,
+            that replace the template's bounds for those parameters: a floor on
+            a measurement SD that would otherwise collapse, or `-inf` to drop a
+            bound (optimagic counts each bound on a parameter in a
+            `LinearConstraint` as one more linear constraint). Start values
+            below them are raised onto them.
+        upper_bounds: Optional upper bounds, the counterpart of `lower_bounds`
+            (e.g. `0` to restrict a loading's sign). Start values above them
+            are lowered onto them.
         require_initial_anchors: When True (the default), run the
             estimator-agnostic period-0 anchor check
             (`fail_if_initial_state_unanchored`) and raise `ValueError` if the
@@ -101,6 +113,23 @@ def estimate_chs(
         overlay = start_params["value"].reindex(start.index)
         start.loc[overlay.notna(), "value"] = overlay[overlay.notna()]
 
+    _fail_if_unknown_parameters(start.index, lower_bounds, upper_bounds)
+    if lower_bounds is not None:
+        replacement = lower_bounds.reindex(start.index)
+        locs = replacement.dropna().index
+        start.loc[locs, "lower_bound"] = replacement[locs]
+        start.loc[locs, "value"] = np.maximum(
+            start.loc[locs, "value"], start.loc[locs, "lower_bound"]
+        )
+
+    if upper_bounds is not None:
+        replacement = upper_bounds.reindex(start.index)
+        locs = replacement.dropna().index
+        start.loc[locs, "upper_bound"] = replacement[locs]
+        start.loc[locs, "value"] = np.minimum(
+            start.loc[locs, "value"], start.loc[locs, "upper_bound"]
+        )
+
     all_constraints = [*max_inputs["constraints"], *(constraints or [])]
 
     # Write every `FixedConstraintWithValue`'s target into the start vector.
@@ -112,17 +141,24 @@ def estimate_chs(
     # of the requested value.
     start = enforce_fixed_constraints(start, all_constraints)
 
-    # `estimate_ml` (via `om.minimize`) raises `InvalidParamsError` if the start
-    # point violates any equality constraint. Seeding strategies (AMN/Spearman)
-    # and user start_params fill each member independently, so pool each equality
-    # group's seeded value onto the constraint surface -- honouring any fixed
-    # member's enforced value so the line above is not averaged away.
-    start = reconcile_start_to_equality(start, all_constraints)
+    # Reconcile connected ties and linear equalities in one set of coordinates.
+    start = project_start_to_linear_equalities(start, all_constraints)
+    # A model pin overrides an implicit robust floor, but never a bound that
+    # the caller explicitly supplied. Check even when no projection was needed.
+    if lower_bounds is not None:
+        lower = lower_bounds.reindex(start.index).dropna()
+        if (start.loc[lower.index, "value"] < lower).any():
+            raise ValueError("The reconciled start violates a supplied lower bound.")
+    if upper_bounds is not None:
+        upper = upper_bounds.reindex(start.index).dropna()
+        if (start.loc[upper.index, "value"] > upper).any():
+            raise ValueError("The reconciled start violates a supplied upper bound.")
 
     optimize_options = {
         "algorithm": options.optimizer_algorithm,
         "algo_options": to_plain_dict(options.optimizer_options) or None,
         "fun_and_jac": max_inputs["loglike_and_gradient"],
+        "error_handling": options.error_handling,
     }
 
     # Default to OPG/jacobian-based inference (`hessian=False`): the numerical
@@ -152,3 +188,16 @@ def estimate_chs(
         optimize_result=res.optimize_result,
         likelihood_result=res,
     )
+
+
+def _fail_if_unknown_parameters(
+    params_index: pd.Index,
+    lower_bounds: pd.Series | None,
+    upper_bounds: pd.Series | None,
+) -> None:
+    """Raise if bounds are given for parameters that the model does not have."""
+    for name, bounds in (("lower", lower_bounds), ("upper", upper_bounds)):
+        if bounds is not None and not bounds.index.isin(params_index).all():
+            unknown = list(bounds.index[~bounds.index.isin(params_index)])
+            msg = f"`{name}_bounds` contains parameters not in the model: {unknown}"
+            raise KeyError(msg)
