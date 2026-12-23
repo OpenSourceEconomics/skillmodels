@@ -1,22 +1,22 @@
 """One-call driver for the CHS Kalman-MLE estimator.
 
-`estimate_chs` is a thin wrapper over `get_maximization_inputs` +
-`estimagic.estimate_ml`, giving CHS the same `estimate_*(model_spec, data,
-options, ...) -> ...EstimationResult` surface as `estimate_af` and
-`estimate_amn`. Running through `estimate_ml` (rather than a bare
-`optimagic.maximize`) means the returned result carries full ML inference —
-standard errors, covariances, summaries — so callers that need inference can
-adopt `estimate_chs` instead of hand-rolling `estimate_ml` on top of the
-inputs. `get_maximization_inputs` stays public as the power-user escape
-hatch for callers who want to drive the optimiser themselves.
+`estimate_chs` is a thin wrapper over `get_maximization_inputs`,
+`optimagic.maximize` and `estimagic.estimate_ml`, giving CHS the same
+`estimate_*(model_spec, data, options, ...) -> ...EstimationResult` surface as
+`estimate_af` and `estimate_amn`. The result carries full ML inference: standard
+errors, covariances, summaries. `get_maximization_inputs` stays public as the
+power-user escape hatch for callers who want to drive the optimiser themselves.
 """
 
+import dataclasses
 from collections.abc import Sequence
 
 import numpy as np
 import optimagic as om
 import pandas as pd
 from estimagic import estimate_ml
+from optimagic.algorithms import ALL_ALGORITHMS, AVAILABLE_ALGORITHMS
+from optimagic.typing import AggregationLevel
 
 from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
@@ -98,6 +98,7 @@ def estimate_chs(
 
     """
     options = options or CHSEstimationOptions()
+    _fail_if_algorithm_is_unsupported(options.optimizer_algorithm)
     if require_initial_anchors:
         fail_if_initial_state_unanchored(
             model_spec, fixed_params, tuple(constraints or ())
@@ -157,39 +158,88 @@ def estimate_chs(
         if (start.loc[upper.index, "value"] > upper).any():
             raise ValueError("The reconciled start violates a supplied upper bound.")
 
-    optimize_options = {
-        "algorithm": options.optimizer_algorithm,
-        "algo_options": to_plain_dict(options.optimizer_options) or None,
-        "fun_and_jac": max_inputs["loglike_and_gradient"],
-        "error_handling": options.error_handling,
-    }
-
     # Default to OPG/jacobian-based inference (`hessian=False`): the numerical
     # Hessian costs O(n_params**2) Kalman passes and is prohibitive on real
-    # models. Overridable via `options.estimate_ml_options`.
+    # models. The OPG uses the AD scores, which cost about one gradient; a
+    # numerical Jacobian costs about n_params likelihood evaluations. Both are
+    # overridable via `options.estimate_ml_options`.
     estimate_ml_kwargs = {
         "hessian": False,
+        "jacobian": max_inputs["scores"],
         **to_plain_dict(options.estimate_ml_options),
     }
+    if estimate_ml_kwargs["jacobian"] is max_inputs["scores"]:
+        # The scores need more memory than the gradient. Compute them once here, so
+        # that a lack of memory shows before the optimization and not after it.
+        max_inputs["scores"](start)
 
+    bounds = om.Bounds(lower=start["lower_bound"], upper=start["upper_bound"])
+
+    optimize_result = om.maximize(
+        fun=om.mark.likelihood(max_inputs["loglikeobs"]),
+        fun_and_jac=max_inputs["loglike_and_gradient"],
+        params=start[["value"]],
+        algorithm=options.optimizer_algorithm,
+        algo_options=to_plain_dict(options.optimizer_options) or None,
+        bounds=bounds,
+        constraints=list(all_constraints),
+        error_handling=options.error_handling,
+        logging=estimate_ml_kwargs.pop("logging", None),
+    )
     res = estimate_ml(
         loglike=max_inputs["loglikeobs"],
-        params=start[["value"]],
-        optimize_options=optimize_options,
-        bounds=om.Bounds(lower=start["lower_bound"], upper=start["upper_bound"]),
-        constraints=list(all_constraints),
+        params=optimize_result.params,
+        optimize_options=False,
+        bounds=bounds,
+        constraints=[_allow_rounding_error(c) for c in all_constraints],
         **estimate_ml_kwargs,
     )
+    res = dataclasses.replace(res, _optimize_result=optimize_result)
 
     loglikelihood = float(max_inputs["loglike"](res.params))
 
     return CHSEstimationResult(
         model_spec=model_spec,
         params=res.params,
-        success=bool(res.optimize_result.success),
+        success=bool(optimize_result.success),
         loglikelihood=loglikelihood,
-        optimize_result=res.optimize_result,
+        optimize_result=optimize_result,
         likelihood_result=res,
+    )
+
+
+def _fail_if_algorithm_is_unsupported(algorithm: str) -> None:
+    """Raise unless `algorithm` is an optimagic algorithm for scalar functions."""
+    if algorithm not in ALL_ALGORITHMS:
+        msg = f"optimagic has no algorithm '{algorithm}'."
+        raise ValueError(msg)
+    if ALL_ALGORITHMS[algorithm].algo_info.solver_type != AggregationLevel.SCALAR:
+        msg = (
+            f"The algorithm '{algorithm}' exploits a least-squares or likelihood "
+            "structure, which `estimate_chs` does not provide. Use an algorithm for "
+            "scalar functions, such as 'scipy_lbfgsb' or 'fides'."
+        )
+        raise ValueError(msg)
+    if algorithm not in AVAILABLE_ALGORITHMS:
+        msg = f"The package for the optimagic algorithm '{algorithm}' is not installed."
+        raise ValueError(msg)
+
+
+def _allow_rounding_error(
+    constraint: om.constraints.Constraint,
+) -> om.constraints.Constraint:
+    """Loosen the bounds of a linear constraint by more than the rounding error.
+
+    estimagic checks the constraints at the estimates without a tolerance. Without
+    this, an estimate at such a bound raises an error after the optimization.
+    """
+    if not isinstance(constraint, om.LinearConstraint):
+        return constraint
+    lower, upper = constraint.lower_bound, constraint.upper_bound
+    return dataclasses.replace(
+        constraint,
+        lower_bound=None if lower is None else lower - 1e-8 * max(1.0, abs(lower)),
+        upper_bound=None if upper is None else upper + 1e-8 * max(1.0, abs(upper)),
     )
 
 

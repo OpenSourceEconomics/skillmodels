@@ -182,6 +182,15 @@ def test_log_ces_general() -> None:
     aaae(calculated, expected)
 
 
+def test_log_ces_general_has_the_one_sided_derivative_at_a_zero_weight() -> None:
+    states = jnp.array([1.0, 1.0])
+    params = jnp.array([1.0, 0.0, 0.0, jnp.log(2.0), 0.5])
+    # f = 0.5 * log(g1 exp(s1 x1) + g2 exp(s2 x2)) with g2 exp(s2 x2) = 2 g2 = 0.
+    expected = jnp.array([0.5, 1.0, 0.5, 0.0, 0.0])
+    for derivative in (jax.grad, jax.jacfwd):
+        aaae(derivative(log_ces_general, argnums=1)(states, params), expected)
+
+
 def test_log_ces_general_where_all_but_one_gammas_are_zero() -> None:
     """This has to be tested, because it leads to an underflow in the log step."""
     states = jnp.ones(3)

@@ -2,6 +2,7 @@
 
 import functools
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import optimagic as om
@@ -9,10 +10,12 @@ import pandas as pd
 import pytest
 
 from skillmodels.chs.estimate import estimate_chs
+from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.chs.types import CHSEstimationResult
 from skillmodels.common.config import TEST_DATA_DIR
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
+from skillmodels.common.model_spec import FactorSpec, ModelSpec, Normalizations
 from skillmodels.common.selector import select_by_loc
 from skillmodels.test_data.model2 import MODEL2
 
@@ -136,11 +139,11 @@ def test_estimate_chs_forwards_error_handling(
     """`error_handling` reaches optimagic so failed evaluations can be penalised."""
     captured = {}
 
-    def fake_estimate_ml(**kwargs):
-        captured.update(kwargs["optimize_options"])
+    def fake_maximize(**kwargs):
+        captured.update(kwargs)
         raise StopIteration
 
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
     with pytest.raises(StopIteration):
         estimate_chs(
             MODEL2,
@@ -154,13 +157,167 @@ def test_estimate_chs_forwards_error_handling(
     assert captured["error_handling"] == "continue"
 
 
+@pytest.mark.parametrize(
+    ("algorithm", "match"),
+    [
+        ("bhhh", "scalar functions"),
+        ("scipy_ls_lm", "scalar functions"),
+        ("x", "has no"),
+    ],
+)
+def test_estimate_chs_rejects_unsupported_algorithms(
+    model2_data, anchoring_start_params, algorithm, match
+):
+    with pytest.raises(ValueError, match=match):
+        estimate_chs(
+            MODEL2,
+            model2_data,
+            CHSEstimationOptions(
+                start_params_strategy="none", optimizer_algorithm=algorithm
+            ),
+            start_params=anchoring_start_params,
+            require_initial_anchors=False,
+        )
+
+
+def test_estimate_chs_rejects_algorithms_that_are_not_installed(
+    model2_data, monkeypatch
+):
+    def fail(*_args, **_kwargs):
+        raise AssertionError
+
+    monkeypatch.setattr("skillmodels.chs.estimate.AVAILABLE_ALGORITHMS", {})
+    monkeypatch.setattr("skillmodels.chs.estimate.get_maximization_inputs", fail)
+    with pytest.raises(ValueError, match="'fides' is not installed"):
+        estimate_chs(
+            MODEL2,
+            model2_data,
+            CHSEstimationOptions(optimizer_algorithm="fides"),
+            require_initial_anchors=False,
+        )
+
+
+@pytest.mark.parametrize(
+    ("estimate_ml_options", "uses_scores"),
+    [({}, True), ({"jacobian": None}, False)],
+)
+def test_estimate_chs_gives_inference_the_scores(
+    model2_data, anchoring_start_params, monkeypatch, estimate_ml_options, uses_scores
+):
+    """Inference uses the scores unless `estimate_ml_options` asks otherwise."""
+    captured = {}
+
+    def fake_estimate_ml(**kwargs):
+        captured.update(kwargs)
+        raise StopIteration
+
+    monkeypatch.setattr(
+        "skillmodels.chs.estimate.om.maximize",
+        lambda **kwargs: SimpleNamespace(params=kwargs["params"]),
+    )
+    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    with pytest.raises(StopIteration):
+        estimate_chs(
+            MODEL2,
+            model2_data,
+            CHSEstimationOptions(
+                start_params_strategy="none", estimate_ml_options=estimate_ml_options
+            ),
+            start_params=anchoring_start_params,
+            require_initial_anchors=False,
+        )
+    if uses_scores:
+        params = captured["params"]
+        scores = captured["jacobian"](params)
+        assert scores.shape == (len(model2_data.index.unique("caseid")), len(params))
+    else:
+        assert captured["jacobian"] is None
+
+
+def test_standard_errors_from_scores_equal_those_from_numerical_derivatives(
+    monkeypatch,
+):
+    """Compare them with tied and fixed parameters, which change the columns."""
+    monkeypatch.setattr(
+        "skillmodels.chs.estimate.om.maximize",
+        lambda **kwargs: SimpleNamespace(params=kwargs["params"], success=True),
+    )
+    model, data, start = _one_factor_model()
+    tied = [("meas_sds", t, "y2", "-") for t in range(2)]
+    results = [
+        estimate_chs(
+            model,
+            data,
+            CHSEstimationOptions(
+                start_params_strategy="none", estimate_ml_options=options
+            ),
+            start_params=start,
+            fixed_params=start.query("category == 'meas_sds' and name1 == 'y3'")[
+                ["value"]
+            ],
+            constraints=[
+                om.EqualityConstraint(selector=lambda params: params.loc[tied])
+            ],
+        ).likelihood_result
+        for options in ({}, {"jacobian": None})
+    ]
+    by_scores, numerical = (result.se()["value"] for result in results)
+    # estimagic reports the standard error of tied parameters at the first one.
+    assert by_scores[tied].notna().tolist() == [True, False]
+    assert by_scores.notna().sum() > 10
+    pd.testing.assert_series_equal(by_scores, numerical, rtol=1e-4)
+
+
+def test_scores_warn_if_they_are_not_finite():
+    model, data, params = _one_factor_model()
+    inputs = get_maximization_inputs(
+        model, data, chs_options=CHSEstimationOptions(start_params_strategy="none")
+    )
+    params.loc[("transition", 0, "f", "f"), "value"] = np.nan
+    with pytest.warns(UserWarning, match="Standard errors that are based on"):
+        inputs["scores"](params)
+
+
+def _one_factor_model():
+    """Return a model with unit loadings and SDs, data for it and its parameters."""
+    names = ("y1", "y2", "y3")
+    model = ModelSpec(
+        factors={
+            "f": FactorSpec(
+                measurements=(names,) * 2,
+                normalizations=Normalizations(
+                    loadings=({"y1": 1.0},) * 2, intercepts=({"y1": 0.0},) * 2
+                ),
+                transition_function="linear",
+            )
+        }
+    )
+    rng = np.random.default_rng(0)
+    first = rng.normal(size=300)
+    states = np.column_stack([first, 0.5 * first + rng.normal(size=300)]).ravel()
+    data = pd.DataFrame(
+        states[:, None] + rng.normal(size=(600, 3)),
+        columns=names,
+        index=pd.MultiIndex.from_product(
+            [range(300), range(2)], names=["id", "period"]
+        ),
+    )
+    params = get_maximization_inputs(
+        model, data, chs_options=CHSEstimationOptions(start_params_strategy="none")
+    )["params_template"]
+    unit = ("loadings", "meas_sds", "shock_sds", "initial_cholcovs", "mixture_weights")
+    params["value"] = params.index.get_level_values(0).isin(unit).astype(float)
+    params.loc[("transition", 0, "f", "f"), "value"] = 0.5
+    return model, data, params
+
+
 def test_estimate_chs_applies_lower_bounds_and_clips_start(
     model2_data, anchoring_start_params, monkeypatch
 ):
     """`lower_bounds` tightens the template bounds; the start moves onto them."""
     captured = {}
 
-    def fake_estimate_ml(**kwargs):
+    def fake_maximize(**kwargs):
         captured.update(kwargs)
         raise StopIteration
 
@@ -169,7 +326,7 @@ def test_estimate_chs_applies_lower_bounds_and_clips_start(
     start.loc[loc, "value"] = 0.05
     lower_bounds = pd.Series(0.1, index=loc)
 
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
     with pytest.raises(StopIteration):
         estimate_chs(
             MODEL2,
@@ -211,12 +368,12 @@ def test_estimate_chs_lower_bounds_can_remove_a_bound(
     """A `-inf` entry in `lower_bounds` replaces the template's bound."""
     captured = {}
 
-    def fake_estimate_ml(**kwargs):
+    def fake_maximize(**kwargs):
         captured.update(kwargs)
         raise StopIteration
 
     loc = anchoring_start_params.query("category == 'meas_sds'").index[:1]
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
     with pytest.raises(StopIteration):
         estimate_chs(
             MODEL2,
@@ -235,7 +392,7 @@ def test_estimate_chs_applies_upper_bounds_and_clips_start(
     """`upper_bounds` replaces the template bounds; the start moves onto them."""
     captured = {}
 
-    def fake_estimate_ml(**kwargs):
+    def fake_maximize(**kwargs):
         captured.update(kwargs)
         raise StopIteration
 
@@ -244,7 +401,7 @@ def test_estimate_chs_applies_upper_bounds_and_clips_start(
     )
     start = anchoring_start_params.copy()
     start.loc[loc, "value"] = 0.5
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
     with pytest.raises(StopIteration):
         estimate_chs(
             MODEL2,
@@ -264,7 +421,7 @@ def test_estimate_chs_moves_start_onto_linear_equalities(
     """Start values satisfy user `LinearConstraint` equalities (a linear trend)."""
     captured = {}
 
-    def fake_estimate_ml(**kwargs):
+    def fake_maximize(**kwargs):
         captured.update(kwargs)
         raise StopIteration
 
@@ -279,7 +436,7 @@ def test_estimate_chs_moves_start_onto_linear_equalities(
         )
         for t in range(len(sds) - 2)
     ]
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
     with pytest.raises(StopIteration):
         estimate_chs(
             MODEL2,

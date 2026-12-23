@@ -27,9 +27,11 @@ class CHSEstimationOptions:
     sigma_points_scale: ConfigFloat = 2.0
     """Scaling factor for sigma points in unscented transform."""
     split_dataset: PositiveInt = 1
-    """Number of slices of the individuals over which the gradient is accumulated.
+    """Number of slices of the individuals for the gradient and the scores.
 
-    More slices lower the peak memory of the gradient; the result is the same."""
+    More slices lower the peak memory; the result is the same. The scores that give
+    the standard errors need more memory than the gradient (1.4 times in a large
+    translog model)."""
     clipping_lower_bound: ConfigFloat = -1e30
     """Lower bound for soft clipping."""
     clipping_upper_bound: ConfigFloat | None = None
@@ -58,17 +60,18 @@ class CHSEstimationOptions:
     optimizer_algorithm: str = "scipy_lbfgsb"
     """`optimagic` algorithm name for the maximisation.
 
-    `estimate_chs` forwards it as `estimate_ml`'s
-    `optimize_options["algorithm"]` (e.g. `"scipy_lbfgsb"`, `"fides"`)."""
+    `estimate_chs` forwards it to `optimagic.maximize` (e.g. `"scipy_lbfgsb"`,
+    `"fides"`). Algorithms that are not installed or that need a
+    least-squares or likelihood structure, such as `"bhhh"`, are rejected."""
 
     optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)  # noqa: PAN002 - options of optimagic and estimagic
-    """Algorithm-specific options (`optimize_options["algo_options"]`).
+    """Algorithm-specific options.
 
-    Forwarded by `estimate_chs` to `estimate_ml` (e.g. convergence
+    `estimate_chs` forwards them to `optimagic.maximize` (e.g. convergence
     tolerances, trust-region settings for `fides`)."""
 
     error_handling: Literal["raise", "continue"] = "raise"
-    """What `optimagic` does when the criterion raises (`optimize_options`).
+    """What `optimagic` does when the criterion raises.
 
     The criterion raises whenever the log-likelihood or its gradient is
     non-finite. `"raise"` aborts the estimation. `"continue"` replaces that
@@ -83,8 +86,10 @@ class CHSEstimationOptions:
     `hessian`, `jacobian`, `design_info`. `estimate_chs` defaults
     `hessian=False` (OPG/jacobian-based standard errors, since the numerical
     Hessian is prohibitively expensive); override it here for the sandwich
-    covariance. `estimate_chs` manages `loglike`, `params`, `bounds`,
-    `constraints`, and `optimize_options` itself, so do not set those here."""
+    covariance. The Jacobian is the exact `scores`, so `jacobian_numdiff_options`
+    has no effect unless `jacobian=None` asks for a numerical one. `estimate_chs`
+    manages `loglike`, `params`, `bounds`, `constraints`, and `optimize_options`
+    itself, so do not set those here."""
 
     def __post_init__(self) -> None:  # noqa: D105
         if not self.robust_bounds:
