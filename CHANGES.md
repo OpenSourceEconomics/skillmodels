@@ -21,6 +21,15 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   transition was not `linear` or a member of the `log_ces` family.
 - Pin `log_ces_general`'s exponents of the excluded instruments, which were free
   although their shares are zero.
+- **Breaking:** in models with endogenous factors, factors with a transition function
+  of the `log_ces` family are carried forward unchanged between the two halves of a
+  period, as with all other functions. They went through a second CES function
+  with free parameters, in which excluded instruments had an effect too.
+- Models with a control function: fix the first-stage coefficients of the half-periods
+  in which they have no effect. They were free, which made the information matrix
+  singular.
+- The `log_ces` family has finite derivatives at zero weights, and factors with a zero
+  weight have no effect, however large their values are.
 - CHS integrates missing observed factors out of the likelihood: name the columns with
   the mean and variance of each factor in `ModelSpec.missing_observed_factor_moments`.
   AF raises an error if such a factor has missing values.
