@@ -19,6 +19,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
+
 
 @dataclass(frozen=True)
 class SpearmanResult:
@@ -39,6 +41,7 @@ class SpearmanResult:
     measurements, or fewer than two measurements available)."""
 
 
+@entry_point(ESTIMATION_CONF)
 def spearman_factor_moments(
     measurements: np.ndarray,
     *,
@@ -122,6 +125,7 @@ def spearman_factor_moments(
     )
 
 
+@entry_point(ESTIMATION_CONF)
 def derive_unexplained_sd(
     latent_var: float,
     beta: np.ndarray,
@@ -157,6 +161,7 @@ def derive_unexplained_sd(
     return float(np.sqrt(residual_var))
 
 
+@entry_point(ESTIMATION_CONF)
 def seed_beta_from_ols(
     response: np.ndarray,
     regressors: np.ndarray,

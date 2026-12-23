@@ -2,51 +2,59 @@
 
 import dataclasses
 import gc
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
-from types import MappingProxyType
+from collections.abc import Callable
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Literal
 
 import jax
 import numpy as np
 import pandas as pd
 from jax import Array
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
-from skillmodels._beartype_conf import OPTIONS_CONF, beartype_init
+from skillmodels._input_validation import (
+    STRICT_CONFIG,
+    ConfigFloat,
+    FrozenMapping,
+    PositiveInt,
+    translate_validation_errors,
+)
 from skillmodels.common.model_spec import ModelSpec
-from skillmodels.common.types import ensure_containers_are_immutable
+from skillmodels.exceptions import OptionsInitializationError
 
 
-@beartype_init(OPTIONS_CONF)
-@dataclass(frozen=True, init=False)
+@translate_validation_errors(OptionsInitializationError)
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG)
 class AFEstimationOptions:
     """Configuration options for the AF estimator."""
 
-    n_halton_points: int
+    n_halton_points: PositiveInt = 50
     """Halton quadrature nodes per dimension."""
 
-    n_halton_points_shock: int
+    n_halton_points_shock: PositiveInt = 30
     """Quadrature nodes for production shock integration."""
 
-    optimizer_algorithm: str
+    optimizer_algorithm: str = "fides"
     """Optimization algorithm for each period's MLE.
 
     Passed to `optimagic.minimize(algorithm=...)`.
     """
 
-    optimizer_options: MappingProxyType[str, Any]
+    optimizer_options: FrozenMapping[str, Any] = field(default_factory=frozendict)
     """Additional options passed to `optimagic.minimize(**optimizer_options)`."""
 
-    two_stage: bool
+    _: KW_ONLY
+
+    two_stage: bool = False
     """Whether to use coarse-then-fine grid strategy."""
 
-    coarse_fraction: float
+    coarse_fraction: ConfigFloat = 0.5
     """Fraction of quadrature points for coarse stage (if two_stage is True)."""
 
-    stability_floor: float
+    stability_floor: ConfigFloat = 1e-217
     """Floor added to likelihood for numerical stability."""
 
-    n_obs_per_batch: int | None
+    n_obs_per_batch: PositiveInt | None = None
     """Observations per reverse-mode autodiff chunk.
 
     When `None` (default), an auto-detected value is derived from the
@@ -55,7 +63,7 @@ class AFEstimationOptions:
     likelihood value is unchanged.
     """
 
-    start_params_strategy: Literal["none", "constant", "spearman", "amn"]
+    start_params_strategy: Literal["none", "constant", "spearman", "amn"] = "amn"
     """Strategy for seeding optimizer start values.
 
     Canonical name shared with `CHSEstimationOptions`; the literal set is
@@ -74,7 +82,7 @@ class AFEstimationOptions:
     overlay them).
     """
 
-    keep_conditional_distributions: bool
+    keep_conditional_distributions: bool = True
     """If True (default), the result's `conditional_distributions` field
     holds the per-period filtered state distributions, materialised on
     host as numpy. Set to False to skip the device→host transfer of
@@ -83,7 +91,7 @@ class AFEstimationOptions:
     after the per-period optimiser has finished.
     """
 
-    n_halton_points_posterior_summary: int
+    n_halton_points_posterior_summary: PositiveInt = 256
     """Halton draws kept per period for `samples_per_component`, the
     posterior-state summary tensor.
 
@@ -100,7 +108,7 @@ class AFEstimationOptions:
     posterior-state summary precision matters for downstream analysis.
     """
 
-    bounds_distance: float
+    bounds_distance: ConfigFloat = 0.001
     """Minimum distance from zero for SD parameters (their lower bound).
 
     Also sets the corresponding distance from 1 for the upper bound of CES
@@ -108,51 +116,6 @@ class AFEstimationOptions:
     uses 0.01; raising it stops a weakly-identified SD (e.g. the investment
     shock SD) from collapsing onto the floor as far.
     """
-
-    def __init__(  # noqa: D107
-        self,
-        n_halton_points: int = 50,
-        n_halton_points_shock: int = 30,
-        optimizer_algorithm: str = "fides",
-        optimizer_options: Mapping[str, Any] | None = None,
-        *,
-        two_stage: bool = False,
-        coarse_fraction: float = 0.5,
-        stability_floor: float = 1e-217,
-        n_obs_per_batch: int | None = None,
-        start_params_strategy: Literal["none", "constant", "spearman", "amn"] = "amn",
-        keep_conditional_distributions: bool = True,
-        n_halton_points_posterior_summary: int = 256,
-        bounds_distance: float = 0.001,
-    ) -> None:
-        if n_halton_points_posterior_summary < 1:
-            msg = (
-                "n_halton_points_posterior_summary must be >= 1, "
-                f"got {n_halton_points_posterior_summary}."
-            )
-            raise ValueError(msg)
-        object.__setattr__(self, "n_halton_points", n_halton_points)
-        object.__setattr__(self, "n_halton_points_shock", n_halton_points_shock)
-        object.__setattr__(self, "optimizer_algorithm", optimizer_algorithm)
-        object.__setattr__(
-            self,
-            "optimizer_options",
-            ensure_containers_are_immutable(optimizer_options or {}),
-        )
-        object.__setattr__(self, "two_stage", two_stage)
-        object.__setattr__(self, "coarse_fraction", coarse_fraction)
-        object.__setattr__(self, "stability_floor", stability_floor)
-        object.__setattr__(self, "n_obs_per_batch", n_obs_per_batch)
-        object.__setattr__(self, "start_params_strategy", start_params_strategy)
-        object.__setattr__(
-            self, "keep_conditional_distributions", keep_conditional_distributions
-        )
-        object.__setattr__(
-            self,
-            "n_halton_points_posterior_summary",
-            n_halton_points_posterior_summary,
-        )
-        object.__setattr__(self, "bounds_distance", bounds_distance)
 
 
 @dataclass(frozen=True)

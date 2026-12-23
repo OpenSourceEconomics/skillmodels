@@ -6,10 +6,12 @@ import numpy as np
 import pandas as pd
 from jax import Array
 
+from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
 from skillmodels.common.state_ranges import create_state_ranges
 from skillmodels.common.types import ProcessedModel
 
 
+@entry_point(DIAGNOSTICS_CONF)
 def process_debug_data(
     debug_data: dict[str, Any],
     model: ProcessedModel,

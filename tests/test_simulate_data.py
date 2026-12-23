@@ -190,7 +190,7 @@ def test_simulate_policy_effect_unanchored(model2, model2_data) -> None:
 def test_get_shock_deterministic() -> None:
     """sd=0 should produce array of all equal values."""
     rng = np.random.default_rng(42)
-    result = _get_shock(rng, mean=1.5, sd=0, size=10)
+    result = _get_shock(rng, mean=1.5, sd=0.0, size=10)
     aaae(result, np.full(10, 1.5))
 
 

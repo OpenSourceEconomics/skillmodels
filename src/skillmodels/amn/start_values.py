@@ -25,6 +25,7 @@ import numpy as np
 import optimagic as om
 import pandas as pd
 
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.amn.moments import (
     SpearmanResult,
     seed_beta_from_ols,
@@ -36,6 +37,7 @@ from skillmodels.common.process_model import process_model
 from skillmodels.common.types import Normalizations, ProcessedModel
 
 
+@entry_point(ESTIMATION_CONF)
 def get_spearman_start_params(
     model_spec: ModelSpec,
     data: pd.DataFrame,
@@ -258,6 +260,7 @@ def get_amn_start_params(
     return out
 
 
+@entry_point(ESTIMATION_CONF)
 def pool_equality_groups(  # noqa: C901
     params: pd.DataFrame,
     constraints: list[om.constraints.Constraint],

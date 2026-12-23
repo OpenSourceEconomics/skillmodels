@@ -38,6 +38,7 @@ dependencies = [
   "optimagic>=0.5.4",
   "pandas>=3",
   "plotly>=6.6",
+  "pydantic>=2.12",
   "pytask>=0.5.8",
   "pytask-parallel>=0.5.2",
   "scikit-learn>=1.5",

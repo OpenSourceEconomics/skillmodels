@@ -14,10 +14,9 @@ hatch for callers who want to drive the optimiser themselves.
 import numpy as np
 import optimagic as om
 import pandas as pd
-from beartype import beartype
 from estimagic import estimate_ml
 
-from skillmodels._beartype_conf import ESTIMATION_CONF
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.chs.types import CHSEstimationResult
@@ -33,7 +32,7 @@ from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.types import to_plain_dict
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def estimate_chs(
     model_spec: ModelSpec,
     data: pd.DataFrame,

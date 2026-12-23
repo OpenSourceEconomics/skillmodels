@@ -806,7 +806,7 @@ def _get_anchoring_constraints(  # noqa: C901
         if locs:
             loc = tuple(locs)
             constraints.append(
-                FixedConstraintWithValue(loc=loc, value=0),
+                FixedConstraintWithValue(loc=loc, value=0.0),
             )
 
     if not anchoring_info.free_controls:
@@ -817,7 +817,7 @@ def _get_anchoring_constraints(  # noqa: C901
         if ind_tups:
             loc = tuple(ind_tups)
             constraints.append(
-                FixedConstraintWithValue(loc=loc, value=0),
+                FixedConstraintWithValue(loc=loc, value=0.0),
             )
 
     if not anchoring_info.free_loadings:
@@ -831,7 +831,7 @@ def _get_anchoring_constraints(  # noqa: C901
         if ind_tups:
             loc = tuple(ind_tups)
             constraints.append(
-                FixedConstraintWithValue(loc=loc, value=1),
+                FixedConstraintWithValue(loc=loc, value=1.0),
             )
 
     return constraints
@@ -1019,7 +1019,10 @@ def enforce_fixed_constraints(
         )
         for constraint in constraints:
             if isinstance(constraint, FixedConstraintWithValue):
-                params.loc[constraint.loc, "value"] = constraint.value
+                # `__post_init__` refuses None, which is only the default because the
+                # base class has fields with defaults.
+                value = float(constraint.value)  # ty: ignore[invalid-argument-type]
+                params.loc[constraint.loc, "value"] = value
 
     # Setting via loc may expand the index, so reduce to the original index
     return params.loc[params_template.index].astype(float)

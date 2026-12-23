@@ -10,13 +10,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
-from beartype import beartype
 from jax import Array
 from numpy.typing import NDArray
 
 import skillmodels.chs.likelihood as lf
 import skillmodels.chs.likelihood_debug as lfd
-from skillmodels._beartype_conf import ESTIMATION_CONF
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.amn.estimate import estimate_amn
 from skillmodels.amn.mixture_em import InsufficientCompleteCasesError
 from skillmodels.amn.start_values import (
@@ -51,7 +50,7 @@ from skillmodels.common.types import ParsingInfo, ProcessedModel
 jax.config.update("jax_enable_x64", True)  # noqa: FBT003
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def get_maximization_inputs(  # noqa: C901, PLR0915
     model_spec: ModelSpec,
     data: pd.DataFrame,
@@ -565,4 +564,8 @@ def _get_jnp_params_vec(params: pd.DataFrame, target_index: pd.MultiIndex) -> Ar
             msg += f"Your params have missing entries: {missing_entries}. "
         raise ValueError(msg)
 
-    return jnp.array(params.reindex(target_index)["value"].to_numpy())
+    dtype = params["value"].dtype
+    if not pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype):
+        msg = f"The value column of params must be numeric, but has dtype {dtype}."
+        raise TypeError(msg)
+    return jnp.array(params.reindex(target_index)["value"].to_numpy(dtype=float))

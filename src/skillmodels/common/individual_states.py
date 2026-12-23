@@ -14,9 +14,8 @@ from dataclasses import replace
 from typing import Any
 
 import pandas as pd
-from beartype import beartype
 
-from skillmodels._beartype_conf import ESTIMATION_CONF
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 
 # Runtime imports (not `TYPE_CHECKING`-guarded) so the beartype perimeter
 # can resolve the union annotation without a forward-ref string. The
@@ -33,7 +32,7 @@ from skillmodels.common.simulate_data import collapse_aug_periods_to_periods
 from skillmodels.common.state_ranges import create_state_ranges
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def get_individual_states(
     data: pd.DataFrame,
     result: CHSEstimationResult | AFEstimationResult | AMNEstimationResult,
@@ -104,7 +103,7 @@ def get_individual_states(
     )
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def get_individual_states_from_params(
     model_spec: ModelSpec,
     data: pd.DataFrame,

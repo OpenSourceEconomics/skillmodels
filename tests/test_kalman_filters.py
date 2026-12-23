@@ -105,7 +105,7 @@ def test_kalman_update_with_missing(update_func) -> None:
         upper_chols=chols,
         loadings=jnp.ones(n_states) * 2,
         control_params=jnp.ones(2),
-        meas_sd=1,
+        meas_sd=1.0,
         measurements=measurements,
         controls=controls,
         log_mixture_weights=jnp.log(jnp.ones((n_obs, 2)) * 0.5),
@@ -210,7 +210,7 @@ def test_predict_against_linear_filterpy(seed) -> None:
         return jnp.column_stack([linear(params[f"fac{i}"], states) for i in range(dim)])
 
     sm_state, sm_chol = _convert_predict_inputs_from_filterpy_to_skillmodels(state, cov)
-    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(dim, 2)
+    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(dim, 2.0)
     trans_coeffs = {f"fac{i}": jnp.array(trans_mat[i]) for i in range(dim)}
     anch_scaling = jnp.ones((2, dim))
     anch_constants = jnp.zeros((2, dim))
@@ -258,7 +258,7 @@ def test_linear_kalman_predict_against_filterpy(seed) -> None:
     expected_cov = fp_filter.P
 
     sm_state, sm_chol = _convert_predict_inputs_from_filterpy_to_skillmodels(state, cov)
-    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(dim, 2)
+    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(dim, 2.0)
 
     latent_factors = tuple(f"fac{i}" for i in range(dim))
     trans_coeffs = {
@@ -308,7 +308,7 @@ def test_linear_predict_matches_unscented_for_linear_model(seed) -> None:
         )
 
     sm_state, sm_chol = _convert_predict_inputs_from_filterpy_to_skillmodels(state, cov)
-    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(dim, 2)
+    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(dim, 2.0)
     # For unscented: trans_coeffs values are just the row of the transition matrix
     trans_coeffs_unscented = {f"fac{i}": jnp.array(trans_mat[i]) for i in range(dim)}
     # For linear: trans_coeffs values have constant appended (0 for pure linear)
@@ -365,7 +365,7 @@ def test_linear_predict_with_constant_factors() -> None:
     shock_sds = np.array([0.1, 0.0, 0.2])
 
     sm_state, sm_chol = _convert_predict_inputs_from_filterpy_to_skillmodels(state, cov)
-    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(dim, 2)
+    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(dim, 2.0)
 
     # fac0: linear, fac1: constant, fac2: linear
     trans_coeffs = {
@@ -411,7 +411,7 @@ def test_linear_predict_with_observed_factors() -> None:
     shock_sds = np.array([0.1, 0.2])
 
     sm_state, sm_chol = _convert_predict_inputs_from_filterpy_to_skillmodels(state, cov)
-    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(n_latent, 2)
+    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(n_latent, 2.0)
 
     observed_val = 3.0
     observed_factors = jnp.array([[observed_val]])
@@ -463,7 +463,7 @@ def test_linear_predict_with_wide_anchoring_arrays() -> None:
     shock_sds = np.array([0.1, 0.2])
 
     sm_state, sm_chol = _convert_predict_inputs_from_filterpy_to_skillmodels(state, cov)
-    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(n_latent, 2)
+    scaling_factor, weights = calculate_sigma_scaling_factor_and_weights(n_latent, 2.0)
 
     observed_val = 3.0
     observed_factors = jnp.array([[observed_val]])

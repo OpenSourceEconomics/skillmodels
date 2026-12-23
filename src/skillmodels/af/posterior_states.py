@@ -10,10 +10,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
-from beartype import beartype
 from jax import Array
 
-from skillmodels._beartype_conf import ESTIMATION_CONF
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
 from skillmodels.af.initial_period import _build_loading_mask, _get_ordered_measures
 from skillmodels.af.likelihood import _log_normal_pdf
 from skillmodels.af.params import get_measurements_per_factor
@@ -22,7 +21,7 @@ from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.state_ranges import create_state_ranges
 
 
-@beartype(conf=ESTIMATION_CONF)
+@entry_point(ESTIMATION_CONF)
 def get_af_posterior_states(
     af_result: AFEstimationResult,
     model_spec: ModelSpec,

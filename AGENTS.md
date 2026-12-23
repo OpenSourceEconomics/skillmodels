@@ -89,21 +89,20 @@ get_maximization_inputs() → Creates optimization problem (likelihood, gradient
        ↓
 [optimagic maximize / estimagic estimate_ml with fides algorithm]
        ↓
-get_filtered_states() → Extract estimated latent factors
+get_individual_states() → Extract estimated latent factors
 simulate_dataset() → Simulate states (with optional policy effects)
 ```
 
 ### Key Modules
 
 - **model_spec.py**: User-facing frozen dataclasses (`ModelSpec`, `FactorSpec`,
-  `AnchoringSpec`). Re-exports `EstimationOptions` and `Normalizations` from `types.py`.
-  `ModelSpec` supports construction via `__init__` or `ModelSpec.from_dict()`, and
-  fluent builder methods: `with_transition_functions()`, `with_added_factor()`,
-  `with_added_observed_factors()`, `with_estimation_options()`, `with_anchoring()`,
-  `with_controls()`, `with_stagemap()`.
+  `AnchoringSpec`). Re-exports `Normalizations`. `ModelSpec` supports construction via
+  `__init__` or `ModelSpec.from_dict()`, and fluent builder methods:
+  `with_transition_functions()`, `with_added_factor()`, `with_added_observed_factors()`,
+  `with_estimation_options()`, `with_anchoring()`, `with_controls()`, `with_stagemap()`.
 - **types.py**: Internal frozen dataclasses (`ProcessedModel`, `Labels`, `Dimensions`,
   `Anchoring`, `ParsingInfo`, `ParsedParams`, `EndogenousFactorsInfo`, etc.),
-  `EstimationOptions`, `Normalizations`, and immutability utilities.
+  `Normalizations`, and immutability utilities.
 - **process_model.py**: Model specification validation and preprocessing. Converts
   `ModelSpec` into `ProcessedModel`.
 - **kalman_filters.py**: Core Kalman filter implementation (predict/update steps). Uses
@@ -180,13 +179,13 @@ The codebase uses:
 
 **Model specification classes:**
 
-- `ModelSpec`, `FactorSpec`, `AnchoringSpec`, `EstimationOptions`, `Normalizations`
+- `ModelSpec`, `FactorSpec`, `AnchoringSpec`, `CorrectionSpec`, `Normalizations`
 
 **Core estimation:**
 
-- `get_maximization_inputs(model_spec, data, split_dataset=1)` — prepare optimization
+- `get_maximization_inputs(model_spec, data, chs_options=...)` — prepare optimization
   problem
-- `get_filtered_states(model_spec, data, params)` — returns nested dict with
+- `get_individual_states(data, result, chs_options=None)` — returns nested dict with
   `"anchored_states"` and `"unanchored_states"`, each containing `"states"` (DataFrame)
   and `"state_ranges"`
 
@@ -247,10 +246,18 @@ These are not in `__all__` but are imported directly by application projects:
 ### Immutability Conventions
 
 - All model configuration and internal data structures use frozen dataclasses
-- Dict fields on internal dataclasses use `MappingProxyType` (not `Mapping`); wrap at
-  the call site with `MappingProxyType(...)`
-- Dict fields on user-facing dataclasses (`AnchoringSpec`, `Normalizations`) use
-  `Mapping` with `__post_init__` conversion via `ensure_containers_are_immutable()`
+- Dict fields on internal dataclasses hold a `MappingProxyType`; wrap at the call site
+  with `MappingProxyType(...)`
+- User-facing configuration records (`ModelSpec`, `FactorSpec`, `CorrectionSpec`,
+  `AnchoringSpec`, `Normalizations`, measurement models, estimation options) are
+  Pydantic dataclasses with `STRICT_CONFIG` and the field types of
+  `skillmodels._input_validation` (`ConfigFloat`, `ExactInt`, `Tuple`, `Pair`,
+  `FrozenMapping`), wrapped in `translate_validation_errors`. They convert at
+  construction; do not add type checks or conversions in `__post_init__`, which is for
+  domain checks only
+- Public functions use `@entry_point(<CONF>)` from `skillmodels._beartype_conf`, not
+  bare `@beartype`. Internal code gets no numeric tower in the test claw: pass `1.0`,
+  not `1`, to a `float` parameter
 - List fields use `tuple`, set fields use `frozenset`
 - `ensure_containers_are_immutable()` recursively converts dict→MappingProxyType,
   list→tuple, set→frozenset
@@ -263,7 +270,7 @@ strictly internal. All public functions now return `period`:
 
 - `ModelSpec` — clean, no `aug_period` exposure.
 - `get_transition_plots()` — clean, accepts `period`/`periods`.
-- `get_filtered_states()` — clean, returns `period` column.
+- `get_individual_states()` — clean, returns `period` column.
 - `simulate_dataset()` — clean, returns `period` in states DataFrames.
 - `plot_residual_boxplots()` / `plot_likelihood_contributions()` — clean, accept and
   return `period`.

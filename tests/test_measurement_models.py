@@ -40,7 +40,7 @@ def _model(measurement_models=None) -> ModelSpec:
                 transition_function="translog",
             ),
         },
-        measurement_models=measurement_models,
+        measurement_models=measurement_models or {},
     )
 
 

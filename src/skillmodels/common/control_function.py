@@ -20,6 +20,8 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 import jax.numpy as jnp
 from jax import Array
 
+from skillmodels._beartype_conf import ESTIMATION_CONF, entry_point
+
 
 def build_prediction_node(
     beta_key: str,
@@ -168,6 +170,7 @@ def _make_monomial_evaluator(
     return evaluator
 
 
+@entry_point(ESTIMATION_CONF)
 def generate_kappa_terms(
     factors: Sequence[str],
     max_degree: int,
