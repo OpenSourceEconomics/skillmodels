@@ -560,38 +560,6 @@ def test_fit_transition_names_follow_the_design_without_the_instrument(
     assert params == pytest.approx(expected, abs=1e-6)
 
 
-def test_asymmetric_translog_fit_is_named_without_the_instrument():
-    model = _cf_model_with_control()
-    skills = replace(model.factors["skills"], transition_function="asymmetric_translog")
-    model = model._replace(factors={**model.factors, "skills": skills})
-    design = np.random.default_rng(0).normal(size=(2000, 3))
-    above_knot = np.maximum(design[:, 0] - 0.2, 0.0)
-    y = 0.4 * design[:, 0] + 0.3 * above_knot**2 + 0.5 * design[:, 2]
-
-    params, sd = _fit_transition(
-        "asymmetric_translog",
-        "skills",
-        process_model(model),
-        model,
-        y,
-        design,
-        ["skills", "investment", "ses"],
-    )
-
-    assert not [name for name in params if "income" in name]
-    assert sd < 1e-4
-    expected = {
-        "skills": 0.4,
-        "skills ** 2 (above)": 0.3,
-        "skills ** 2 (below)": 0.0,
-        "skills knot": 0.2,
-        "investment": 0.0,
-        "ses": 0.5,
-    }
-    actual = {name: params[name] for name in expected}
-    assert actual == pytest.approx(expected, abs=1e-3)
-
-
 def _obs_control_model() -> ModelSpec:
     """One latent factor whose registered transition uses an observed control."""
     return ModelSpec(

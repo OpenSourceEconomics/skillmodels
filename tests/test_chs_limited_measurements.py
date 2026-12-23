@@ -491,11 +491,7 @@ def test_user_bounds_excluding_the_probit_scale_raise() -> None:
         )
 
 
-@pytest.mark.parametrize(
-    "transition",
-    ["translog", pytest.param("asymmetric_translog", marks=pytest.mark.long_running)],
-)
-def test_probit_and_tobit_with_nonlinear_transitions(transition) -> None:
+def test_probit_and_tobit_with_nonlinear_transitions() -> None:
     """The limited update consumes the unscented prediction like a Gaussian one."""
     model = ModelSpec(
         factors={
@@ -505,7 +501,7 @@ def test_probit_and_tobit_with_nonlinear_transitions(transition) -> None:
                     loadings=({"g1": 1},) * _N_PERIODS,
                     intercepts=({"g1": 0},) * _N_PERIODS,
                 ),
-                transition_function=transition,
+                transition_function="translog",
             ),
         },
         measurement_models={**_PROBIT, "g2": TobitMeasurement(_LOWER, _UPPER)},

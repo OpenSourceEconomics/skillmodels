@@ -119,8 +119,7 @@ simulate_dataset() → Simulate states (with optional policy effects)
 - **params_index.py**: Builds the `pd.MultiIndex` for the params DataFrame via
   `get_params_index()`.
 - **transition_functions.py**: Pre-built transition equations: `linear`, `translog`,
-  `robust_translog`, `asymmetric_translog`, `linear_and_squares`, `log_ces`,
-  `log_ces_general`, `constant`.
+  `robust_translog`, `linear_and_squares`, `log_ces`, `log_ces_general`, `constant`.
 - **decorators.py**: `register_params` decorator for custom transition functions. Tags a
   callable with `__registered_params__` so skillmodels knows its parameter names.
 - **process_data.py**: `process_data()` for internal estimation format,
