@@ -123,7 +123,9 @@ def test_reconcile_start_to_equality_raises_on_conflicting_fixed_members():
         reconcile_start_to_equality(params, [pairwise, *fixed])
 
 
-def _corr_model_processed(transition_function: str | None = None):
+def _corr_model_processed(
+    transition_function: str | None = None, targets: tuple[str, ...] = ()
+):
     """Process a correction model: an endogenous investment + an instrument."""
     from dataclasses import replace  # noqa: PLC0415
 
@@ -131,7 +133,7 @@ def _corr_model_processed(transition_function: str | None = None):
     from skillmodels.test_data.model2 import MODEL2  # noqa: PLC0415
 
     fac3 = MODEL2.factors["fac3"]
-    corr = CorrectionSpec(instruments=("inv_z",))
+    corr = CorrectionSpec(instruments=("inv_z",), targets=targets)
     new_factors = dict(MODEL2.factors) | {
         "fac3": replace(fac3, is_endogenous=True, correction=corr)
     }
@@ -299,7 +301,7 @@ _LAWS_WITH_PARAMS = sorted(
 
 @pytest.mark.parametrize("law", _LAWS_WITH_PARAMS)
 def test_no_production_parameter_of_an_instrument_is_free(law) -> None:
-    processed = _corr_model_processed(law)
+    processed = _corr_model_processed(law, targets=("fac1",))
     labels = processed.labels
     constraints = get_constraints(
         update_info=processed.update_info,
@@ -314,10 +316,11 @@ def test_no_production_parameter_of_an_instrument_is_free(law) -> None:
     names = getattr(t_f_module, f"params_{law}")(labels.all_factors)
 
     free = [
-        (period, name)
+        (period, factor, name)
         for period in labels.aug_periods[:-2]
+        for factor in ("fac1", "fac2")
         for name in names
-        if "inv_z" in name and ("transition", period, "fac1", name) not in pinned
+        if "inv_z" in name and ("transition", period, factor, name) not in pinned
     ]
 
     assert not free

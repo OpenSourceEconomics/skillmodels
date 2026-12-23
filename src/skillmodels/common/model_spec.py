@@ -99,8 +99,9 @@ class CorrectionSpec:
 
     instruments: tuple[str, ...]
     """Excluded observed factors entering the first-stage equation only and never
-    a production (target) equation, identifying `kappa`. Required (at least one);
-    auto-registered as observed factors by `ModelSpec.with_correction`."""
+    the production of a state factor, target or not, identifying `kappa`.
+    Required (at least one); auto-registered as observed factors by
+    `ModelSpec.with_correction`."""
     state_predictors: tuple[str, ...] = ()
     """State factors entering the first-stage investment equation. Empty means
     all state factors; per-period presence is then handled downstream."""
