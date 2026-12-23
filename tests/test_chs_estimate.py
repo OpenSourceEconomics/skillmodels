@@ -10,10 +10,13 @@ import pandas as pd
 import pytest
 
 from skillmodels.chs.estimate import estimate_chs
+from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.chs.types import CHSEstimationResult
 from skillmodels.common.config import TEST_DATA_DIR
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
+from skillmodels.common.measurement_models import TobitMeasurement
+from skillmodels.common.model_spec import FactorSpec, ModelSpec, Normalizations
 from skillmodels.common.selector import select_by_loc
 from skillmodels.test_data.model2 import MODEL2
 
@@ -213,6 +216,46 @@ def test_estimate_chs_gives_inference_the_scores(
         assert scores.shape == (len(model2_data.index.unique("caseid")), len(params))
     else:
         assert captured["jacobian"] is None
+
+
+def test_estimate_chs_gives_inference_for_one_person_and_one_free_parameter():
+    """The information of one person is the square of the score."""
+    model = ModelSpec(
+        factors={
+            "f": FactorSpec(
+                measurements=(("y",),) * 2,
+                normalizations=Normalizations(
+                    loadings=({"y": 1.0},) * 2, intercepts=({"y": 0.0},) * 2
+                ),
+                transition_function="linear",
+            )
+        },
+        # Gaussian measurements without variance in the data are not allowed.
+        measurement_models={"y": TobitMeasurement(lower=-4.0)},
+    )
+    data = pd.DataFrame(
+        {"y": [0.0, 3.0]},
+        index=pd.MultiIndex.from_product([[0], range(2)], names=["id", "period"]),
+    )
+    options = CHSEstimationOptions(start_params_strategy="none")
+    # Slope 0 and unit shocks and errors, so that y_1 has the variance 2.
+    start = get_maximization_inputs(model, data, chs_options=options)["params_template"]
+    category = start.index.get_level_values("category")
+    start["value"] = (~category.isin(["controls", "initial_states"])).astype(float)
+    start.loc["transition", "value"] = 0.0
+    free = ("transition", 0, "f", "constant")
+    implied = category.isin(["controls", "loadings", "mixture_weights"])
+    result = estimate_chs(
+        model,
+        data,
+        options,
+        start_params=start,
+        fixed_params=start.loc[~implied, ["value"]].drop(index=[free]),
+        upper_bounds=pd.Series([1.0], index=start.loc[[free]].index),
+    )
+    # At the bound 1, the score is (3 - 1) / 2 = 1.
+    assert result.params.loc[free, "value"] == pytest.approx(1.0)
+    assert result.likelihood_result.se().loc[free, "value"] == pytest.approx(1.0)
 
 
 def test_estimate_chs_applies_lower_bounds_and_clips_start(

@@ -21,6 +21,17 @@ from typing import Any
 import pandas as pd
 
 
+def as_row_keys(loc: Any) -> Any:  # noqa: ANN401
+    """Return a tuple of row keys as a list.
+
+    pandas reads a tuple of tuples as one key with an entry for each index level if it
+    has at most as many entries as the index has levels.
+    """
+    if isinstance(loc, tuple) and loc and all(isinstance(key, tuple) for key in loc):
+        return list(loc)
+    return loc
+
+
 def select_by_loc(params: Any, loc: Any) -> Any:  # noqa: ANN401
     """Select parameters by location, restricted to the `value` column.
 
@@ -33,7 +44,7 @@ def select_by_loc(params: Any, loc: Any) -> Any:  # noqa: ANN401
     selector returns exactly the parameter values regardless of
     whether bounds columns are present.
     """
-    selected = params.loc[loc]
+    selected = params.loc[as_row_keys(loc)]
     if isinstance(selected, pd.Series) and "value" in selected.index:
         return selected["value"]
     if isinstance(selected, pd.DataFrame) and "value" in selected.columns:

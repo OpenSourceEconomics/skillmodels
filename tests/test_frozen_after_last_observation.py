@@ -18,6 +18,7 @@ from numpy.testing import assert_allclose
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.common.decorators import register_params
+from skillmodels.common.individual_states import get_individual_states_from_params
 from skillmodels.common.model_spec import FactorSpec, ModelSpec
 
 jax.config.update("jax_enable_x64", True)
@@ -179,3 +180,83 @@ def test_filtered_states_are_nan_exactly_after_last_observation(inputs: dict) ->
         index=is_nan.index,
     )
     pd.testing.assert_series_equal(is_nan, expected, check_names=False)
+
+
+@register_params(params=["b"])
+def _shifted_exponential(fac1, params):
+    return 5.0 + jax.numpy.exp(params["b"] * (6.0 - fac1))
+
+
+@pytest.mark.parametrize("split_dataset", [1, 3])
+def test_gradient_is_finite_if_a_later_transition_overflows_at_the_frozen_state(
+    split_dataset: int,
+) -> None:
+    """The last state of person 0 is far from where the second transition is finite."""
+    index = pd.MultiIndex.from_product([range(3), range(3)], names=["id", "period"])
+    data = pd.DataFrame(
+        {"y": [-20.0, np.nan, np.nan, 0.0, 6.0, 6.0, 1.0, 7.0, 5.0]}, index=index
+    )
+    spec = FactorSpec(
+        measurements=(("y",),) * 3, transition_function=_shifted_exponential
+    )
+    inputs = get_maximization_inputs(
+        ModelSpec(factors={"fac1": spec}),
+        data,
+        chs_options=CHSEstimationOptions(
+            start_params_strategy="none", split_dataset=split_dataset
+        ),
+    )
+    params = inputs["params_template"].copy()
+    params["value"] = [
+        float(category not in {"controls", "initial_states", "transition"})
+        for category, *_ in params.index
+    ]
+    params.loc["shock_sds", "value"] = 0.01
+    params.loc[("transition", 1), "value"] = 50.0
+    gradient = inputs["loglike_and_gradient"](params)[1]
+    assert np.isfinite(gradient).all()
+
+    free = np.flatnonzero(inputs["params_template"]["value"].isna())
+    column = params.columns.get_loc("value")
+    for i in free:
+        up, down = params.copy(), params.copy()
+        up.iloc[i, column] += 1e-6
+        down.iloc[i, column] -= 1e-6
+        slope = (inputs["loglike"](up) - inputs["loglike"](down)) / 2e-6
+        assert_allclose(gradient[i], slope, rtol=1e-5, atol=1e-5)
+
+
+def test_states_of_endogenous_models_have_one_row_per_person_and_period() -> None:
+    """Persons count once, also if observation ends before the investment half."""
+    skill = FactorSpec(measurements=(("y",),) * 2, transition_function="linear")
+    investment = FactorSpec(
+        measurements=(("i",), ()), is_endogenous=True, transition_function="linear"
+    )
+    model = ModelSpec(factors={"skill": skill, "inv": investment})
+    index = pd.MultiIndex.from_product([range(3), range(2)], names=["id", "period"])
+    nan = np.nan
+    data = pd.DataFrame(
+        {"y": [-2.0, nan, 0.0, -2.0, 2.0, 2.0], "i": [nan, nan, -2.0, nan, 2.0, nan]},
+        index=index,
+    )
+    options = CHSEstimationOptions(start_params_strategy="none")
+    params = get_maximization_inputs(model, data, chs_options=options)[
+        "params_template"
+    ].copy()
+    # Independent standard normal factors in each period, measured with unit noise.
+    unit = {"loadings", "meas_sds", "shock_sds", "mixture_weights"}
+    default = [
+        float(
+            cat in unit or (cat == "initial_cholcovs" and len(set(n.split("-"))) == 1)
+        )
+        for cat, _, _, n in params.index
+    ]
+    params["value"] = (
+        params["value"].astype(float).fillna(pd.Series(default, index=params.index))
+    )
+    result = get_individual_states_from_params(model, data, params, chs_options=options)
+    for scale in ("anchored_states", "unanchored_states"):
+        states = result[scale]["states"].set_index(["id", "period"]).sort_index()
+        assert states.index.tolist() == index.tolist()
+        assert_allclose(states["skill"], [-1, nan, 0, -1, 1, 1], atol=1e-12)
+        assert_allclose(states["inv"], [nan, nan, -1, nan, 1, nan], atol=1e-12)

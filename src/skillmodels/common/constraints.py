@@ -4,11 +4,13 @@ import functools
 import itertools
 import warnings
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import optimagic as om
 import pandas as pd
+from scipy import optimize, sparse
 
 import skillmodels.common.transition_functions as t_f_module
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
@@ -17,7 +19,11 @@ from skillmodels.common.measurement_models import (
     OrderedProbitMeasurement,
     ProbitMeasurement,
 )
-from skillmodels.common.selector import align_index_names, select_by_loc
+from skillmodels.common.selector import (
+    align_index_names,
+    as_row_keys,
+    select_by_loc,
+)
 from skillmodels.common.types import (
     Anchoring,
     ControlFunctionInfo,
@@ -214,69 +220,143 @@ def project_start_to_linear_equalities(
     params: pd.DataFrame,
     constraints: Iterable[om.constraints.Constraint],
 ) -> pd.DataFrame:
-    """Move the start point onto every linear equality constraint.
+    """Pool CHS equality components, then project onto the linear equations.
 
-    `om.minimize` raises `InvalidParamsError` when a constraint is violated at the
-    starting point. Free parameters take the smallest change (in least squares) that
-    satisfies all `om.LinearConstraint`s with a `value` (e.g. the least-squares line
-    for second-difference constraints). Fixed parameters stay where they are, and
-    equality groups stay tied.
-
-    Args:
-        params: Start values that satisfy the fixed and equality constraints.
-        constraints: All constraints of the optimization problem.
-
-    Returns:
-        Copy of `params` with the new values.
-
-    Raises:
-        ValueError: If the linear constraints contradict the fixed or tied
-            parameters, or if the new start point violates the bounds.
-
+    Apply fixed values before calling. Pool each tied group within its common
+    interval, using its pinned value if present. Starting from this point,
+    minimize squared displacement across the original coordinates. As before,
+    reject an affine projection outside the box even if a different point fits.
     """
     constraints = list(constraints)
-    x = params["value"].to_numpy(dtype=float)
-    rows: list[np.ndarray] = []
-    targets: list[float] = []
-    for c in constraints:
-        if isinstance(c, om.LinearConstraint) and c.value is not None:
-            row = np.zeros(len(x))
-            row[_selected_positions(c.selector, params)] = c.weights
-            rows.append(row)
-            targets.append(float(c.value))
-    tolerance = 1e-10
-    if not rows or np.allclose(np.array(rows) @ x, targets, rtol=0, atol=tolerance):
+    linear = [
+        c
+        for c in constraints
+        if isinstance(c, om.LinearConstraint) and c.value is not None
+    ]
+    ties = [group for c in constraints for group in _tied_positions(c, params)]
+    if not linear and not ties:
         return params
 
-    is_free = np.ones(len(x), dtype=bool)
+    fixed = np.zeros(len(params), dtype=bool)
     for c in constraints:
         if isinstance(c, om.FixedConstraint):
-            is_free[_selected_positions(c.selector, params)] = False
-        for group in _tied_positions(c, params):
-            for first, second in itertools.pairwise(group):
-                row = np.zeros(len(x))
-                row[first], row[second] = 1.0, -1.0
-                rows.append(row)
-                targets.append(0.0)
-    a, b = np.array(rows), np.array(targets)
+            fixed[_selected_positions(c.selector, params)] = True
+    group = _component_indices(len(params), ties)
+    x, pinned, bounds = _pool_components(params, group, fixed)
+    if not linear:
+        return params.assign(value=x[group])
 
-    change = np.zeros(len(x))
-    change[is_free] = np.linalg.lstsq(a[:, is_free], b - a @ x, rcond=None)[0]
-    new = np.where(np.abs(change) > tolerance, x + change, x)
-    if not np.allclose(a @ new, b, rtol=0, atol=1e-8):
-        msg = (
-            "No start point satisfies the linear constraints together with the "
-            "fixed and equality constraints."
-        )
-        raise ValueError(msg)
-
-    out = params.assign(value=new)
-    _fail_if_outside_bounds(out[new != x])
+    # In a group of k coordinates, changing the shared parameter by d costs
+    # k*d**2. Solve in sqrt(k)*d, eliminating pinned components altogether.
+    a = np.zeros((len(linear), len(x)))
+    b = np.empty(len(linear))
+    for i, constraint in enumerate(linear):
+        selected = _selected_positions(constraint.selector, params)
+        weights = np.asarray(constraint.weights, dtype=float)
+        np.add.at(a[i], group[selected], weights)
+        b[i] = constraint.value
+    projected = _project_components(x, a, b, pinned, group, bounds)
+    out = params.assign(value=projected[group])
+    _fail_if_outside_bounds(out[~fixed])
     return out
 
 
+def _component_indices(size: int, ties: list[tuple[int, ...]]) -> np.ndarray:
+    """Number connected equality groups, including singleton parameters."""
+    parent = list(range(size))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for members in ties:
+        for i, j in itertools.pairwise(members):
+            parent[root(j)] = root(i)
+    return np.unique([root(i) for i in range(size)], return_inverse=True)[1]
+
+
+def _pool_components(
+    params: pd.DataFrame, group: np.ndarray, fixed: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, tuple[np.ndarray, np.ndarray]]:
+    """Intersect free members' bounds and propagate all pins transitively."""
+    values = params["value"].to_numpy(dtype=float)
+    counts = np.bincount(group)
+    start = np.bincount(group, weights=values) / counts
+    pinned = np.zeros(len(counts), dtype=bool)
+    for i in np.flatnonzero(fixed):
+        j = group[i]
+        if pinned[j] and start[j] != values[i]:
+            raise ValueError("Conflicting fixed values in an equality group.")
+        pinned[j] = True
+        start[j] = values[i]
+
+    # A model pin (e.g. zero shock SD) overrides a generic robust floor.
+    # The driver checks explicit user replacements separately, including pins.
+    lower = np.full(len(start), -np.inf)
+    upper = np.full(len(start), np.inf)
+    if {"lower_bound", "upper_bound"} <= set(params.columns):
+        lo = params["lower_bound"].to_numpy(dtype=float)
+        hi = params["upper_bound"].to_numpy(dtype=float)
+        np.maximum.at(lower, group[~fixed], lo[~fixed])
+        np.minimum.at(upper, group[~fixed], hi[~fixed])
+        conflict = (lower > upper) | (pinned & ((start < lower) | (start > upper)))
+        if conflict.any():
+            raise ValueError("Equality groups or fixed values violate the bounds.")
+        tied = (counts > 1) & ~pinned
+        start[tied] = np.clip(start[tied], lower[tied], upper[tied])
+    return start, pinned, (lower, upper)
+
+
+def _project_components(
+    x: np.ndarray,
+    a: np.ndarray,
+    b: np.ndarray,
+    pinned: np.ndarray,
+    group: np.ndarray,
+    bounds: tuple[np.ndarray, np.ndarray],
+) -> np.ndarray:
+    """Solve the weighted affine projection with row equilibration."""
+    free = ~pinned & np.any(a != 0, axis=0)
+    cost = np.sqrt(np.bincount(group)[free])
+    reduced = a[:, free] / cost
+    scale = np.max(np.abs(reduced), axis=1, initial=0.0)
+    active = scale > 0
+    new = x.copy()
+    if active.any():
+        matrix = reduced[active] / scale[active, None]
+        rhs = (b[active] - a[active] @ x) / scale[active]
+        step = np.linalg.lstsq(matrix, rhs, rcond=None)[0]
+        new[free] += step / cost
+
+    # Snap a tiny overshoot only if the resulting point also passes the
+    # equation check below. Leave larger violations for the bounds diagnostic.
+    roundoff = 32 * np.finfo(float).eps * max(a.shape)
+    clipped = np.clip(new, *bounds)
+    near = np.abs(clipped - new) <= roundoff * (np.abs(x) + np.abs(new))
+    new[near] = clipped[near]
+
+    # Check every equation, even those with no free component. Scale the
+    # residual by roundoff in this row, never by a fixed unit of measurement.
+    error = np.abs(a @ new - b)
+    size = np.abs(b) + np.abs(a) @ (np.abs(x) + np.abs(new))
+    allowance = roundoff * size
+    if not (
+        np.isfinite(new).all()
+        and np.isfinite(allowance).all()
+        and np.all(error <= allowance)
+    ):
+        msg = (
+            "No start point satisfies the linear constraints together with the "
+            "fixed and equality constraints to working precision."
+        )
+        raise ValueError(msg)
+    return new
+
+
 def _fail_if_outside_bounds(moved: pd.DataFrame) -> None:
-    """Raise if start values that were moved violate their bounds."""
+    """Reject an out-of-bounds free start even if the affine step was zero."""
     if not {"lower_bound", "upper_bound"} <= set(moved.columns):
         return
     inside = moved["value"].between(moved["lower_bound"], moved["upper_bound"])
@@ -313,25 +393,142 @@ def _tied_positions(
     return []
 
 
-def get_fixed_and_tied_positions(
-    params: pd.DataFrame, constraints: Iterable[om.constraints.Constraint]
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return which rows of `params` are fixed, and the group of tied rows of each.
+@dataclass(frozen=True)
+class LinearRestriction:
+    """The restriction `lower <= weights @ values[positions] <= upper`."""
 
-    Rows with the same group number are linked by equality constraints or by linear
-    constraints with a `value`.
+    positions: np.ndarray
+    """Row positions in the params DataFrame."""
+    weights: np.ndarray
+    """One weight for each position."""
+    lower: float
+    """Lower limit, `-inf` if there is none."""
+    upper: float
+    """Upper limit, equal to `lower` for an equation."""
+    is_cutpoint_distance: bool = False
+    """Whether this is only the smallest distance between two cutpoints."""
+
+
+def get_linear_restrictions(
+    params: pd.DataFrame, constraints: Iterable[om.constraints.Constraint]
+) -> list[LinearRestriction]:
+    """Return fixed values, ties and linear constraints as linear restrictions.
+
+    A `om.FixedConstraint` without a value holds the parameter at its value in
+    `params`. Constraints of other types are left out.
     """
-    is_fixed = np.zeros(len(params), dtype=bool)
-    group = np.arange(len(params))
+    out = []
     for c in constraints:
         if isinstance(c, om.FixedConstraint):
-            is_fixed[_selected_positions(c.selector, params)] = True
-        ties = _tied_positions(c, params)
-        if isinstance(c, om.LinearConstraint) and c.value is not None:
-            ties = [tuple(_selected_positions(c.selector, params).tolist())]
-        for tie in ties:
-            group[np.isin(group, group[list(tie)])] = group[tie[0]]
-    return is_fixed, group
+            selected = _selected_positions(c.selector, params)
+            value = getattr(c, "value", None)
+            values = (
+                params["value"].to_numpy(dtype=float)[selected]
+                if value is None
+                else np.full(len(selected), float(value))
+            )
+            out += [
+                LinearRestriction(np.array([i]), np.ones(1), v, v)
+                for i, v in zip(selected, values, strict=True)
+            ]
+        elif isinstance(c, om.LinearConstraint):
+            selected = _selected_positions(c.selector, params)
+            weights = np.broadcast_to(
+                np.asarray(c.weights, dtype=float), selected.shape
+            )
+            lower = -np.inf if c.lower_bound is None else float(c.lower_bound)
+            upper = np.inf if c.upper_bound is None else float(c.upper_bound)
+            if c.value is not None:
+                lower = upper = float(c.value)
+            is_distance = (
+                sorted(weights) == [-1.0, 1.0]
+                and np.isposinf(upper)
+                and set(params.index[selected].get_level_values(0)) == {"cutpoints"}
+            )
+            out.append(
+                LinearRestriction(selected, weights, lower, upper, bool(is_distance))
+            )
+        else:
+            out += [
+                LinearRestriction(np.array(pair), np.array([1.0, -1.0]), 0.0, 0.0)
+                for tie in _tied_positions(c, params)
+                for pair in itertools.pairwise(tie)
+            ]
+    return out
+
+
+def order_start_cutpoints(
+    params: pd.DataFrame, constraints: Iterable[om.constraints.Constraint]
+) -> pd.DataFrame:
+    """Move start cutpoints that are too close together or in the wrong order.
+
+    Return `params` unchanged if the cutpoints satisfy all restrictions on their
+    distance. Otherwise, solve a linear program for the closest point (sum of absolute
+    changes) that also satisfies the bounds and every fixed value, tie and linear
+    constraint linked to a cutpoint. Fixed parameters may lie outside their bounds.
+    """
+    values = params["value"].to_numpy(dtype=float)
+    restrictions = get_linear_restrictions(params, constraints)
+    distances = [r for r in restrictions if r.is_cutpoint_distance]
+    if not distances or all(
+        not r.weights @ values[r.positions] < r.lower for r in distances
+    ):
+        return params
+
+    block = set(np.concatenate([r.positions for r in distances]).tolist())
+    linked: list[LinearRestriction] = []
+    while len(new := [r for r in restrictions if block & {*r.positions}]) > len(linked):
+        linked = new
+        block.update(*(r.positions.tolist() for r in linked))
+    columns = np.array(sorted(block))
+    n = len(columns)
+    matrix = np.zeros((len(linked), n))
+    for row, r in zip(matrix, linked, strict=True):
+        np.add.at(row, np.searchsorted(columns, r.positions), r.weights)
+    lower = np.array([r.lower for r in linked])
+    upper = np.array([r.upper for r in linked])
+    is_distance = np.array([r.is_cutpoint_distance for r in linked])
+
+    is_fixed = np.array([len(r.positions) == 1 and r.lower == r.upper for r in linked])
+    fixed = np.any(matrix[is_fixed] != 0, axis=0)
+    box = np.column_stack([np.full(n, -np.inf), np.full(n, np.inf)])
+    if {"lower_bound", "upper_bound"} <= set(params.columns):
+        limits = params[["lower_bound", "upper_bound"]].to_numpy(dtype=float)
+        box[~fixed] = limits[columns][~fixed]
+
+    # Minimize sum(u) subject to -u <= x - start <= u and the restrictions. Prefer
+    # cutpoints that are clearly apart to cutpoints at their smallest distance.
+    eye = sparse.eye_array(n)
+    start = values[columns]
+    for wide in (np.maximum(0.05, 2 * lower), lower):
+        solution = optimize.milp(
+            c=np.repeat([0.0, 1.0], n),
+            constraints=[
+                optimize.LinearConstraint(
+                    np.hstack([matrix, np.zeros_like(matrix)]),
+                    np.where(is_distance, wide, lower),
+                    upper,
+                ),
+                optimize.LinearConstraint(sparse.hstack([eye, -eye]), -np.inf, start),
+                optimize.LinearConstraint(sparse.hstack([eye, eye]), start, np.inf),
+            ],
+            bounds=optimize.Bounds(
+                np.append(box[:, 0], np.zeros(n)),
+                np.append(box[:, 1], np.full(n, np.inf)),
+            ),
+        )
+        if solution.x is not None:
+            new_values = values.copy()
+            new_values[columns] = np.where(fixed, start, solution.x[:n])
+            return params.assign(value=new_values)
+    names = list(
+        params.index[np.unique(np.concatenate([r.positions for r in distances]))]
+    )
+    msg = (
+        "No increasing cutpoints satisfy the bounds, fixed values, ties and linear "
+        f"constraints together. The cutpoints are {names}."
+    )
+    raise ValueError(msg)
 
 
 def collect_fixed_locs(
@@ -1035,7 +1232,7 @@ def enforce_fixed_constraints(
                 # `__post_init__` refuses None, which is only the default because the
                 # base class has fields with defaults.
                 value = float(constraint.value)  # ty: ignore[invalid-argument-type]
-                params.loc[constraint.loc, "value"] = value
+                params.loc[as_row_keys(constraint.loc), "value"] = value
 
     # Setting via loc may expand the index, so reduce to the original index
     return params.loc[params_template.index].astype(float)

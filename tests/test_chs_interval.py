@@ -401,6 +401,24 @@ def test_interval_gradient_matches_step_swept_finite_differences() -> None:
         assert min(errors) < 1e-6
 
 
+def test_interval_width_survives_standardization() -> None:
+    mean, upper, _ = _prior(2)
+    width = 1.1e-6
+    got = _run_interval_update(
+        mean=mean,
+        upper=upper,
+        loading=np.zeros(2),
+        offset=5.0,
+        lo=0.0,
+        hi=width,
+        event=E.INTERVAL,
+    )
+    # Simpson integration on the raw cutpoint scale, including the offset.
+    density = np.exp(-0.5 * (np.array([0.0, width / 2, width]) - 5.0) ** 2)
+    mass = width * (density @ np.array([1.0, 4.0, 1.0])) / (6 * math.sqrt(2 * math.pi))
+    np.testing.assert_allclose(got["loglike"], math.log(mass), rtol=0.0, atol=1e-10)
+
+
 def test_interval_probability_is_the_cdf_difference_at_zero_loadings() -> None:
     mean, upper, _ = _prior(2)
     got = _run_interval_update(

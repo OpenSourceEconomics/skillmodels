@@ -360,3 +360,161 @@ def test_ties_do_not_help_if_the_category_is_empty_in_all_tied_periods(
     ties = [_tie(_cutpoint_locs(3, periods=(0, 1)))]
     with pytest.raises(ValueError, match=r"period 0: category 3\n.*period 1"):
         _estimate_with_empty_category(monkeypatch, 3, ties, periods=(0, 1))
+
+
+@pytest.mark.parametrize(
+    ("category", "term", "value"),
+    [("cutpoints", "cutpoint_1", 0.25), ("meas_sds", "-", 0.5)],
+)
+def test_user_fix_cannot_override_probit_normalization(category, term, value):
+    loc = (category, 0, "o1", term)
+    with pytest.raises(ValueError, match="probit"):
+        estimate_chs(
+            _model(_ORDERED),
+            _data(n_obs=150),
+            options=CHSEstimationOptions(start_params_strategy="spearman"),
+            constraints=[FixedConstraintWithValue(loc=loc, value=value)],
+        )
+
+
+def _start_of_estimation(monkeypatch, n_categories, data, constraints=None, **kwargs):
+    """Return the start values that `estimate_chs` passes to the optimizer."""
+    starts = []
+
+    def fake_maximize(params, **_kwargs):
+        starts.append(params["value"])
+        raise StopIteration
+
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
+    with pytest.raises(StopIteration):
+        estimate_chs(
+            _model({"o1": OrderedProbitMeasurement(n_categories=n_categories)}),
+            data,
+            CHSEstimationOptions(start_params_strategy="spearman"),
+            constraints=constraints,
+            **kwargs,
+        )
+    return starts[0]
+
+
+def _data_with_codes(codes_by_period) -> pd.DataFrame:
+    """Return data in which `o1` repeats the given codes in each period."""
+    data = _data(n_obs=150)
+    period = data.index.get_level_values("period")
+    for t, codes in enumerate(codes_by_period):
+        data.loc[period == t, "o1"] = np.resize(np.array(codes, dtype=float), 150)
+    return data
+
+
+def _second_cutpoint_equation(weights) -> om.LinearConstraint:
+    return om.LinearConstraint(
+        selector=functools.partial(select_by_loc, loc=_cutpoint_locs(2)),
+        weights=np.array(weights, dtype=float),
+        value=float(sum(weights)),
+    )
+
+
+_LOW, _HIGH, _FULL = (0, 1), (1, 2), (0, 1, 2)
+
+
+@pytest.mark.parametrize(
+    ("codes", "weights"),
+    [
+        # Tied cutpoints drift together with the intercept of period 1.
+        ((_LOW, _HIGH, _FULL), (1, -1, 0)),
+        # Moves of the cutpoints in the ratio 2:1 satisfy the equation.
+        ((_LOW, _LOW, _FULL), (1, -2, 1)),
+    ],
+)
+def test_estimate_chs_rejects_cutpoints_that_drift_in_spite_of_an_equation(
+    codes, weights
+) -> None:
+    with pytest.raises(ValueError, match="do not determine the cutpoints"):
+        estimate_chs(
+            _model({"o1": OrderedProbitMeasurement(n_categories=3)}),
+            _data_with_codes(codes),
+            CHSEstimationOptions(start_params_strategy="spearman"),
+            constraints=[_second_cutpoint_equation(weights)],
+        )
+
+
+@pytest.mark.parametrize(
+    ("codes", "weights"),
+    [
+        ((_LOW, _FULL, _FULL), (1, 0, 0)),
+        ((_LOW, _LOW, _FULL), (1, 1, -2)),
+        ((_LOW, _HIGH, _FULL), (1, 1, -2)),
+    ],
+)
+def test_estimate_chs_accepts_cutpoints_that_an_equation_determines(
+    codes, weights, monkeypatch
+) -> None:
+    start = _start_of_estimation(
+        monkeypatch,
+        3,
+        _data_with_codes(codes),
+        [_second_cutpoint_equation(weights)],
+    )
+    cuts = start[_cutpoint_locs(2)].to_numpy()
+    assert cuts @ np.array(weights) == pytest.approx(sum(weights))
+
+
+def test_estimate_chs_accepts_an_empty_last_category_with_a_bounded_cutpoint(
+    monkeypatch,
+) -> None:
+    start = _start_of_estimation(
+        monkeypatch,
+        3,
+        _data_with_codes((_LOW, _FULL, _FULL)),
+        upper_bounds=pd.Series([3.0], index=_cutpoint_locs(2, periods=(0,))),
+    )
+    assert start[_cutpoint_locs(2)[0]] <= 3.0
+
+
+_BALANCED = (0, 1, 2, 3)
+_SKEWED = (0, *(1,) * 17, 2, 3)
+
+
+@pytest.mark.parametrize(("k", "value"), [(2, 2.0), (3, 0.25), (3, 3.0)])
+def test_start_cutpoints_are_in_order_with_a_fixed_one(k, value) -> None:
+    loc = _cutpoint_locs(k, periods=(0,))
+    template = get_maximization_inputs(
+        _model(_ORDERED),
+        _data_with_codes((_BALANCED,) * _N_PERIODS),
+        chs_options=CHSEstimationOptions(start_params_strategy="spearman"),
+        fixed_params=pd.DataFrame({"value": [value]}, index=loc),
+    )["params_template"]["value"]
+    assert template[loc[0]] == value
+    assert np.diff(template["cutpoints"][0, "o1"]).min() > 0.001
+
+
+@pytest.mark.parametrize(
+    ("codes", "tied"),
+    [
+        ((_BALANCED, _SKEWED, _BALANCED), (2,)),
+        ((_BALANCED, (np.nan,), _BALANCED), (2, 3)),
+    ],
+)
+def test_start_cutpoints_are_in_order_with_tied_ones(codes, tied, monkeypatch) -> None:
+    ties = [_tie(_cutpoint_locs(k)) for k in tied]
+    intercepts = pd.MultiIndex.from_tuples(
+        [("controls", t, "o1", "constant") for t in range(_N_PERIODS)]
+    )
+    if len(tied) == 2:
+        ties.append(_tie(intercepts))
+    start = _start_of_estimation(monkeypatch, 4, _data_with_codes(codes), ties)
+    for k in tied:
+        assert np.ptp(start[_cutpoint_locs(k)]) == 0
+    for t in range(_N_PERIODS):
+        assert np.diff(start["cutpoints"][t, "o1"]).min() > 0.001
+
+
+def test_fixed_cutpoints_in_the_wrong_order_raise() -> None:
+    locs = _cutpoint_locs(2, periods=(0,)).append(_cutpoint_locs(3, periods=(0,)))
+    with pytest.raises(ValueError, match="No increasing cutpoints"):
+        get_maximization_inputs(
+            _model(_ORDERED),
+            _data(),
+            chs_options=CHSEstimationOptions(start_params_strategy="spearman"),
+            fixed_params=pd.DataFrame({"value": [1.0, 0.5]}, index=locs),
+        )

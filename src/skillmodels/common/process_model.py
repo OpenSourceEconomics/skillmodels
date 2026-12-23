@@ -650,7 +650,8 @@ def _get_update_info(
 
     Returns:
         DataFrame with one row per Kalman update needed in the likelihood function.
-        Within a period, limited measurements follow the Gaussian ones.
+        Within a period, process Gaussian measurements, then limited measurements,
+        then anchoring outcomes.
 
     """
     index = pd.MultiIndex(
@@ -672,21 +673,23 @@ def _get_update_info(
             for meas in measurements[factor][aug_period]:
                 uinfo.loc[(aug_period, meas), factor] = True
                 uinfo.loc[(aug_period, meas), "purpose"] = "measurement"
-        for factor in anchoring_info.factors:
+        # The parser assigns the anchoring rows to the factors in this order.
+        for factor in sorted(anchoring_info.factors, key=labels.latent_factors.index):
             outcome = anchoring_info.outcomes[factor]
             name = f"{outcome}_{factor}"
             uinfo.loc[(aug_period, name), factor] = True
             uinfo.loc[(aug_period, name), "purpose"] = "anchoring"
 
-    # The update for limited measurements approximates the filtered state, the Gaussian
-    # update is exact. Gaussian first makes the likelihood more accurate and
-    # independent of whether a limited measurement is listed before a Gaussian one.
+    # The Gaussian measurements update the state exactly. Anchoring outcomes
+    # only score the filtered state and reweight mixtures. They must follow
+    # every ordinary measurement, including uncensored Tobit observations.
     is_limited = [
         not isinstance(model_spec.measurement_model(var), GaussianMeasurement)
         for var in uinfo.index.get_level_values("variable")
     ]
+    phase = np.where(uinfo["purpose"].to_numpy() == "anchoring", 2, is_limited)
     aug_periods = uinfo.index.get_level_values("aug_period").to_numpy(dtype=int)
-    uinfo = uinfo.iloc[np.lexsort(np.array([is_limited, aug_periods]))]
+    uinfo = uinfo.iloc[np.lexsort((phase, aug_periods))]
 
     for col in [c for c in uinfo.columns if c != "purpose"]:
         uinfo[col] = uinfo[col].fillna(value=False).astype(bool)

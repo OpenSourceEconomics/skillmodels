@@ -46,8 +46,9 @@ def process_debug_data(
         - post_update_states (pd.DataFrame). As pre_update_states but "period" and
             "measurement" identify the last measurement that was incorporated.
         - filtered_states (pd.DataFrame). Tidy DataFrame with filtered states
-            after the last update of each period. The columns are the factor names,
-            "period" and "id". The filtered states are already aggregated over
+            after the last update of each period. In a period in which the model has no
+            measurement, these are the predicted states. The columns are the factor
+            names, "period" and "id". The filtered states are already aggregated over
             mixture distributions. Missing in the (augmented) periods after a
             person's last observation; the state ranges leave these out.
         - state_ranges: The keys are the names of the latent factors.
@@ -79,6 +80,11 @@ def process_debug_data(
         log_mixture_weights=debug_data["log_mixture_weights"],
         update_info=update_info,
         factors=factors,
+        states_without_update=debug_data["states_without_update"],
+        log_mixture_weights_without_update=debug_data[
+            "log_mixture_weights_without_update"
+        ],
+        periods_without_update=debug_data["periods_without_update"],
     )
 
     state_ranges = create_state_ranges(filtered_states=filtered_states, factors=factors)
@@ -153,25 +159,28 @@ def _create_filtered_states(
     log_mixture_weights: Array | np.ndarray,
     update_info: pd.DataFrame,
     factors: tuple[str, ...],
+    states_without_update: Array | np.ndarray,
+    log_mixture_weights_without_update: Array | np.ndarray,
+    periods_without_update: np.ndarray,
 ) -> pd.DataFrame:
-    filtered_states_np = np.array(filtered_states)
-    log_mixture_weights_np = np.array(log_mixture_weights)
-    weights = np.exp(log_mixture_weights_np)
-
-    agg_states = (filtered_states_np * weights.reshape(*weights.shape, 1)).sum(axis=-2)
-
-    keep = []
-    for i, (aug_period, measurement) in enumerate(update_info.index):
-        last_measurement = update_info.query(
-            f"purpose == 'measurement' & aug_period == {aug_period}",
-        ).index[-1][1]
-
-        if measurement == last_measurement:
-            keep.append(i)
+    """Return the mean state of each person after the measurements of each period."""
+    is_measurement = (update_info["purpose"] == "measurement").to_numpy()
+    update_periods = update_info.index.get_level_values("aug_period").to_numpy()
+    last_update = {
+        int(period): i for i, period in enumerate(update_periods) if is_measurement[i]
+    }
+    states = {
+        period: (filtered_states[i], log_mixture_weights[i])
+        for period, i in last_update.items()
+    } | {
+        int(period): (states_without_update[i], log_mixture_weights_without_update[i])
+        for i, period in enumerate(periods_without_update)
+    }
 
     to_concat = []
-    for period, i in enumerate(keep):
-        df = pd.DataFrame(data=agg_states[i], columns=factors)
+    for period, (means, log_weights) in sorted(states.items()):
+        weights = np.exp(np.asarray(log_weights))[..., None]
+        df = pd.DataFrame((np.asarray(means) * weights).sum(axis=1), columns=factors)
         df["aug_period"] = period
         df["id"] = np.arange(len(df))
         to_concat.append(df)

@@ -192,8 +192,9 @@ def get_transition_plots(
         aggregation_method: How to handle factors not being varied in a plot.
             - "quantiles": Fix other factors at specified quantiles (default).
             - "median": Fix other factors at their median (0.5 quantile).
-            - "average": Average over random draws of other factors, from the
-              persons with all other factors observed.
+            - "average": Average over random draws of other factors.
+            All three methods use person-periods with all factors observed
+            for both the empirical ranges and the conditioning sample.
         n_points: Number of grid points per input. Default 50.
         n_draws: Number of randomly drawn values of the factors that are averaged
             out. Only relevant if aggregation_method is "average". Default 50.
@@ -352,7 +353,14 @@ def _get_dictionary_with_plots(
             states=states,
             observed_factors=observed_factors,
         )
-        all_states_data.append(period_states)
+        # Select the period before concatenating. The state table contains all
+        # periods, but the observed columns refer only to this one.
+        belongs = period_states["aug_period"].map(model.labels.aug_periods_to_periods)
+        complete = period_states.loc[belongs == period].dropna(subset=list(all_factors))
+        if complete.empty:
+            msg = f"No complete person-periods for transition period {period}."
+            raise ValueError(msg)
+        all_states_data.append(complete)
     states_data = pd.concat(all_states_data, ignore_index=True)
 
     params = _set_index_params(model=model, params=params)
@@ -617,14 +625,20 @@ def _get_states_data(
         # Read the data directly: `process_data` puts fill means where an observed
         # factor is missing, which are not draws from its distribution.
         balanced = pre_process_data(data, periods=model.labels.periods)
+        # CHS numbers the rows of each balanced slice from zero. The
+        # MultiIndex codes can have gaps after a panel restriction.
+        observed = balanced.xs(period, level="period")[list(observed_factors)]
+        observed = observed.reset_index()
+        # Keep the existing join keys for other state ID conventions.
+        dense = pd.RangeIndex(len(observed))
+        ids = pd.Index(states["id"].unique())
+        if len(ids) == len(dense) and ids.isin(dense).all():
+            observed["id"] = dense
         observed_data = pd.concat(
-            balanced.xs(period, level="period")[list(observed_factors)]
-            .reset_index()
-            .assign(aug_period=aug_p)
+            observed.assign(aug_period=aug_p)
             for aug_p, p in model.labels.aug_periods_to_periods.items()
             if p == period
         )
-        # Do a left merge because we need all periods for the ranges
         states_data = states.merge(
             observed_data,
             left_on=["id", "aug_period"],

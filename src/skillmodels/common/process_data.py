@@ -139,13 +139,8 @@ def process_data(
             if has_intervals
             else None,
         )
-    df = _handle_controls_with_missings(
-        df=df,
-        controls=labels.controls,
-        update_info=update_info,
-        interval_columns=interval_columns,
-    )
-    out["controls"] = _generate_controls_array(df=df, labels=labels, n_obs=n_obs)
+    # The control mask applies to measurements only. Extract transition inputs
+    # from the validated rows before that mask can erase values or moments.
     missing = tuple(
         f
         for f in labels.observed_factors
@@ -157,12 +152,23 @@ def process_data(
     out["observed_factor_vars"] = _generate_observed_factor_vars_array(
         df=df, labels=labels, n_obs=n_obs, factors=missing
     )
+    # Keep filled predictors separate from the raw measurement columns.
+    predictors = df.copy(deep=False) if missing else df
     for factor in missing:
         mean_col, _ = labels.missing_observed_factor_moments[factor]
-        df[factor] = df[factor].fillna(df[mean_col])
+        predictors[factor] = df[factor].fillna(df[mean_col])
     out["observed_factors"] = _generate_observed_factor_array(
-        df=df, labels=labels, n_obs=n_obs
+        df=predictors, labels=labels, n_obs=n_obs
     )
+    del predictors
+
+    df = _handle_controls_with_missings(
+        df=df,
+        controls=labels.controls,
+        update_info=update_info,
+        interval_columns=interval_columns,
+    )
+    out["controls"] = _generate_controls_array(df=df, labels=labels, n_obs=n_obs)
 
     if purpose == "estimation":
         measurements = _generate_measurements_array(
@@ -524,7 +530,8 @@ def _generate_observed_factor_vars_array(
             arr[aug_period, :, k] = np.where(
                 period_data[factor].isna(), period_data[var_col], 0.0
             )
-    return jnp.array(arr, dtype="float32")
+    # The endogenous guard must distinguish every positive variance from zero.
+    return jnp.asarray(arr)
 
 
 def _generate_observed_factor_array(

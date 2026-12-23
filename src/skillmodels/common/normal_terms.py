@@ -18,14 +18,19 @@ _NARROW_SWITCH = 0.25
 _SERIES_ORDER = 21
 
 
-def log_normal_interval_mass(lower: Array, upper: Array) -> Array:
-    """Return `log(Phi(upper) - Phi(lower))` for `lower < upper`; ends may be infinite.
+def log_normal_interval_mass(
+    lower: Array, upper: Array, *, loc: Array | float = 0.0
+) -> Array:
+    """Return the log mass of `(lower, upper]` under `N(loc, 1)`.
+
+    Supply the original cutpoints and the location separately. The standardized
+    endpoints may coincide after rounding even when the cutpoints differ.
 
     - Both ends finite: the log mass of `normal_interval_terms`, which integrates the
       density over a narrow interval instead of subtracting endpoint log-CDFs, so
       every representable interval keeps its finite mass and endpoint derivatives.
-    - `lower = -inf`: `log Phi(upper)`.
-    - `upper = +inf`: `log Phi(-lower)`.
+    - `lower = -inf`: `log Phi(upper - loc)`.
+    - `upper = +inf`: `log Phi(loc - lower)`.
 
     Non-finite ends are replaced by finite placeholders before any arithmetic, so the
     value and the gradient stay finite; the gradient with respect to an infinite end
@@ -37,10 +42,12 @@ def log_normal_interval_mass(lower: Array, upper: Array) -> Array:
     upper_finite = jnp.isfinite(upper)
     both_finite = lower_finite & upper_finite
     interval = normal_interval_terms(
-        jnp.where(both_finite, lower, -1.0), jnp.where(both_finite, upper, 1.0)
+        jnp.where(both_finite, lower, -1.0),
+        jnp.where(both_finite, upper, 1.0),
+        loc=jnp.where(both_finite, loc, 0.0),
     )[0]
-    below_upper = jax.scipy.special.log_ndtr(jnp.where(upper_finite, upper, 0.0))
-    above_lower = jax.scipy.special.log_ndtr(-jnp.where(lower_finite, lower, 0.0))
+    below_upper = jax.scipy.special.log_ndtr(jnp.where(upper_finite, upper, 0.0) - loc)
+    above_lower = jax.scipy.special.log_ndtr(loc - jnp.where(lower_finite, lower, 0.0))
     return jnp.where(
         both_finite,
         interval,
@@ -49,12 +56,17 @@ def log_normal_interval_mass(lower: Array, upper: Array) -> Array:
 
 
 def normal_interval_terms(
-    lower: Array, upper: Array, *, width: Array | None = None
+    lower: Array,
+    upper: Array,
+    *,
+    loc: Array | float = 0.0,
+    scale: Array | float = 1.0,
 ) -> tuple[Array, Array, Array, Array]:
     """Return `log Z`, `E[z]`, `d = 1 - Var[z]` and `Var[z]` of a truncated normal.
 
-    `z ~ N(0, 1)` is truncated to `(lower, upper]` with finite `lower < upper`, and
-    `Z = Phi(upper) - Phi(lower)`. Elementwise in float64. The interval is reflected
+    For `z ~ N(0, 1)`, condition on `lower < loc + scale*z <= upper` with finite
+    increasing bounds and positive scale. Z is the probability of this event.
+    The following formulas use standardized endpoints. The interval is reflected
     to `(a, b] = (-upper, -lower]` when `lower + upper > 0` (which flips the sign of
     the mean), so that `a + b <= 0`. With `c = (a + b) / 2` and `h = (b - a) / 2`:
 
@@ -68,23 +80,21 @@ def normal_interval_terms(
       `Var[z] = (V_b - q V_a) / (1 - q) - q (r_b - r_a)^2 / (1 - q)^2`, where `r_x`
       and `V_x = 1 - d(x)` are the Mills ratio and the variance below `x`. All
       terms stay finite and accurate far in the tails.
-
-    `width`, if given, is `upper - lower` computed without the standardized ends, for
-    example `(hi - lo) / s` for ends standardized as `(hi - mu) / s` and
-    `(lo - mu) / s`. It replaces `b - a` as the width of the narrow series, so a
-    narrow interval keeps its mass when rounding the standardized ends shrinks or
-    removes their difference. Only `width <= 0.5` can select the narrow series;
-    larger values may be passed capped.
     """
     lower = jnp.asarray(lower, dtype=jnp.float64)
     upper = jnp.asarray(upper, dtype=jnp.float64)
+    # Keep the width and its derivatives independent of the location. Compute
+    # both standardized ends directly for the wide half-line formula.
+    # Only half-widths up to `_NARROW_SWITCH` are read, so cap wider spans, which can
+    # be infinite for finite ends.
+    span = upper - lower
+    half = 0.5 * jnp.where(span <= scale, span, scale) / scale
+    lower = (lower - loc) / scale
+    upper = (upper - loc) / scale
     flip = lower + upper > 0.0
     a = jnp.where(flip, -upper, lower)
     b = jnp.where(flip, -lower, upper)
     centre = 0.5 * (a + b)
-    half = (
-        0.5 * (b - a) if width is None else 0.5 * jnp.asarray(width, dtype=jnp.float64)
-    )
     narrow = half * jnp.maximum(1.0, -centre) <= _NARROW_SWITCH
 
     log_z_n, mean_n, var_n = _narrow_interval_moments(
@@ -97,7 +107,9 @@ def normal_interval_terms(
     log_cdf_b, mills_b, _, var_b = normal_tail_terms(b_w)
     one_minus_q = -jnp.expm1(log_cdf_a - log_cdf_b)
     q = jnp.exp(log_cdf_a - log_cdf_b)
-    log_z_w = log_cdf_b + jnp.log(one_minus_q)
+    # For nearly certain events 1 - q rounds to 1. Keep the discarded tail.
+    # In the wide branch q is bounded away from 1 by the width switch.
+    log_z_w = log_cdf_b + jnp.log1p(-q)
     mean_w = (q * mills_a - mills_b) / one_minus_q
     spread = (mills_b - mills_a) / one_minus_q
     var_w = (var_b - q * var_a) / one_minus_q - q * spread * spread
