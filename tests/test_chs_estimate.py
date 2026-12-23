@@ -2,6 +2,7 @@
 
 import functools
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import optimagic as om
@@ -136,11 +137,11 @@ def test_estimate_chs_forwards_error_handling(
     """`error_handling` reaches optimagic so failed evaluations can be penalised."""
     captured = {}
 
-    def fake_estimate_ml(**kwargs):
-        captured.update(kwargs["optimize_options"])
+    def fake_maximize(**kwargs):
+        captured.update(kwargs)
         raise StopIteration
 
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
     with pytest.raises(StopIteration):
         estimate_chs(
             MODEL2,
@@ -191,6 +192,10 @@ def test_estimate_chs_gives_inference_the_scores(
         captured.update(kwargs)
         raise StopIteration
 
+    monkeypatch.setattr(
+        "skillmodels.chs.estimate.om.maximize",
+        lambda **kwargs: SimpleNamespace(params=kwargs["params"]),
+    )
     monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
     with pytest.raises(StopIteration):
         estimate_chs(
@@ -216,7 +221,7 @@ def test_estimate_chs_applies_lower_bounds_and_clips_start(
     """`lower_bounds` tightens the template bounds; the start moves onto them."""
     captured = {}
 
-    def fake_estimate_ml(**kwargs):
+    def fake_maximize(**kwargs):
         captured.update(kwargs)
         raise StopIteration
 
@@ -225,7 +230,7 @@ def test_estimate_chs_applies_lower_bounds_and_clips_start(
     start.loc[loc, "value"] = 0.05
     lower_bounds = pd.Series(0.1, index=loc)
 
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
     with pytest.raises(StopIteration):
         estimate_chs(
             MODEL2,
@@ -267,12 +272,12 @@ def test_estimate_chs_lower_bounds_can_remove_a_bound(
     """A `-inf` entry in `lower_bounds` replaces the template's bound."""
     captured = {}
 
-    def fake_estimate_ml(**kwargs):
+    def fake_maximize(**kwargs):
         captured.update(kwargs)
         raise StopIteration
 
     loc = anchoring_start_params.query("category == 'meas_sds'").index[:1]
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
     with pytest.raises(StopIteration):
         estimate_chs(
             MODEL2,
@@ -291,7 +296,7 @@ def test_estimate_chs_applies_upper_bounds_and_clips_start(
     """`upper_bounds` replaces the template bounds; the start moves onto them."""
     captured = {}
 
-    def fake_estimate_ml(**kwargs):
+    def fake_maximize(**kwargs):
         captured.update(kwargs)
         raise StopIteration
 
@@ -300,7 +305,7 @@ def test_estimate_chs_applies_upper_bounds_and_clips_start(
     )
     start = anchoring_start_params.copy()
     start.loc[loc, "value"] = 0.5
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
     with pytest.raises(StopIteration):
         estimate_chs(
             MODEL2,
@@ -320,7 +325,7 @@ def test_estimate_chs_moves_start_onto_linear_equalities(
     """Start values satisfy user `LinearConstraint` equalities (a linear trend)."""
     captured = {}
 
-    def fake_estimate_ml(**kwargs):
+    def fake_maximize(**kwargs):
         captured.update(kwargs)
         raise StopIteration
 
@@ -335,7 +340,7 @@ def test_estimate_chs_moves_start_onto_linear_equalities(
         )
         for t in range(len(sds) - 2)
     ]
-    monkeypatch.setattr("skillmodels.chs.estimate.estimate_ml", fake_estimate_ml)
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
     with pytest.raises(StopIteration):
         estimate_chs(
             MODEL2,

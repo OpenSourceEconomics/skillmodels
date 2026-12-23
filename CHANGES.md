@@ -24,6 +24,11 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - **Breaking:** `split_dataset` moved from `get_maximization_inputs` to
   `CHSEstimationOptions`, and `chs_options` is now required there and in the functions
   that return individual states.
+- **Breaking:** in anchored CHS models with only linear or constant transitions, the
+  shock SDs are in the scale of the factor, as in all other models and in
+  `simulate_dataset`. They were in the scale of the anchoring outcome. To get the
+  same likelihood with saved parameters, divide `shock_sds` by the loading of the
+  outcome in the next period.
 - **Breaking:** `ModelSpec.from_dict` rejects unknown top-level keys.
 - **Breaking:** a non-finite likelihood or gradient raises an error. Set
   `CHSEstimationOptions(error_handling="continue")` to let the optimizer continue.
@@ -46,7 +51,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - Support ordered-probit measurements (`OrderedProbitMeasurement`) in the CHS
   estimator, the shared measurement kernel and `simulate_dataset`, with per-period
   cutpoint parameters. Neighbouring cutpoints keep a distance of at least
-  `CHSEstimationOptions.bounds_distance`.
+  `CHSEstimationOptions.bounds_distance`. `estimate_chs` raises an error if
+  the data do not determine the cutpoints of a category without observations.
 - The shared measurement kernel evaluates the log probability of an ordered-probit
   category with `skillmodels.common.normal_terms.log_normal_interval_mass`, which keeps
   the finite mass and derivatives of arbitrarily narrow categories.
