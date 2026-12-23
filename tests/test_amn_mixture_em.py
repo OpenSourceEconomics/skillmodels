@@ -253,7 +253,8 @@ def test_fit_mixture_em_no_warning_when_complete():
         fit_mixture_em(augmented, n_components=2, n_init=2, seed=8)
 
 
-def test_fit_mixture_em_raises_when_too_few_complete_rows():
+@pytest.mark.parametrize("n_components", [1, 3])
+def test_fit_mixture_em_raises_when_too_few_complete_rows(n_components):
     augmented = np.array([[np.nan, 1.0], [1.0, 2.0]])
     with pytest.raises(InsufficientCompleteCasesError, match="missing_data"):
-        fit_mixture_em(augmented, n_components=3, n_init=1, seed=0)
+        fit_mixture_em(augmented, n_components=n_components, n_init=1, seed=0)

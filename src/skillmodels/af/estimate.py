@@ -108,7 +108,9 @@ def estimate_af(
         options = AFEstimationOptions()
     af_options = options
 
-    _validate_af_inputs(model_spec, fixed_params, constraints, start_params, af_options)
+    _validate_af_inputs(
+        data, model_spec, fixed_params, constraints, start_params, af_options
+    )
     processed_model = process_model(model_spec)
 
     # If AMN-based starts are requested, run the full AMN three-stage
@@ -334,6 +336,7 @@ def _align_adapter_panel(data: pd.DataFrame, n_periods: int) -> pd.DataFrame:
 
 
 def _validate_af_inputs(
+    data: pd.DataFrame,
     model_spec: ModelSpec,
     fixed_params: pd.DataFrame | None,
     constraints: list[om.constraints.Constraint] | None,
@@ -349,6 +352,17 @@ def _validate_af_inputs(
     if ordered:
         msg = (
             f"AF estimation of ordered-probit measurements {ordered} is not supported."
+        )
+        raise NotImplementedError(msg)
+    missing = [
+        factor
+        for factor in model_spec.missing_observed_factor_moments
+        if data[factor].isna().any()
+    ]
+    if missing:
+        msg = (
+            "AF does not integrate missing observed factors out of the likelihood; "
+            f"missing values in {missing}. Use CHS or complete the data."
         )
         raise NotImplementedError(msg)
     fail_if_spearman_unsupported_on_adapter(

@@ -20,6 +20,7 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   although their shares are zero.
 - CHS integrates missing observed factors out of the likelihood: name the columns with
   the mean and variance of each factor in `ModelSpec.missing_observed_factor_moments`.
+  AF raises an error if such a factor has missing values.
 - **Breaking:** `split_dataset` moved from `get_maximization_inputs` to
   `CHSEstimationOptions`, and `chs_options` is now required there and in the functions
   that return individual states.
