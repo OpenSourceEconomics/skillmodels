@@ -168,9 +168,10 @@ def _create_filtered_states(
             keep.append(i)
 
     to_concat = []
-    for period, i in enumerate(keep):
+    for i in keep:
         df = pd.DataFrame(data=agg_states[i], columns=factors)
-        df["aug_period"] = period
+        # Not the position in `keep`: periods can lack measurements.
+        df["aug_period"] = update_info.index[i][0]
         df["id"] = np.arange(len(df))
         to_concat.append(df)
 

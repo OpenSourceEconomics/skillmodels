@@ -7,6 +7,9 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 ## Unreleased
 
 - Require Python 3.15.
+- **Breaking:** CHS individual states for endogenous models now have one row per
+  person and represented calendar period. Each factor uses its own measurement
+  half. Investment is missing when the last period has no investment step.
 - `univariate_densities` draws its figures itself: Plotly 7 removed
   `create_distplot`, which left every figure empty with only a warning.
 - Update the tooling to the current boilerplate: new pre-commit hooks (codespell, dead
@@ -21,6 +24,13 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - CHS integrates missing observed factors out of the likelihood: name the columns with
   the mean and variance of each factor in `ModelSpec.missing_observed_factor_moments`.
   AF raises an error if such a factor has missing values.
+- CHS: a missing control removes the measurements of that period, but no longer the
+  observed factors that enter the transition.
+- CHS applies the transition out of periods in which no measurement is declared. It was
+  skipped, so the likelihood of models with such periods before the last measurement
+  was wrong. Filtered states are labelled with their true period in these models.
+- CHS start values: equality groups are pooled within the bounds of all members, and the
+  projection onto linear constraints does not depend on how these are scaled.
 - **Breaking:** `split_dataset` moved from `get_maximization_inputs` to
   `CHSEstimationOptions`, and `chs_options` is now required there and in the functions
   that return individual states.
@@ -35,10 +45,11 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - `estimate_chs` accepts `lower_bounds` and `upper_bounds`, and moves the start values
   onto linear equality constraints. Fixed parameters and equality groups stay as they
   are; an error is raised if the bounds do not allow it.
-- CHS does not predict persons beyond their last observation. The likelihood is the
-  same, but explosive transitions no longer make its gradient non-finite. The states
-  that `get_individual_states` returns are missing in these periods, so state ranges
-  and variance decompositions leave these persons out and can change.
+- CHS freezes each filter after its last observed measurement or anchoring outcome.
+  This preserves the likelihood and protects its gradient from predictions on
+  inactive inputs. Transitions used for later observations still need finite
+  values and derivatives. Subsequent filtered states are missing, so state
+  ranges and variance decompositions can change.
 - Transition plots use the person-periods in which all factors are observed.
 - Support probit and Tobit measurements (`ModelSpec.measurement_models`) in the CHS
   estimator in every period, via an exact half-line update under the Gaussian

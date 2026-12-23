@@ -29,6 +29,7 @@ from skillmodels.chs.types import CHSEstimationResult
 from skillmodels.common.anchoring import anchor_states_df
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_model import process_model
+from skillmodels.common.simulate_data import collapse_aug_periods_to_periods
 from skillmodels.common.state_ranges import create_state_ranges
 
 
@@ -62,7 +63,10 @@ def get_individual_states(
         * AF and AMN return `"unanchored_states"` only — neither anchors.
 
         Each present key maps to `{"states": DataFrame, "state_ranges": ...}`.
-        CHS states are missing in the periods after a person's last observation.
+        CHS returns one row per person and represented period. In models with
+        endogenous factors the state and investment estimates come from their
+        respective halves of the period. Entries after the last observation
+        are missing, as is investment when there is no terminal investment step.
 
     """
     if isinstance(result, AFEstimationResult):
@@ -125,7 +129,9 @@ def get_individual_states_from_params(
 
     Return:
         Dict with both `"anchored_states"` and `"unanchored_states"`, each
-        `{"states": DataFrame, "state_ranges": ...}`.
+        `{"states": DataFrame, "state_ranges": ...}`. Each person contributes
+        at most one estimate per factor and calendar period. Estimates after
+        the last observation are missing.
 
     """
     max_inputs = get_maximization_inputs(
@@ -146,12 +152,20 @@ def get_individual_states_from_params(
         use_aug_period=True,
     )
 
-    # Map aug_period → period for the public API
-    ap_to_p = processed_model.labels.aug_periods_to_periods
-    for df in (anchored_states_df, unanchored_states_df):
-        df["period"] = df["aug_period"].map(ap_to_p)
-    anchored_states_df = anchored_states_df.drop(columns="aug_period")
-    unanchored_states_df = unanchored_states_df.drop(columns="aug_period")
+    def calendar_states(frame: pd.DataFrame) -> pd.DataFrame:
+        # Count each person once, including when observation ends between
+        # the two updates of a calendar period. Anchor before combining them.
+        factors = processed_model.labels.latent_factors
+        states = collapse_aug_periods_to_periods(
+            df=frame,
+            factors=factors,
+            aug_periods_to_periods=processed_model.labels.aug_periods_to_periods,
+            endogenous_factors_info=processed_model.endogenous_factors_info,
+        )
+        return states[[*factors, "id", "period"]]
+
+    anchored_states_df = calendar_states(anchored_states_df)
+    unanchored_states_df = calendar_states(unanchored_states_df)
 
     anchored_ranges = create_state_ranges(
         filtered_states=anchored_states_df,

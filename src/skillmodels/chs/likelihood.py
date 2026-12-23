@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
+from numpy.typing import NDArray
 
 from skillmodels.chs.clipping import soft_clipping
 from skillmodels.chs.halfline import (
@@ -18,6 +19,7 @@ from skillmodels.chs.halfline import (
 )
 from skillmodels.chs.kalman_filters import kalman_update
 from skillmodels.chs.options import CHSEstimationOptions
+from skillmodels.common.measurement_models import ObservationEvent
 from skillmodels.common.parse_params import parse_params
 from skillmodels.common.types import (
     Dimensions,
@@ -38,6 +40,7 @@ def log_likelihood(
     dimensions: Dimensions,
     labels: Labels,
     chs_estimation_options: CHSEstimationOptions,
+    iteration_to_update: NDArray[np.integer],
     is_measurement_iteration: Array | np.ndarray,
     is_predict_iteration: Array | np.ndarray,
     iteration_to_period: Array | np.ndarray,
@@ -68,6 +71,8 @@ def log_likelihood(
         labels: Labels for the model quantities like factors, periods, controls,
             stagemap and stages.
         chs_estimation_options: Options for estimation including clipping bounds.
+        iteration_to_update: Array mapping iteration index to the row of
+            `measurements`, or to -1 in periods without any update.
         is_measurement_iteration: Boolean array indicating which iterations are
             measurement updates.
         is_predict_iteration: Boolean array indicating which iterations are predict
@@ -98,6 +103,7 @@ def log_likelihood(
         dimensions=dimensions,
         labels=labels,
         chs_estimation_options=chs_estimation_options,
+        iteration_to_update=iteration_to_update,
         is_measurement_iteration=is_measurement_iteration,
         is_predict_iteration=is_predict_iteration,
         iteration_to_period=iteration_to_period,
@@ -119,6 +125,7 @@ def log_likelihood_obs(
     dimensions: Dimensions,
     labels: Labels,
     chs_estimation_options: CHSEstimationOptions,
+    iteration_to_update: NDArray[np.integer],
     is_measurement_iteration: Array | np.ndarray,
     is_predict_iteration: Array | np.ndarray,
     iteration_to_period: Array | np.ndarray,
@@ -158,6 +165,8 @@ def log_likelihood_obs(
         labels: Dict of lists with labels for the model quantities like
             factors, periods, controls, stagemap and stages. See :ref:`labels`
         chs_estimation_options: Options for estimation including clipping bounds.
+        iteration_to_update: Array mapping iteration index to the row of
+            `measurements`, or to -1 in periods without any update.
         is_measurement_iteration: Boolean array indicating which
             iterations are measurement updates.
         is_predict_iteration: Boolean array indicating which
@@ -192,11 +201,16 @@ def log_likelihood_obs(
         "log_mixture_weights": log_mixture_weights,
     }
 
+    is_update = iteration_to_update >= 0
+    # Iterations without update get any parameters and only missing measurements.
+    measurements = jnp.where(
+        is_update[:, None], measurements[iteration_to_update], jnp.nan
+    )
     loop_args = {
         "period": iteration_to_period,
-        "loadings": parsed_params.loadings,
-        "control_params": parsed_params.controls,
-        "meas_sds": parsed_params.meas_sds,
+        "loadings": parsed_params.loadings[iteration_to_update],
+        "control_params": parsed_params.controls[iteration_to_update],
+        "meas_sds": parsed_params.meas_sds[iteration_to_update],
         "measurements": measurements,
         "is_measurement_iteration": is_measurement_iteration,
         "is_predict_iteration": is_predict_iteration,
@@ -206,6 +220,7 @@ def log_likelihood_obs(
             limited_updates=limited_updates,
             meas_sds=parsed_params.meas_sds,
             params=params,
+            iteration_to_update=iteration_to_update,
         ),
     }
 
@@ -222,11 +237,12 @@ def log_likelihood_obs(
     )
     _body = jax.checkpoint(_body, prevent_cse=False)
     static_out = jax.lax.scan(_body, carry, loop_args, unroll=False)[1]
+    loglikes = static_out["loglikes"][is_update]
 
     # clip contributions before aggregation to preserve as much information as
     # possible.
     return soft_clipping(
-        arr=static_out["loglikes"],
+        arr=loglikes,
         lower=chs_estimation_options.clipping_lower_bound,
         upper=chs_estimation_options.clipping_upper_bound,
         lower_hardness=chs_estimation_options.clipping_lower_hardness,
@@ -276,10 +292,9 @@ def predict_if_observed_later(
 ) -> tuple[Array, Array]:
     """Predict the persons with a later observation; keep all others unchanged.
 
-    After the last observed measurement of a person, states and covariances stay at
-    their last filtered values. The predict step still runs for these persons and its
-    result is discarded. It always starts from the last filtered values, so its
-    derivatives stay finite. Predictions over many unobserved periods would explode.
+    A frozen state can be outside the domain of a later transition. In a mixed
+    batch, evaluate inactive rows on copies of one active person's inputs. Restore
+    their own filtered values afterwards. Skip a prediction with no active rows.
 
     Anchoring outcomes count as observations: persons with an anchoring outcome in
     every period are never frozen.
@@ -299,17 +314,39 @@ def predict_if_observed_later(
     """
     states = predict_kwargs["states"]
     upper_chols = predict_kwargs["upper_chols"]
-    keep_states = observed_later.reshape(-1, 1, 1)
-    keep_chols = observed_later.reshape(-1, 1, 1, 1)
-    new_states, new_upper_chols = jax.lax.cond(
-        is_predict_iteration,
-        lambda kwargs: predict_func(**kwargs),
+    if states.shape[0] == 0:
+        return states, upper_chols
+
+    live = jnp.asarray(observed_later)
+    donor = jnp.max(jnp.where(live, jnp.arange(live.size), -1))
+
+    def predict(kwargs: dict[str, Any]) -> tuple[Array, Array]:
+        def active_inputs(values: Array) -> Array:
+            mask = live.reshape((live.size,) + (1,) * (values.ndim - 1))
+            copy = jax.lax.stop_gradient(values[donor])
+            return jnp.where(mask, values, copy)
+
+        # The observed inputs and their uncertainty also enter the sigma points.
+        # Take every person-specific input from the same row before evaluating
+        # the transition, so the discarded branch has a defined pullback.
+        safe = {
+            **kwargs,
+            "states": active_inputs(kwargs["states"]),
+            "upper_chols": active_inputs(kwargs["upper_chols"]),
+            "observed_factors": active_inputs(kwargs["observed_factors"]),
+            "observed_factor_vars": active_inputs(kwargs["observed_factor_vars"]),
+        }
+        means, roots = predict_func(**safe)
+        return (
+            jnp.where(live[:, None, None], means, kwargs["states"]),
+            jnp.where(live[:, None, None, None], roots, kwargs["upper_chols"]),
+        )
+
+    return jax.lax.cond(
+        is_predict_iteration & (donor >= 0),
+        predict,
         lambda kwargs: (kwargs["states"], kwargs["upper_chols"]),
         predict_kwargs,
-    )
-    return (
-        jnp.where(keep_states, new_states, states),
-        jnp.where(keep_chols, new_upper_chols, upper_chols),
     )
 
 
@@ -399,23 +436,31 @@ def get_limited_loop_args(
     limited_updates: LimitedUpdates | None,
     meas_sds: Array,
     params: Array,
+    iteration_to_update: NDArray[np.integer],
 ) -> dict[str, Array]:
-    """Return the per-update scan inputs of limited measurements.
+    """Return the scan inputs of limited measurements for each iteration.
 
     Empty without limited measurements, so an all-Gaussian model runs the plain
     Gaussian scan. Otherwise the `meas_sds` entry replaces the parsed one with a
     unit error SD for probit and ordered-probit updates, and `cut_table` holds the
-    cut values of each update row with the current cutpoints.
+    cut values of each update row with the current cutpoints. In iterations without
+    an update (-1 in `iteration_to_update`) all events are missing.
     """
     if events is None or limited_updates is None:
         return {}
-    return {
-        "events": events,
+    is_update = iteration_to_update >= 0
+    per_update = {
         "is_limited": jnp.asarray(limited_updates.is_limited),
         "cut_table": get_cut_table(limited_updates, params),
         "codes_from_values": jnp.asarray(limited_updates.codes_from_values),
         "meas_sds": jnp.where(
             jnp.asarray(limited_updates.codes_from_values), 1.0, meas_sds
+        ),
+    }
+    return {
+        **{key: val[iteration_to_update] for key, val in per_update.items()},
+        "events": jnp.where(
+            is_update[:, None], events[iteration_to_update], ObservationEvent.MISSING
         ),
     }
 

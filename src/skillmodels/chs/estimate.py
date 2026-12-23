@@ -25,7 +25,6 @@ from skillmodels.common.constraints import (
     get_fixed_and_tied_positions,
     get_probit_scale_constraints,
     project_start_to_linear_equalities,
-    reconcile_start_to_equality,
 )
 from skillmodels.common.identification import (
     fail_if_initial_state_unanchored,
@@ -148,13 +147,18 @@ def estimate_chs(
     # of the requested value.
     start = enforce_fixed_constraints(start, all_constraints)
 
-    # `estimate_ml` (via `om.minimize`) raises `InvalidParamsError` if the start
-    # point violates any equality constraint. Seeding strategies (AMN/Spearman)
-    # and user start_params fill each member independently, so pool each equality
-    # group's seeded value onto the constraint surface -- honouring any fixed
-    # member's enforced value so the line above is not averaged away.
-    start = reconcile_start_to_equality(start, all_constraints)
+    # Reconcile connected ties and linear equalities in one set of coordinates.
     start = project_start_to_linear_equalities(start, all_constraints)
+    # A model pin overrides an implicit robust floor, but never a bound that
+    # the caller explicitly supplied. Check even when no projection was needed.
+    if lower_bounds is not None:
+        lower = lower_bounds.reindex(start.index).dropna()
+        if (start.loc[lower.index, "value"] < lower).any():
+            raise ValueError("The reconciled start violates a supplied lower bound.")
+    if upper_bounds is not None:
+        upper = upper_bounds.reindex(start.index).dropna()
+        if (start.loc[upper.index, "value"] > upper).any():
+            raise ValueError("The reconciled start violates a supplied upper bound.")
 
     # Default to OPG/jacobian-based inference (`hessian=False`): the numerical
     # Hessian costs O(n_params**2) Kalman passes and is prohibitive on real
