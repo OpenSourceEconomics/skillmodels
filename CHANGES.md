@@ -33,8 +33,6 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   same, but explosive transitions no longer make its gradient non-finite. The states
   that `get_individual_states` returns are missing in these periods, so state ranges
   and variance decompositions leave these persons out and can change.
-- Add the transition function `asymmetric_translog`: a translog whose curvature differs
-  below and above a knot in each factor.
 - Transition plots use the person-periods in which all factors are observed.
 - Support probit and Tobit measurements (`ModelSpec.measurement_models`) in the CHS
   estimator in every period, via an exact half-line update under the Gaussian
