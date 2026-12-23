@@ -16,6 +16,7 @@ from skillmodels._input_validation import (
     ConfigFloat,
     FrozenMapping,
     Tuple,
+    ensure_containers_are_immutable,  # noqa: F401 - pickles of releases up to 0.1.2 name it here
     translate_validation_errors,
 )
 from skillmodels.exceptions import ModelSpecInitializationError

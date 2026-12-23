@@ -34,6 +34,7 @@ from skillmodels.amn.moments import (
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_data import process_data
 from skillmodels.common.process_model import process_model
+from skillmodels.common.selector import as_multi_index
 from skillmodels.common.types import Normalizations, ProcessedModel
 
 
@@ -301,8 +302,8 @@ def pool_equality_groups(  # noqa: C901
         keywords = getattr(selector, "keywords", None)
         if not keywords or "loc" not in keywords:
             continue
-        loc = keywords["loc"]
-        if not isinstance(loc, pd.MultiIndex) or len(loc) <= 1:
+        loc = as_multi_index(keywords["loc"])
+        if loc is None or len(loc) <= 1:
             continue
         members = [m for m in loc if m in out.index]
         if len(members) <= 1:

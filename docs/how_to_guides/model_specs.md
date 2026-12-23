@@ -155,7 +155,7 @@ def my_linear(fac, params):
 
 Custom functions must:
 
-- Accept `params` as a required argument (dictionary with registered parameters)
+- Accept `params` as a required argument (mapping with registered parameters)
 - Accept factor values as floats or use `states` for a JAX array of all states
 - Return a float
 - Be JAX jit and vmap compatible

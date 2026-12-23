@@ -31,6 +31,7 @@ from skillmodels.af.validate import (
 from skillmodels.amn.estimate import estimate_amn
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_model import process_model
+from skillmodels.common.selector import as_multi_index
 
 
 @entry_point(ESTIMATION_CONF)
@@ -482,8 +483,8 @@ def _extract_equality_groups(
 
     Honours `om.EqualityConstraint` instances whose selector is built via
     `functools.partial(skillmodels.common.constraints.select_by_loc, loc=...)`.
-    The `loc` keyword carries the `pd.MultiIndex` of params that must be
-    equal — those are the equality groups returned here.
+    The `loc` keyword lists the params that must be equal — those are the
+    equality groups returned here.
     """
     if not constraints:
         return ()
@@ -495,8 +496,8 @@ def _extract_equality_groups(
         keywords = getattr(selector, "keywords", None)
         if not keywords or "loc" not in keywords:
             continue
-        loc = keywords["loc"]
-        if isinstance(loc, pd.MultiIndex) and len(loc) > 1:
+        loc = as_multi_index(keywords["loc"])
+        if loc is not None and len(loc) > 1:
             groups.append(loc)
     return tuple(groups)
 
