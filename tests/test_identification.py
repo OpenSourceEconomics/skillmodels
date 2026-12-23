@@ -1,4 +1,4 @@
-"""Tests for the reusable transition-aware identification anchor check (audit F6).
+"""Tests for the reusable transition-aware identification anchor check.
 
 `check_initial_anchors` is the estimator-agnostic core of the AF period-0 anchor
 diagnostic: given a ModelSpec plus any fixed_params / constraints, it returns a

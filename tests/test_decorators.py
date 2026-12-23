@@ -90,7 +90,7 @@ def test_register_params_direct_call() -> None:
         return "bla"
 
     g = register_params(f, params=["a", "b", "c"])
-    assert g.__registered_params__ == ["a", "b", "c"]  # ty: ignore[unresolved-attribute]
+    assert g.__registered_params__ == ["a", "b", "c"]  # ty: ignore[missing-attribute]
     assert g() == "bla"
 
 

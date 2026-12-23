@@ -99,7 +99,7 @@ def pre_process_data(
     df.index.names = ["id", "period"]
     for level in [0, 1]:
         # df.index is a MultiIndex but typed as Index
-        df.index = df.index.set_levels(range(len(df.index.levels[level])), level=level)  # ty: ignore[unresolved-attribute]
+        df.index = df.index.set_levels(range(len(df.index.levels[level])), level=level)  # ty: ignore[missing-attribute]
 
     # create new index
     ids = sorted(df.index.get_level_values("id").unique())
@@ -148,7 +148,7 @@ def _augment_data_for_endogenous_factors(
 
     """
     df = df.reset_index()
-    # Make sure datset is balanced
+    # Make sure dataset is balanced
     n_ids = df["id"].nunique()
     n_periods = df["period"].nunique()
     if n_ids * n_periods != df.shape[0]:

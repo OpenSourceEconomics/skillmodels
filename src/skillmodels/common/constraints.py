@@ -566,7 +566,7 @@ def _get_transition_constraints(
             funcname = f"constraints_{tname}"
             if func := getattr(t_f_module, funcname, False):
                 constraints.append(
-                    func(  # ty: ignore[call-non-callable]
+                    func(  # ty: ignore[not-callable]
                         factor=factor,
                         factors=labels.all_factors,
                         aug_period=aug_period,
@@ -747,7 +747,7 @@ def _get_constraints_for_augmented_periods(
         # — keep them symmetric.
         for aug_period in aug_periods_to_constrain[:-1]:
             if func := getattr(t_f_module, f"identity_constraints_{tname}", False):
-                constraints += func(  # ty: ignore[call-non-callable]
+                constraints += func(  # ty: ignore[not-callable]
                     factor=factor,
                     aug_period=aug_period,
                     all_factors=labels.all_factors,

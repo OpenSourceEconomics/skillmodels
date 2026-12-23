@@ -35,10 +35,10 @@ error.
 
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, NamedTuple
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -269,9 +269,7 @@ def compute_af_standard_errors(
     )
 
 
-# ---------------------------------------------------------------------------
 # Period metadata: all the static info we need for both sandwich modes.
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -691,9 +689,7 @@ def _build_transition_period_meta(
     )
 
 
-# ---------------------------------------------------------------------------
 # Free-parameter bookkeeping.
-# ---------------------------------------------------------------------------
 
 
 def _free_positions_for_period(
@@ -719,87 +715,11 @@ def _free_positions_for_period(
     return positions, locs
 
 
-# ---------------------------------------------------------------------------
-# Block-diagonal sandwich (Phase 1 behaviour).
-# ---------------------------------------------------------------------------
-
-
-class _PeriodScoreInfo(NamedTuple):
-    """Per-period score and information matrices at the optimum.
-
-    Internal carrier used by :func:`compute_af_standard_errors` to feed
-    the score bootstrap. Not part of the public API.
-    """
-
-    period: int
-    free_param_locs: tuple[tuple[Any, ...], ...]
-    score_matrix: Array
-    information_matrix: Array
-
-
-def _compute_block_diagonal_sandwich(
-    _result: AFEstimationResult,
-    metas: tuple[_PeriodMeta, ...],
-) -> list[_PeriodScoreInfo]:
-    """Compute per-period score and information matrices for the bootstrap."""
-    results: list[_PeriodScoreInfo] = []
-    for meta in metas:
-        per_obs_fn = (
-            af_per_obs_loglike_initial
-            if meta.is_initial
-            else af_per_obs_loglike_transition
-        )
-        info = _block_diagonal_sandwich_single(
-            meta=meta,
-            per_obs_loglike_fn=per_obs_fn,
-        )
-        results.append(info)
-    return results
-
-
-def _block_diagonal_sandwich_single(
-    *,
-    meta: _PeriodMeta,
-    per_obs_loglike_fn: Callable[..., Array],
-) -> _PeriodScoreInfo:
-    """Compute the per-period score matrix and information matrix at theta_hat.
-
-    These feed the score bootstrap. The information matrix is the
-    Hessian of the scalar negative-mean log-likelihood; the score
-    matrix has one row per caseid and one column per free parameter.
-    """
-    positions, locs = _free_positions_for_period(meta.params_df)
-    free_positions_array = jnp.array(positions, dtype=jnp.int32)
-    flat_values = jnp.array(meta.params_df["value"].to_numpy())
-    kwargs = dict(meta.loglike_kwargs)
-
-    def per_obs_loglike_full(flat_params: Array) -> Array:
-        return per_obs_loglike_fn(flat_params, **kwargs)
-
-    def neg_mean_loglike_full(flat_params: Array) -> Array:
-        return -jnp.mean(per_obs_loglike_full(flat_params))
-
-    jac_full = jax.jacfwd(per_obs_loglike_full)(flat_values)
-    hess_full = jax.hessian(neg_mean_loglike_full)(flat_values)
-
-    score_matrix = jac_full[:, free_positions_array]
-    information_matrix = hess_full[free_positions_array][:, free_positions_array]
-
-    return _PeriodScoreInfo(
-        period=meta.period,
-        free_param_locs=tuple(locs),
-        score_matrix=score_matrix,
-        information_matrix=information_matrix,
-    )
-
-
-# ---------------------------------------------------------------------------
 # Full cross-period sandwich (Phase 2).
 #
 # Reconstruct ``prev_distribution`` and ``prev_meas_info`` as JAX-pure
 # functions of a single concatenated ``flat_super`` parameter vector, so
 # ``jax.jacfwd`` captures the full chain of dependencies.
-# ---------------------------------------------------------------------------
 
 
 def _build_initial_state_cond_dist_jax(
@@ -1038,7 +958,7 @@ def _period_t_per_obs_loglike_full(
         return af_per_obs_loglike_initial(flat_params_t, **meta_t.loglike_kwargs)
 
     # Rebuild the posterior mixture weights from ``flat_super`` rather than
-    # reusing the cond_weights baked at the optimum (audit F9). The full-chain
+    # reusing the cond_weights baked at the optimum. The full-chain
     # influence function differentiates this period-t loglike wrt EVERY period's
     # params, and the period-0 mixture weights (softmax of the mixture-weight
     # params, conditioned on Y_0 when observed factors are present) are one

@@ -82,7 +82,7 @@ def test_step_0_to_1_target_block() -> None:
 
 def test_step_0_to_1_importance_block_includes_static_factors() -> None:
     layout = compile_af_step_layouts(_cnlsy_factor_infos(), n_periods=3)[0]
-    # Source skills on theta_s plus the static MC_0/MN_0 densities (the F3 fix).
+    # Source skills on theta_s plus the static MC_0/MN_0 densities.
     assert _term_keys(layout.terms, "importance") == {
         ("sk_a", 0, 0, AFEval.THETA_SRC, False),
         ("sk_b", 0, 0, AFEval.THETA_SRC, False),

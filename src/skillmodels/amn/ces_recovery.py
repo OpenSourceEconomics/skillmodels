@@ -1,4 +1,4 @@
-"""Freyberger's restricted-CES primitive scale recovery (audit F2).
+"""Freyberger's restricted-CES primitive scale recovery.
 
 AMN fits the restricted-CES production function in *transformed* (tilde)
 coordinates: it estimates the joint distribution of the transformed factors
