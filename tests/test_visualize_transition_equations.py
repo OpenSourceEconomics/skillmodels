@@ -17,6 +17,7 @@ from skillmodels.common.visualize_transition_equations import (
     _get_states_data,
     _prepare_data_for_one_plot_average_2d,
     combine_transition_plots,
+    get_transition_plot_data,
     get_transition_plots,
 )
 from skillmodels.test_data.model2 import MODEL2, MODEL2_CHS_OPTIONS
@@ -76,6 +77,24 @@ def test_visualize_transition_equations_runs() -> None:
         data=data,
     )
     combine_transition_plots(subplots)
+
+    # Each line of a figure is one period and quantile of the data behind it.
+    plot_data = get_transition_plot_data(
+        model_spec=model,
+        params=params,
+        periods=[0, 1],
+        filtered_states=states,
+        data=data,
+    )
+    assert len(plot_data) == len(subplots) * 2 * 3 * 50
+    for (input_factor, output_factor), fig in subplots.items():
+        lines = plot_data.query(
+            f"input_factor == '{input_factor}' and output_factor == '{output_factor}'"
+        ).groupby(["period", "quantile"])
+        assert len(fig.data) == len(lines) == 6
+        for trace, (_, line) in zip(fig.data, lines, strict=True):
+            np.testing.assert_array_equal(trace.x, line["input"])
+            np.testing.assert_array_equal(trace.y, line["output"])
 
 
 def _correction_model() -> ModelSpec:
@@ -196,14 +215,13 @@ def test_average_over_draws_skips_persons_with_a_missing_factor() -> None:
         state_ranges=frozendict(ranges),
         aug_period=0,
         input_factor="fac1",
-        output_factor="fac1",
         n_points=3,
         n_draws=10,
         transition_function=lambda _params, x: x.sum(axis=1),
         transition_params=frozendict({}),
         all_factors=("fac1", "obs"),
     )
-    assert out["output_fac1"].tolist() == [1.0, 1.5, 2.0]
+    assert out["output"].tolist() == [1.0, 1.5, 2.0]
 
 
 def test_states_data_keep_missing_observed_factors_missing() -> None:

@@ -223,7 +223,7 @@ These are not in `__all__` but are imported directly by application projects:
 - `skillmodels.visualize_factor_distributions.univariate_densities`,
   `bivariate_density_contours`, `combine_distribution_plots`
 - `skillmodels.visualize_transition_equations.get_transition_plots`,
-  `combine_transition_plots`
+  `get_transition_plot_data`, `combine_transition_plots`
 - `skillmodels.parse_params.create_parsing_info`, `parse_params`
 - `skillmodels.params_index.get_params_index`
 
