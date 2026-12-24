@@ -50,6 +50,7 @@ from skillmodels.common.measurement_models import (
     MeasurementModel,
     OrderedProbitMeasurement,
     ProbitMeasurement,
+    TobitMeasurement,
 )
 from skillmodels.common.model_spec import ModelSpec, Normalizations
 from skillmodels.common.params_index import get_params_index
@@ -67,6 +68,7 @@ _SLICED_DATA = (
     "observed_factors",
     "observed_factor_vars",
     "events",
+    "interval_bounds",
 )
 
 
@@ -155,6 +157,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         params_index=p_index,
     )
     events = processed_data.get("events")
+    interval_bounds = processed_data.get("interval_bounds")
 
     # A physical observed input is repeated in both endogenous half-steps.
     # Marginalizing it separately in each half drops its posterior/cross-covariance.
@@ -204,6 +207,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
             chs_options=chs_options,
             events=events,
             limited_updates=limited_updates,
+            interval_bounds=interval_bounds,
         )
 
     _jitted_loglike = jax.jit(partialed_loglikes["ll"])
@@ -234,6 +238,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
             "observed_factors": processed_data["observed_factors"],
             "observed_factor_vars": processed_data["observed_factor_vars"],
             "events": events,
+            "interval_bounds": interval_bounds,
         }
         n_obs = data["measurements"].shape[1]
         step = int(n_obs / chs_options.split_dataset)
@@ -362,27 +367,31 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
 
     # The seeding heuristics are Gaussian; they see a working model in which the
     # limited measurements are Gaussian. Their values are start values only.
-    seed_spec = (
-        model_spec
+    seed_spec, seed_data = (
+        (model_spec, data)
         if limited_updates is None
         else _get_gaussian_working_model(
             model_spec=model_spec,
             processed_model=processed_model,
+            data=data,
             measurements=np.asarray(processed_data["measurements"], dtype=float),
+            interval_bounds=None
+            if interval_bounds is None
+            else np.asarray(interval_bounds),
         )
     )
     strategy = chs_options.start_params_strategy
     if strategy == "spearman":
         params_template = get_spearman_start_params(
             model_spec=seed_spec,
-            data=data,
+            data=seed_data,
             params_template=params_template,
         )
     elif strategy == "amn":
-        amn_result = _estimate_amn_for_chs_seeding(model_spec=seed_spec, data=data)
+        amn_result = _estimate_amn_for_chs_seeding(model_spec=seed_spec, data=seed_data)
         params_template = get_amn_start_params(
             model_spec=seed_spec,
-            data=data,
+            data=seed_data,
             params_template=params_template,
             amn_params=amn_result.params,
         )
@@ -501,21 +510,41 @@ def _fail_if_unsupported_measurements(model_spec: ModelSpec) -> None:
 
 
 def _get_gaussian_working_model(
-    model_spec: ModelSpec, processed_model: ProcessedModel, measurements: np.ndarray
-) -> ModelSpec:
-    """Return the model with Gaussian measurements that seeds a limited model.
+    model_spec: ModelSpec,
+    processed_model: ProcessedModel,
+    data: pd.DataFrame,
+    measurements: np.ndarray,
+    interval_bounds: np.ndarray | None,
+) -> tuple[ModelSpec, pd.DataFrame]:
+    """Return the Gaussian model and the data that seed a limited model.
+
+    An observation known only by an interval takes the mean of its finite ends.
 
     A limited measurement with the same value for all persons in a period is valid,
     but has no moments that could seed its parameters. The working model leaves it out
     in that period, so its parameters get the neutral start values.
     """
+    if interval_bounds is not None:
+        finite = np.isfinite(interval_bounds)
+        n_finite = finite.sum(axis=2)
+        totals = np.where(finite, interval_bounds, 0.0).sum(axis=2)
+        measurements = np.where(
+            n_finite > 0, totals / np.maximum(n_finite, 1), measurements
+        )
+        data = data.copy()
+        for name, model in model_spec.measurement_models.items():
+            if isinstance(model, TobitMeasurement) and model.interval_columns:
+                ends = data[list(model.interval_columns)]
+                centres = ends.where(np.isfinite(ends)).mean(axis=1)
+                data[name] = data[name].fillna(centres)
+
     periods = processed_model.labels.aug_periods_to_periods
     constant = {
         (periods[aug_period], var)
         for (aug_period, var), values in zip(
             processed_model.update_info.index, measurements, strict=True
         )
-        if len(np.unique(values[~np.isnan(values)])) == 1
+        if len(np.unique(values[~np.isnan(values)])) <= 1
     }
 
     def without_constant(per_period: tuple[Mapping[str, float], ...]) -> tuple:  # noqa: IMM001 - field of a record of the user
@@ -539,7 +568,7 @@ def _get_gaussian_working_model(
                 intercepts=without_constant(norms.intercepts),
             ),
         )
-    return model_spec._replace(factors=factors, measurement_models={})
+    return model_spec._replace(factors=factors, measurement_models={}), data
 
 
 def _fail_if_normalizations_are_fixed_elsewhere(
@@ -690,6 +719,7 @@ def _partial_some_log_likelihood(
     chs_options: CHSEstimationOptions,
     events: Array | None,
     limited_updates: LimitedUpdates | None,
+    interval_bounds: Array | None = None,
 ) -> Callable:
     update_info = model.update_info
     iteration_periods, iteration_to_update = _get_iterations(
@@ -770,6 +800,7 @@ def _partial_some_log_likelihood(
         observed_factor_vars=observed_factor_vars,
         events=events,
         limited_updates=limited_updates,
+        interval_bounds=interval_bounds,
     )
 
 

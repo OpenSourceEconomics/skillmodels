@@ -70,7 +70,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   observed factors that enter the transition.
 - CHS applies the transition out of periods in which no measurement is declared. It was
   skipped, so the likelihood of models with such periods before the last measurement
-  was wrong. Filtered states are labelled with their true period in these models.
+  was wrong. Filtered states are labelled with their true period in these models, and
+  include the predicted states of the periods without measurements.
 - CHS start values: equality groups are pooled within the bounds of all members, and the
   projection onto linear constraints does not depend on how these are scaled.
 - **Breaking:** `split_dataset` moved from `get_maximization_inputs` to
@@ -127,6 +128,10 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - `estimate_chs` maximizes with `optimagic.maximize` and then computes the inference
   with `estimagic.estimate_ml`. An estimate at the bound of a `LinearConstraint` no
   longer raises an error because of rounding.
+- `TobitMeasurement(interval_columns=(lo, hi))` observes a person either exactly or
+  only by an interval of the latent response read from two data columns, with shared
+  intercept, loadings and error SD (CHS; AF raises `NotImplementedError`). Start values
+  take the mean of the finite ends.
 - `get_maximization_inputs` returns `scores`, the derivatives of the per-observation
   log-likelihoods. `estimate_chs` uses them for the standard errors in place of
   numerical derivatives. Set `estimate_ml_options={"jacobian": None}` for the latter.
@@ -173,6 +178,10 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - Public functions convert a Python `int` passed to a `float` parameter to a `float`,
   also inside tuples and lists, and refuse booleans for numbers (`skillmodels._beartype_conf.entry_point`). The test suite checks internal code
   without the numeric tower, so internal code receives exactly the annotated type.
+- Errors of the CHS estimator about invalid values of limited measurements name the
+  measurement and the period.
+- CHS start values of models with limited measurements: a period without any observation
+  of a measurement is treated like a period in which it is constant.
 
 ## 0.1.1
 

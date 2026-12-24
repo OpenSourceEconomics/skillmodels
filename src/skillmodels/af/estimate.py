@@ -31,6 +31,7 @@ from skillmodels.af.validate import (
 from skillmodels.amn.estimate import estimate_amn
 from skillmodels.common.measurement_models import (
     OrderedProbitMeasurement,
+    TobitMeasurement,
     classify_observations,
     resolve_measurement_family,
 )
@@ -388,6 +389,17 @@ def _validate_af_inputs(
     if ordered:
         msg = (
             f"AF estimation of ordered-probit measurements {ordered} is not supported."
+        )
+        raise NotImplementedError(msg)
+    with_intervals = sorted(
+        name
+        for name, model in model_spec.measurement_models.items()
+        if isinstance(model, TobitMeasurement) and model.interval_columns is not None
+    )
+    if with_intervals:
+        msg = (
+            f"AF estimation of Tobit measurements with interval observations "
+            f"{with_intervals} is not supported."
         )
         raise NotImplementedError(msg)
     _fail_if_measurements_have_invalid_values(data, model_spec)

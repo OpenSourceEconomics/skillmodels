@@ -23,6 +23,7 @@ from skillmodels.chs.likelihood import (
     predict_if_observed_later,
 )
 from skillmodels.chs.options import CHSEstimationOptions
+from skillmodels.common.measurement_models import ObservationEvent
 from skillmodels.common.parse_params import parse_params
 from skillmodels.common.types import (
     Dimensions,
@@ -51,6 +52,7 @@ def log_likelihood(
     observed_factor_vars: Array | np.ndarray,
     events: Array | None = None,
     limited_updates: LimitedUpdates | None = None,
+    interval_bounds: Array | None = None,
 ) -> frozendict[str, Array | np.ndarray]:
     """Log likelihood of a skill formation model, returning debug data on top.
 
@@ -89,6 +91,9 @@ def log_likelihood(
             each measurement, or None if all measurements are Gaussian.
         limited_updates: Per-update families and thresholds, or None if all
             measurements are Gaussian.
+        interval_bounds: Array of shape (n_updates, n_obs, 2) with the ends of the
+            latent interval of each observation known only by an interval (NaN
+            elsewhere), or None if there are none.
 
     Returns:
         All data relevant for debugging, e.g. the log likelihood contribution of
@@ -117,8 +122,12 @@ def log_likelihood(
     measurements = jnp.where(
         is_update[:, None], measurements[iteration_to_update], jnp.nan
     )
+    if events is not None:
+        events = jnp.where(
+            is_update[:, None], events[iteration_to_update], ObservationEvent.MISSING
+        )
     observed_later, observed_from_period = get_observation_masks(
-        measurements, iteration_to_period
+        measurements, iteration_to_period, events=events
     )
     loop_args = frozendict(
         {
@@ -136,6 +145,7 @@ def log_likelihood(
                 meas_sds=parsed_params.meas_sds,
                 params=params,
                 iteration_to_update=iteration_to_update,
+                interval_bounds=interval_bounds,
             ),
         }
     )
@@ -153,6 +163,9 @@ def log_likelihood(
     )
 
     static_out = jax.lax.scan(_body, carry, loop_args)[1]
+    without_update = {
+        key: static_out[key][~is_update] for key in ("states", "log_mixture_weights")
+    }
     static_out = {key: val[is_update] for key, val in static_out.items()}
 
     # clip contributions before aggregation to preserve as much information as
@@ -192,6 +205,13 @@ def log_likelihood(
         observed_from_period[is_update][..., None, None], static_out["states"], jnp.nan
     )
     out["log_mixture_weights"] = static_out["log_mixture_weights"]
+    out["states_without_update"] = jnp.where(
+        observed_from_period[~is_update][..., None, None],
+        without_update["states"],
+        jnp.nan,
+    )
+    out["log_mixture_weights_without_update"] = without_update["log_mixture_weights"]
+    out["periods_without_update"] = np.asarray(iteration_to_period)[~is_update]
 
     return frozendict(out)
 

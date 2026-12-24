@@ -603,3 +603,24 @@ def test_estimate_chs_rejects_a_constant_limited_measurement(
     )
     with pytest.raises(StopIteration):
         estimate_chs(spec, data, options, constraints=[_tie(intercepts)])
+
+
+def test_estimate_chs_accepts_a_tobit_with_finite_intervals_next_to_its_bound(
+    monkeypatch,
+) -> None:
+    def fake_maximize(**_kwargs):
+        raise StopIteration
+
+    monkeypatch.setattr("skillmodels.chs.estimate.om.maximize", fake_maximize)
+    model = TobitMeasurement(lower=0.0, interval_columns=("lo", "hi"))
+    spec, data = _model_and_data_with_constant(model, 0.0)
+    options = CHSEstimationOptions(start_params_strategy="spearman")
+    ends = pd.DataFrame({"lo": np.nan, "hi": np.nan}, index=data.index)
+    with pytest.raises(ValueError, match="no observation above the lower bound"):
+        estimate_chs(spec, data.join(ends), options)
+
+    rows = data.index[data.index.get_level_values("period") == 1][:20]
+    data.loc[rows, "o1"] = np.nan
+    ends.loc[rows] = [0.5, 1.5]
+    with pytest.raises(StopIteration):
+        estimate_chs(spec, data.join(ends), options)

@@ -308,5 +308,12 @@ def test_transitions_out_of_periods_without_measurements(measured, transition) -
     assert_allclose(inputs["loglikeobs"](params), expected, rtol=1e-10)
     debug = inputs["debug_loglike"](params)
     assert_allclose(debug["contributions"], expected, rtol=1e-10)
-    assert set(debug["filtered_states"]["aug_period"]) == set(measured)
+    states = debug["filtered_states"].pivot_table(
+        index="id", columns="aug_period", values="s"
+    )
+    assert states.columns.tolist() == list(range(max(measured) + 1))
+    for t in states.columns:
+        if t not in measured:
+            # The prediction from the previous period has the same mean.
+            assert_allclose(states[t], states[t - 1] if t else 0.0, atol=1e-12)
     assert np.isfinite(inputs["loglike_and_gradient"](params)[1]).all()

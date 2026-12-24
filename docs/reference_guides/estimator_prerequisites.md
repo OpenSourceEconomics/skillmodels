@@ -51,6 +51,11 @@ three estimators.
   product of the gradients, which assumes a correct likelihood. For sandwich standard
   errors, estimate the Hessian (`estimate_ml_options={"hessian": None}`) and use
   `likelihood_result.se(method="robust")`.
+- **Tobit with intervals** (`TobitMeasurement(interval_columns=(lo, hi))`): an
+  observation without a value can have an interval of the latent response, read from two
+  data columns. CHS supports this in every period; AF and AMN estimation reject it. The
+  docstring of the class states the assumptions. `simulate_dataset` draws values and no
+  intervals, so add the two columns before you estimate with simulated data.
 - **Ordered probit** (`OrderedProbitMeasurement(n_categories=K)`, integer codes
   `0..K-1`) is supported by CHS in every period: the first and last categories are
   probit half-line events, an interior category conditions the state on the interval
