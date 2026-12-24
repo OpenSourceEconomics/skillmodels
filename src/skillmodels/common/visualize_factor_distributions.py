@@ -1,5 +1,6 @@
 """Functions to visualize distributions of latent factors."""
 
+import itertools
 import warnings
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
@@ -202,9 +203,10 @@ def univariate_densities(
         factors: Factors for which to plot the densities.
             If None, plot densities for all latent factors.
         observed_factors: If True, plot densities of observed factors too.
-        show_hist: Add histogram to the distplot.
+        show_hist: Add histogram to the distplot. The figure then contains the value
+            of each person.
         show_curve: Add density curve to the distplot.
-        show_rug: Add rug to the distplot.
+        show_rug: Add rug to the distplot, i.e. one marker per person.
         curve_type: Curve type, 'normal' or 'kde', to add to the distplot.
         colorscale: The color palette used when plotting multiple data. Must be
             a valid attribute of px.colors.qualitative.
@@ -224,20 +226,13 @@ def univariate_densities(
         plots_dict: Density plots keyed by factor name.
 
     """
-    states = filtered_states
-    processed_model = process_model(model_spec)
-    factors = _get_factors(
-        model=processed_model,
+    factors, df = _get_factors_and_sample(
+        data=data,
+        model_spec=model_spec,
+        period=period,
+        states=_freeze_states(filtered_states),
         factors=None if factors is None else tuple(factors),
         observed_factors=observed_factors,
-    )
-    observed_states = _get_data_observed_factors(data=data, factors=factors)
-    df = _process_data(
-        states=_freeze_states(states),
-        period=period,
-        factors=factors,
-        aug_periods_to_periods=processed_model.labels.aug_periods_to_periods,
-        observed_states=observed_states,
     )
     scenarios = df["scenario"].unique()
     plots_dict = {}
@@ -331,20 +326,13 @@ def bivariate_density_contours(
         plots_dict: Pairwise density contour plots keyed by factor combinations.
 
     """
-    states = filtered_states
-    processed_model = process_model(model_spec)
-    factors = _get_factors(
-        model=processed_model,
+    factors, df = _get_factors_and_sample(
+        data=data,
+        model_spec=model_spec,
+        period=period,
+        states=_freeze_states(filtered_states),
         factors=None if factors is None else tuple(factors),
         observed_factors=observed_factors,
-    )
-    observed_states = _get_data_observed_factors(data=data, factors=factors)
-    df = _process_data(
-        states=_freeze_states(states),
-        period=period,
-        factors=factors,
-        aug_periods_to_periods=processed_model.labels.aug_periods_to_periods,
-        observed_states=observed_states,
     )
     plots_dict = {}
     contour_kwargs = _process_contour_kwargs(
@@ -453,20 +441,13 @@ def bivariate_density_surfaces(
     """
     if not isinstance(filtered_states, pd.DataFrame):
         raise TypeError("3d plots are only supported if filtered_states is a DataFrame")
-    states = filtered_states
-    processed_model = process_model(model_spec)
-    factors = _get_factors(
-        model=processed_model,
+    factors, df = _get_factors_and_sample(
+        data=data,
+        model_spec=model_spec,
+        period=period,
+        states=_freeze_states(filtered_states),
         factors=None if factors is None else tuple(factors),
         observed_factors=observed_factors,
-    )
-    observed_states = _get_data_observed_factors(data=data, factors=factors)
-    df = _process_data(
-        states=_freeze_states(states),
-        period=period,
-        factors=factors,
-        aug_periods_to_periods=processed_model.labels.aug_periods_to_periods,
-        observed_states=observed_states,
     )
     plots_dict = {}
     layout_kwargs = _process_layout_kwargs_3d(
@@ -511,6 +492,127 @@ def bivariate_density_surfaces(
         fig.update_layout(**layout_kwargs)
         plots_dict[pair] = fig
     return frozendict(plots_dict)
+
+
+@entry_point(DIAGNOSTICS_CONF)
+def get_univariate_density_data(
+    data: pd.DataFrame,
+    model_spec: ModelSpec,
+    period: int,
+    *,
+    filtered_states: pd.DataFrame | Mapping[str, pd.DataFrame] | Sequence[pd.DataFrame],
+    factors: Names | None = None,
+    observed_factors: bool = False,
+    curve_type: str = "kde",
+) -> pd.DataFrame:
+    """Get the data behind the density curves of `univariate_densities`.
+
+    The arguments are those of `univariate_densities`.
+
+    Returns:
+        DataFrame with one row per point of a curve and the columns "factor",
+        "scenario" ("none" if `filtered_states` is a single DataFrame), "value" and
+        "density".
+
+    """
+    factors, df = _get_factors_and_sample(
+        data=data,
+        model_spec=model_spec,
+        period=period,
+        states=_freeze_states(filtered_states),
+        factors=None if factors is None else tuple(factors),
+        observed_factors=observed_factors,
+    )
+    curves = []
+    for factor in factors:
+        for scenario, sample in df.groupby("scenario", sort=False):
+            grid, density = _density_curve(
+                sample[factor].dropna().to_numpy(), curve_type=curve_type
+            )
+            curves.append(
+                pd.DataFrame(
+                    {
+                        "factor": factor,
+                        "scenario": scenario,
+                        "value": grid,
+                        "density": density,
+                    }
+                )
+            )
+    return pd.concat(curves, ignore_index=True)
+
+
+@entry_point(DIAGNOSTICS_CONF)
+def get_bivariate_density_data(
+    data: pd.DataFrame,
+    model_spec: ModelSpec,
+    period: int,
+    *,
+    filtered_states: pd.DataFrame | Mapping[str, pd.DataFrame] | Sequence[pd.DataFrame],
+    factors: Names | None = None,
+    observed_factors: bool = False,
+    n_points: int = 50,
+) -> pd.DataFrame:
+    """Get the data behind the density contours and surfaces.
+
+    The arguments are those of `bivariate_density_contours`. Each pair of factors is
+    contained once; the figures also show it with the axes exchanged.
+
+    Returns:
+        DataFrame with one row per grid point and the columns "factor_1", "factor_2",
+        "scenario" ("none" if `filtered_states` is a single DataFrame), "value_1",
+        "value_2" and "density".
+
+    """
+    factors, df = _get_factors_and_sample(
+        data=data,
+        model_spec=model_spec,
+        period=period,
+        states=_freeze_states(filtered_states),
+        factors=None if factors is None else tuple(factors),
+        observed_factors=observed_factors,
+    )
+    grids = []
+    for pair in itertools.combinations(factors, 2):
+        for scenario, sample in df.groupby("scenario", sort=False):
+            x, y, z = _calculate_kde_for_3d(sample, factors=pair, n_points=n_points)
+            grids.append(
+                pd.DataFrame(
+                    {
+                        "factor_1": pair[0],
+                        "factor_2": pair[1],
+                        "scenario": scenario,
+                        "value_1": x.ravel(),
+                        "value_2": y.ravel(),
+                        "density": z.ravel(),
+                    }
+                )
+            )
+    return pd.concat(grids, ignore_index=True)
+
+
+def _get_factors_and_sample(
+    data: pd.DataFrame,
+    model_spec: ModelSpec,
+    period: int,
+    states: pd.DataFrame | frozendict[str, pd.DataFrame] | tuple[pd.DataFrame, ...],
+    factors: tuple[str, ...] | None,
+    *,
+    observed_factors: bool,
+) -> tuple[tuple[str, ...], pd.DataFrame]:
+    """Get the factors to plot and their values in the period."""
+    model = process_model(model_spec)
+    factors = _get_factors(
+        model=model, factors=factors, observed_factors=observed_factors
+    )
+    sample = _process_data(
+        states=states,
+        period=period,
+        factors=factors,
+        aug_periods_to_periods=model.labels.aug_periods_to_periods,
+        observed_states=_get_data_observed_factors(data=data, factors=factors),
+    )
+    return factors, sample
 
 
 def _get_one_state_per_period(
@@ -633,9 +735,6 @@ def _create_distplot(
     Plotly 7 removed `plotly.figure_factory.create_distplot`; this covers the options
     `univariate_densities` offers.
     """
-    if curve_type not in ("kde", "normal"):
-        msg = f"curve_type must be 'kde' or 'normal', not {curve_type!r}"
-        raise ValueError(msg)
     fig = go.Figure()
     for i, (sample, label) in enumerate(zip(hist_data, group_labels, strict=True)):
         values = sample.to_numpy()
@@ -653,11 +752,7 @@ def _create_distplot(
                 **style,
             )
         if show_curve:
-            grid = np.linspace(values.min(), values.max(), 500)
-            if curve_type == "kde":
-                density = gaussian_kde(values)(grid)
-            else:
-                density = norm.pdf(grid, *norm.fit(values))
+            grid, density = _density_curve(values, curve_type=curve_type)
             if histnorm == "probability":
                 density = density * bin_size
             fig.add_scatter(
@@ -682,6 +777,39 @@ def _create_distplot(
     return fig
 
 
+def _density_curve(
+    values: NDArray[np.floating],
+    *,
+    curve_type: str,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Calculate a grid and the density of the values on it."""
+    kernel = gaussian_kde(values)
+    grid = np.linspace(*_grid_limits(values, bandwidth_factor=kernel.factor), 500)
+    if curve_type == "kde":
+        return grid, kernel(grid)
+    if curve_type == "normal":
+        return grid, norm.pdf(grid, *norm.fit(values))
+    msg = f"curve_type must be 'kde' or 'normal', not {curve_type!r}"
+    raise ValueError(msg)
+
+
+def _grid_limits(
+    values: NDArray[np.floating],
+    *,
+    bandwidth_factor: float,
+) -> tuple[float, float]:
+    """Pad the range by three bandwidths and round it outward.
+
+    The tails of the density decay on the grid, and the limits do not reveal the
+    smallest and largest value, which data providers may not allow to be published.
+    """
+    bandwidth = bandwidth_factor * values.std(ddof=1)
+    step = 10 ** np.floor(np.log10(bandwidth))
+    lower = np.floor((values.min() - 3 * bandwidth) / step) * step
+    upper = np.ceil((values.max() + 3 * bandwidth) / step) * step
+    return float(lower), float(upper)
+
+
 def _calculate_kde_for_3d(
     data: pd.DataFrame,
     factors: tuple[str, str],
@@ -689,15 +817,12 @@ def _calculate_kde_for_3d(
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """Create grid mesh and calculate Gaussian kernel over the grid."""
     data = data[list(factors)].dropna()
-    x = data[factors[0]]
-    y = data[factors[1]]
-    lbx = x.min()
-    lby = y.min()
-    ubx = x.max()
-    uby = y.max()
+    x, y = data.to_numpy().T
+    kernel = gaussian_kde(np.vstack([x, y]))
+    lbx, ubx = _grid_limits(x, bandwidth_factor=kernel.factor)
+    lby, uby = _grid_limits(y, bandwidth_factor=kernel.factor)
     xx, yy = np.mgrid[lbx : ubx : complex(n_points), lby : uby : complex(n_points)]
     positions = np.vstack([xx.ravel(), yy.ravel()])
-    kernel = gaussian_kde(np.vstack([x, y]))
     zz = np.reshape(kernel(positions).T, xx.shape)
     return xx, yy, zz
 

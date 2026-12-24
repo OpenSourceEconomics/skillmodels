@@ -30,6 +30,14 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   half. Investment is missing when the last period has no investment step.
 - The figures of `get_transition_plots` hold their points as arrays. Plotly returned
   them in an encoded form.
+- New functions return the data behind the figures as a DataFrame:
+  `get_transition_plot_data`, `get_univariate_density_data` and
+  `get_bivariate_density_data`.
+- The grids of the density plots extend three bandwidths beyond the data and end at
+  round numbers. They ended at the smallest and largest value of a person, which data
+  providers may not allow to be published, and cut off the tails.
+- `get_transition_plots` draws one line per quantile, told apart by dashes, if several
+  periods and quantiles are shown. One line connected the points of all quantiles.
 - `univariate_densities` draws its figures itself: Plotly 7 removed
   `create_distplot`, which left every figure empty with only a warning.
 - Update the tooling to the current boilerplate: new pre-commit hooks (codespell, dead
