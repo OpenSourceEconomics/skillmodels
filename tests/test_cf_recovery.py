@@ -195,6 +195,7 @@ def test_control_function_recovers_period_specific_kappa() -> None:
         observed_factors=pds["observed_factors"],
         policies=None,
         transition_info=pm.transition_info,
+        control_function=pm.endogenous_factors_info.control_function,
         rng=np.random.default_rng(SEED + 1),
     )
 
