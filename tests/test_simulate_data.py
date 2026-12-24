@@ -345,12 +345,15 @@ def test_effect_of_investment_policy_excludes_the_correction(
 
 
 @pytest.mark.parametrize("factor", ["skill", "inv"])
+@pytest.mark.parametrize("state_predictors", [(), ("college", "skill")])
 @pytest.mark.parametrize("anchor", [False, True])
 def test_effect_of_policy_does_not_depend_on_kappa_in_any_period(
-    factor, anchor
+    factor, anchor, state_predictors
 ) -> None:
     """Investment also reacts to its lag, which the first stage does not contain."""
-    model, params, data = _model_with_correction(kappa_degree=1, anchor=anchor)
+    model, params, data = _model_with_correction(
+        kappa_degree=1, anchor=anchor, state_predictors=state_predictors
+    )
     policy = {
         "period": 0,
         "factor": factor,
@@ -378,12 +381,19 @@ def test_policy_on_investment_in_the_last_period_is_refused() -> None:
 
 
 def _model_with_correction(
-    kappa_degree, *, anchor
+    kappa_degree, *, anchor, state_predictors=()
 ) -> tuple[ModelSpec, pd.DataFrame, pd.DataFrame]:
     model, _, data = _endogenous_model()
-    model = model.with_correction(
-        "inv", CorrectionSpec(instruments=("income",), kappa_degree=kappa_degree)
+    observed = tuple(f for f in state_predictors if f not in model.factors)
+    model = model.with_added_observed_factors(*observed).with_correction(
+        "inv",
+        CorrectionSpec(
+            state_predictors=state_predictors,
+            instruments=("income",),
+            kappa_degree=kappa_degree,
+        ),
     )
+    data["college"] = 0.3
     data["income"] = data["outcome"] = np.arange(len(data)) / 10
     options = CHSEstimationOptions(start_params_strategy="none")
     inputs = get_maximization_inputs(model, data, chs_options=options)

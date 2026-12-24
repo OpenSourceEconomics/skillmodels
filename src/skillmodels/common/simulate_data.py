@@ -574,12 +574,17 @@ def _keep_investment_residual(
     """
     investment = control_function.investment_factor
     key = f"__first_stage_{investment}__"
-    predictors = jnp.array(
-        [latent_factors.index(f) for f in control_function.state_predictors]
-    )
+    # Policies do not change the observed factors among the predictors.
+    slope_of = {
+        latent_factors.index(factor): position
+        for position, factor in enumerate(control_function.state_predictors)
+        if factor in latent_factors
+    }
+    predictors = jnp.array(list(slope_of), dtype=int)
+    positions = jnp.array(list(slope_of.values()), dtype=int)
 
     def out(coeffs: frozendict[str, Array], states: Array) -> Array:
-        slopes = coeffs[key][: len(predictors)]
+        slopes = coeffs[key][positions]
         unexplained = policy_effect[:, latent_factors.index(investment)] - (
             policy_effect[:, predictors] @ slopes
         )

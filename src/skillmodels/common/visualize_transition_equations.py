@@ -423,7 +423,7 @@ def _get_dictionary_with_plots(
         subfig.update_yaxes(title={"text": output_factor})
         subfig.update_traces(line={"width": 2})
         subfig.update_layout(**layout_kwargs)
-        plots_dict[(input_factor, output_factor)] = deepcopy(subfig)
+        plots_dict[(input_factor, output_factor)] = subfig
 
     return frozendict(plots_dict)
 
