@@ -51,6 +51,8 @@ def test_visualize_transition_equations_runs() -> None:
         filtered_states=states,
         data=data,
     )
+    # A copy of a Plotly figure holds its points in an encoded form.
+    assert all(isinstance(fig.data[0].x, np.ndarray) for fig in subplots.values())
     combine_transition_plots(subplots)
 
     subplots = get_transition_plots(
