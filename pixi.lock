@@ -13596,7 +13596,7 @@ packages:
   requires_dist:
   - beartype>=0.23
   - dags>=0.5.1
-  - jax>=0.9
+  - jax>=0.11.2
   - jupyter-book>=2.1.7
   - kaleido>=1.2
   - numpy>=2.4

@@ -6,7 +6,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 
 ## Unreleased
 
-- Require Python 3.15.
+- Require Python 3.15 and JAX 0.11.2. Older JAX versions do not accept a `frozendict` as
+  argument of compiled functions, so estimation raised a `TypeError`.
 - **Breaking:** public functions return `frozendict` and `tuple` where they returned
   `dict` and `list`, and model specifications store `frozendict` in place of
   `MappingProxyType`. A `frozendict` is not an instance of `dict`; copy it with
@@ -24,6 +25,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 - **Breaking:** CHS individual states for endogenous models now have one row per
   person and represented calendar period. Each factor uses its own measurement
   half. Investment is missing when the last period has no investment step.
+- The figures of `get_transition_plots` hold their points as arrays. Plotly returned
+  them in an encoded form.
 - `univariate_densities` draws its figures itself: Plotly 7 removed
   `create_distplot`, which left every figure empty with only a warning.
 - Update the tooling to the current boilerplate: new pre-commit hooks (codespell, dead
