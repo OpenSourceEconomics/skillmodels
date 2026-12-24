@@ -10,6 +10,8 @@ from numpy.testing import assert_array_almost_equal as aaae
 from skillmodels.chs.maximization_inputs import get_maximization_inputs
 from skillmodels.chs.options import CHSEstimationOptions
 from skillmodels.common.model_spec import (
+    AnchoringSpec,
+    CorrectionSpec,
     FactorSpec,
     ModelSpec,
     Normalizations,
@@ -311,6 +313,58 @@ def test_baseline_and_random_policy_have_the_same_other_shocks(seed) -> None:
     aaae(effect["skill"].to_numpy(), np.zeros(3))
 
 
+@pytest.mark.parametrize("kappa_degree", [1, 2])
+@pytest.mark.parametrize("anchor", [False, True])
+def test_effect_of_investment_policy_excludes_the_correction(
+    kappa_degree, anchor
+) -> None:
+    """A policy changes investment, but not its unexplained part."""
+    model, params, data = _model_with_correction(kappa_degree, anchor=anchor)
+    states = [
+        simulate_dataset(model, params, data=data, policies=policies, seed=0)[
+            "unanchored_states"
+        ]["states"].set_index(["id", "period"])
+        for policies in (
+            [],
+            [
+                {
+                    "period": 0,
+                    "factor": "inv",
+                    "effect_size": 1,
+                    "standard_deviation": 1,
+                }
+            ],
+        )
+    ]
+    effect = states[1] - states[0]
+    shock = effect["inv"].xs(0, level="period")
+    assert shock.std() > 0
+    # The production coefficient of investment is 0.5, and so is the loading of the
+    # anchoring outcome.
+    aaae(effect["skill"].xs(1, level="period"), shock if anchor else 0.5 * shock)
+
+
+@pytest.mark.parametrize("factor", ["skill", "inv"])
+@pytest.mark.parametrize("anchor", [False, True])
+def test_effect_of_policy_does_not_depend_on_kappa_in_any_period(
+    factor, anchor
+) -> None:
+    """Investment also reacts to its lag, which the first stage does not contain."""
+    model, params, data = _model_with_correction(kappa_degree=1, anchor=anchor)
+    policy = {
+        "period": 0,
+        "factor": factor,
+        "effect_size": 1,
+        "standard_deviation": 0,
+    }
+    effects = []
+    for kappa in (0.0, 0.5):
+        params.loc["kappa", "value"] = kappa
+        effects.append(simulate_policy_effect(model, params, data, [policy], seed=0))
+    aaae(effects[0].fillna(0), effects[1].fillna(0))
+    assert effects[0]["skill"].iloc[1] > 0
+
+
 def test_policy_on_investment_in_the_last_period_is_refused() -> None:
     model, params, data = _endogenous_model()
     policy = {
@@ -321,6 +375,33 @@ def test_policy_on_investment_in_the_last_period_is_refused() -> None:
     }
     with pytest.raises(SimulationCallError, match="no value of the factor"):
         simulate_dataset(model, params, data=data, policies=[policy])
+
+
+def _model_with_correction(
+    kappa_degree, *, anchor
+) -> tuple[ModelSpec, pd.DataFrame, pd.DataFrame]:
+    model, _, data = _endogenous_model()
+    model = model.with_correction(
+        "inv", CorrectionSpec(instruments=("income",), kappa_degree=kappa_degree)
+    )
+    data["income"] = data["outcome"] = np.arange(len(data)) / 10
+    options = CHSEstimationOptions(start_params_strategy="none")
+    inputs = get_maximization_inputs(model, data, chs_options=options)
+    params = inputs["params_template"][["value"]].fillna(0.5)
+    if anchor:
+        model = model.with_anchoring(
+            AnchoringSpec(outcomes={"skill": "outcome"}, free_loadings=True)
+        )
+        processed = process_model(model)
+        index = get_params_index(
+            update_info=processed.update_info,
+            labels=processed.labels,
+            dimensions=processed.dimensions,
+            transition_info=processed.transition_info,
+            endogenous_factors_info=processed.endogenous_factors_info,
+        )
+        params = params.reindex(index).fillna(0.5)
+    return model, params, data
 
 
 def _endogenous_model() -> tuple[ModelSpec, pd.DataFrame, pd.DataFrame]:
