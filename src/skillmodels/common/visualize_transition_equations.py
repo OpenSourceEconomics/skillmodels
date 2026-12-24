@@ -15,7 +15,6 @@ from plotly.subplots import make_subplots
 
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
 from skillmodels._typing import (
-    KeywordArguments,
     LooseKeywordArguments,
     Names,
     as_names,
@@ -223,7 +222,96 @@ def get_transition_plots(
             for each combination of input and output factors.
 
     """
-    states = filtered_states
+    # `include_correction_factors` is a deprecated no-op: correction factors are
+    # no longer separate measured latent twins (the control function is a
+    # deterministic DAG node), so there is nothing to filter out.
+    _ = include_correction_factors
+    plot_data = get_transition_plot_data(
+        model_spec=model_spec,
+        params=params,
+        filtered_states=filtered_states,
+        data=data,
+        period=period,
+        periods=periods,
+        state_ranges=state_ranges,
+        quantiles_of_other_factors=quantiles_of_other_factors,
+        aggregation_method=aggregation_method,
+        n_points=n_points,
+        n_draws=n_draws,
+        state_range_quantile_cutoff=state_range_quantile_cutoff,
+    )
+    layout_kwargs = get_layout_kwargs(
+        layout_kwargs=frozendict(layout_kwargs or {}),
+        legend_kwargs=None,
+        title_kwargs=None,
+        showlegend=True,
+    )
+    if isinstance(colorscale, str):
+        colors = getattr(px.colors.sequential, colorscale)
+    else:
+        colors = colorscale
+
+    # Tell apart whatever varies: by color, and by dash if both vary.
+    varying = [
+        col
+        for col in ("period", "quantile")
+        if len(plot_data[col].dropna().unique()) > 1
+    ]
+    color, line_dash = (*varying, None, None)[:2]
+
+    plots_dict = {}
+    for (input_factor, output_factor), pair_data in plot_data.groupby(
+        ["input_factor", "output_factor"], sort=False
+    ):
+        subfig = px.line(
+            pair_data,
+            x="input",
+            y="output",
+            color=color,
+            line_dash=line_dash,
+            color_discrete_sequence=colors,
+        )
+        subfig.update_xaxes(title={"text": input_factor})
+        subfig.update_yaxes(title={"text": output_factor})
+        subfig.update_traces(line={"width": 2})
+        subfig.update_layout(**layout_kwargs)
+        plots_dict[(str(input_factor), str(output_factor))] = subfig
+
+    return frozendict(plots_dict)
+
+
+@entry_point(DIAGNOSTICS_CONF)
+def get_transition_plot_data(
+    model_spec: ModelSpec,
+    params: pd.DataFrame,
+    *,
+    filtered_states: pd.DataFrame,
+    data: pd.DataFrame | None = None,
+    period: int | None = None,
+    periods: Sequence[int] | np.ndarray | None = None,
+    state_ranges: Mapping[str, pd.DataFrame] | None = None,
+    quantiles_of_other_factors: tuple[float, ...] | Sequence[float] | float | None = (
+        0.25,
+        0.5,
+        0.75,
+    ),
+    aggregation_method: Literal["quantiles", "median", "average"] = "quantiles",
+    n_points: int = 50,
+    n_draws: int = 50,
+    state_range_quantile_cutoff: float | None = None,
+) -> pd.DataFrame:
+    """Get the data behind `get_transition_plots`.
+
+    The arguments are those of `get_transition_plots`. Without `state_ranges` and
+    `state_range_quantile_cutoff`, the smallest and largest inputs are the smallest and
+    largest value of a person; set one of them if such values must not be published.
+
+    Returns:
+        DataFrame with one row per plotted point and the columns "input_factor",
+        "output_factor", "period", "quantile" (of the other factors; missing if they
+        are averaged out), "input" and "output".
+
+    """
     # Handle period/periods arguments
     if periods is not None:
         # Coerce to plain Python ints so downstream `list[int]`-typed helpers
@@ -247,14 +335,14 @@ def get_transition_plots(
             else quantiles_of_other_factors,
         )
 
-    processed_model = process_model(model_spec)
+    model = process_model(model_spec)
 
     # Set default periods if not provided
     if periods_list is None:
         periods_list = [0]
 
     # Validate periods
-    max_period = processed_model.labels.periods[-1]
+    max_period = model.labels.periods[-1]
     for p in periods_list:
         if p >= max_period:
             raise ValueError(
@@ -262,170 +350,63 @@ def get_transition_plots(
                 "(the last period has no transition).",
             )
 
-    # `include_correction_factors` is a deprecated no-op: correction factors are
-    # no longer separate measured latent twins (the control function is a
-    # deterministic DAG node), so there is nothing to filter out.
-    _ = include_correction_factors
-    latent_factors = processed_model.labels.latent_factors
-    all_factors = processed_model.labels.all_factors
+    latent_factors = model.labels.latent_factors
+    all_factors = model.labels.all_factors
 
     states = _normalize_states_columns(
-        states,
-        aug_periods_to_periods=processed_model.labels.aug_periods_to_periods,
+        filtered_states,
+        aug_periods_to_periods=model.labels.aug_periods_to_periods,
     )
-
-    return _get_dictionary_with_plots(
-        model=processed_model,
-        data=data,
-        params=params,
-        states=states,
-        state_ranges=frozendict(state_ranges or {}),
-        latent_factors=latent_factors,
-        all_factors=all_factors,
-        quantiles_of_other_factors=quantiles,
-        periods=tuple(periods_list),
-        n_points=n_points,
-        n_draws=n_draws,
-        colorscale=colorscale,
-        state_range_quantile_cutoff=state_range_quantile_cutoff,
-        layout_kwargs=frozendict(layout_kwargs or {}),
-    )
-
-
-def _get_dictionary_with_plots(
-    model: ProcessedModel,
-    data: pd.DataFrame | None,
-    params: pd.DataFrame,
-    states: pd.DataFrame,
-    state_ranges: frozendict[str, pd.DataFrame] | None,
-    latent_factors: tuple[str, ...],
-    all_factors: tuple[str, ...],
-    quantiles_of_other_factors: tuple[float, ...] | None,
-    periods: tuple[int, ...],
-    n_points: int,
-    n_draws: int,
-    colorscale: str | Sequence[str],  # noqa: IMM001 - passed on to plotly
-    state_range_quantile_cutoff: float | None,
-    layout_kwargs: KeywordArguments | None,
-    *,
-    showlegend: bool = True,
-) -> frozendict[tuple[str, str], go.Figure]:
-    """Get plots of transition functions for each input and output combination.
-
-    Return a dictionary with individual plots of transition functions for each input
-    and output factors.
-
-    Args:
-        model: The model specification. See: :ref:`model_specs`
-        data: Panel dataset in long format for getting observed factors.
-        params: DataFrame with model parameters.
-        states: Tidy DataFrame with filtered or simulated states.
-            They are used to estimate the state ranges in each period (if state_ranges
-            are not given explicitly) and to estimate the distribution of the factors
-            that are not visualized.
-        state_ranges: The keys are the names of the latent factors.
-            The values are DataFrames with the columns "period", "minimum", "maximum".
-            The state_ranges are used to define the axis limits of the plots.
-        latent_factors: Latent factors of the model that are outputs of
-            transition factors.
-        all_factors: All factors of the model that are the inputs of transition
-            functions.
-        quantiles_of_other_factors: Quantiles at which the factors
-            that are not varied in a given plot are fixed. If None, those factors are
-            not fixed but integrated out.
-        periods: List of periods to plot. Each period gets a different line/color.
-        n_points: Number of grid points per input. Default 50.
-        n_draws: Number of randomly drawn values of the factors that are averaged
-            out. Only relevant if quantiles_of_other_factors is *None*. Default 50.
-        colorscale: The color scale to use for line legends. Can be a string
-            (plotly.express.colors.sequential attribute) or a list of colors.
-        state_range_quantile_cutoff: If provided, compute state ranges by cutting
-            this quantile from both tails.
-        layout_kwargs: Dictionary of key word arguments used to
-            update layout of plotly image object. If None, the default kwargs defined
-            in the function will be used.
-        showlegend: Display legend if True. Default True.
-
-    Returns:
-        plots_dict: Dictionary with individual plots of transition functions
-            for each input and output factors.
-
-    """
-    observed_factors = model.labels.observed_factors
 
     # Collect states data for all periods
     all_states_data = []
-    for period in periods:
+    for p in periods_list:
         period_states = _get_states_data(
             model=model,
-            period=period,
+            period=p,
             data=data,
             states=states,
-            observed_factors=observed_factors,
+            observed_factors=model.labels.observed_factors,
         )
         # Select the period before concatenating. The state table contains all
         # periods, but the observed columns refer only to this one.
         belongs = period_states["aug_period"].map(model.labels.aug_periods_to_periods)
-        complete = period_states.loc[belongs == period].dropna(subset=list(all_factors))
+        complete = period_states.loc[belongs == p].dropna(subset=list(all_factors))
         if complete.empty:
-            msg = f"No complete person-periods for transition period {period}."
+            msg = f"No complete person-periods for transition period {p}."
             raise ValueError(msg)
         all_states_data.append(complete)
     states_data = pd.concat(all_states_data, ignore_index=True)
 
     params = _set_index_params(model=model, params=params)
     parsed_params = _get_parsed_params(model=model, params=params)
-    state_ranges = _get_state_ranges(
-        state_ranges=state_ranges,
+    ranges = _get_state_ranges(
+        state_ranges=frozendict(state_ranges or {}),
         states_data=states_data,
         all_factors=all_factors,
         quantile_cutoff=state_range_quantile_cutoff,
     )
-    layout_kwargs = get_layout_kwargs(
-        layout_kwargs=layout_kwargs,
-        legend_kwargs=None,
-        title_kwargs=None,
-        showlegend=showlegend,
-    )
-
-    # Get color sequence
-    if isinstance(colorscale, str):
-        colors = getattr(px.colors.sequential, colorscale)
-    else:
-        colors = colorscale
-
-    plots_dict = {}
-    for output_factor, input_factor in itertools.product(latent_factors, all_factors):
-        combined_data = _prepare_plot_data_for_factor_pair(
-            model=model,
-            states_data=states_data,
-            state_ranges=state_ranges,
-            parsed_params=parsed_params,
-            periods=periods,
-            input_factor=input_factor,
-            output_factor=output_factor,
-            all_factors=all_factors,
-            quantiles_of_other_factors=quantiles_of_other_factors,
-            n_points=n_points,
-            n_draws=n_draws,
-        )
-
-        color = _determine_color_column(len(periods), quantiles_of_other_factors)
-
-        subfig = px.line(
-            combined_data,
-            y=f"output_{output_factor}",
-            x=f"input_{input_factor}",
-            color=color,
-            color_discrete_sequence=colors,
-        )
-        subfig.update_xaxes(title={"text": input_factor})
-        subfig.update_yaxes(title={"text": output_factor})
-        subfig.update_traces(line={"width": 2})
-        subfig.update_layout(**layout_kwargs)
-        plots_dict[(input_factor, output_factor)] = subfig
-
-    return frozendict(plots_dict)
+    return pd.concat(
+        [
+            _prepare_plot_data_for_factor_pair(
+                model=model,
+                states_data=states_data,
+                state_ranges=ranges,
+                parsed_params=parsed_params,
+                periods=tuple(periods_list),
+                input_factor=input_factor,
+                output_factor=output_factor,
+                all_factors=all_factors,
+                quantiles_of_other_factors=quantiles,
+                n_points=n_points,
+                n_draws=n_draws,
+            )
+            for output_factor, input_factor in itertools.product(
+                latent_factors, all_factors
+            )
+        ],
+        ignore_index=True,
+    )[["input_factor", "output_factor", "period", "quantile", "input", "output"]]
 
 
 def _prepare_plot_data_for_factor_pair(
@@ -471,7 +452,6 @@ def _prepare_plot_data_for_factor_pair(
             state_ranges=state_ranges,
             aug_period=aug_period,
             input_factor=input_factor,
-            output_factor=output_factor,
             all_factors=all_factors,
             quantiles_of_other_factors=quantiles_of_other_factors,
             n_points=n_points,
@@ -479,7 +459,9 @@ def _prepare_plot_data_for_factor_pair(
             transition_function=transition_function,
             transition_params=frozendict(transition_params),
         )
-        plot_data["period"] = period
+        plot_data = plot_data.assign(
+            input_factor=input_factor, output_factor=output_factor, period=period
+        )
         period_data_frames.append(plot_data)
 
     return pd.concat(period_data_frames, ignore_index=True)
@@ -507,7 +489,6 @@ def _prepare_single_period_plot_data(
     state_ranges: frozendict[str, pd.DataFrame],
     aug_period: int,
     input_factor: str,
-    output_factor: str,
     all_factors: tuple[str, ...],
     quantiles_of_other_factors: tuple[float, ...] | None,
     n_points: int,
@@ -522,7 +503,6 @@ def _prepare_single_period_plot_data(
             state_ranges=state_ranges,
             aug_period=aug_period,
             input_factor=input_factor,
-            output_factor=output_factor,
             n_points=n_points,
             quantiles_of_other_factors=quantiles_of_other_factors,
             transition_function=transition_function,
@@ -534,28 +514,12 @@ def _prepare_single_period_plot_data(
         state_ranges=state_ranges,
         aug_period=aug_period,
         input_factor=input_factor,
-        output_factor=output_factor,
         n_points=n_points,
         n_draws=n_draws,
         transition_function=transition_function,
         transition_params=transition_params,
         all_factors=all_factors,
     )
-
-
-def _determine_color_column(
-    n_periods: int,
-    quantiles_of_other_factors: tuple[float, ...] | None,
-) -> str | None:
-    """Determine which column to use for color encoding."""
-    if n_periods > 1:
-        return "period"
-    if (
-        isinstance(quantiles_of_other_factors, tuple)
-        and len(quantiles_of_other_factors) > 1
-    ):
-        return "quantile"
-    return None
 
 
 def _get_state_ranges(
@@ -714,7 +678,6 @@ def _prepare_data_for_one_plot_fixed_quantile_2d(
     state_ranges: frozendict[str, pd.DataFrame],
     aug_period: int,
     input_factor: str,
-    output_factor: str,
     n_points: int,
     quantiles_of_other_factors: tuple[float, ...],
     transition_function: Callable[..., Array],
@@ -735,12 +698,12 @@ def _prepare_data_for_one_plot_fixed_quantile_2d(
         # convert from jax to numpy array
         output_arr = np.array(transition_function(transition_params, input_arr))
         quantile_data = pd.DataFrame()
-        quantile_data[f"input_{input_factor}"] = input_data[input_factor]
-        quantile_data[f"output_{output_factor}"] = np.array(output_arr)
+        quantile_data["input"] = input_data[input_factor]
+        quantile_data["output"] = np.array(output_arr)
         quantile_data["quantile"] = quantile
         to_concat.append(quantile_data)
 
-    return pd.concat(to_concat).reset_index()
+    return pd.concat(to_concat, ignore_index=True)
 
 
 def _process_quantiles_of_other_factors(
@@ -757,7 +720,6 @@ def _prepare_data_for_one_plot_average_2d(
     state_ranges: frozendict[str, pd.DataFrame],
     aug_period: int,
     input_factor: str,
-    output_factor: str,
     n_points: int,
     n_draws: int,
     transition_function: Callable[..., Array],
@@ -800,8 +762,9 @@ def _prepare_data_for_one_plot_average_2d(
 
     return pd.DataFrame(
         {
-            f"input_{input_factor}": input_grid,
-            f"output_{output_factor}": output_mean,
+            "input": input_grid,
+            "output": output_mean,
+            "quantile": np.nan,
         }
     )
 
