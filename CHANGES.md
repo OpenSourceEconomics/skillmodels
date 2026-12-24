@@ -8,6 +8,9 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 
 - Require Python 3.15 and JAX 0.11.2. Older JAX versions do not accept a `frozendict` as
   argument of compiled functions, so estimation raised a `TypeError`.
+- Exclude JAX 0.12.2. On CPUs, its compiler returned wrong `scores` for some persons, and
+  hence wrong standard errors, without a message. Estimates were not affected in our
+  checks. The versions 0.11.2 to 0.12.1 are correct.
 - **Breaking:** public functions return `frozendict` and `tuple` where they returned
   `dict` and `list`, and model specifications store `frozendict` in place of
   `MappingProxyType`. A `frozendict` is not an instance of `dict`; copy it with
