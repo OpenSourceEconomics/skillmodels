@@ -43,15 +43,13 @@ three estimators.
   copy of the model.
 - **Size of the approximation.** The maximizer of the CHS likelihood is not a consistent
   estimator if limited measurements carry most of the information on a factor, and it
-  depends on the order in which the factors list the limited measurements. In
-  simulations of one factor with six probit measurements and no other information, we
-  compared it with the exact maximum likelihood estimates (quadrature). The loadings
-  differed by up to 7% if the measurements were listed with increasing loadings. With
-  decreasing loadings, the loading of the first measurement was 16% too large and the
-  others were up to 10% too small. The differences are small if Gaussian measurements
-  carry much of the information. The default standard errors use the outer product of
-  the gradients, which assumes a correct likelihood. For sandwich standard errors,
-  estimate the Hessian (`estimate_ml_options={"hessian": None}`) and use
+  depends on the order in which the factors list the limited measurements.
+  [This example](../explanations/accuracy_with_probits.ipynb) computes the error for one
+  factor and two periods. With six probits only, the loadings are up to 7% too small.
+  With four probits and a Gaussian measurement, the error is at most 3.2% or 0.2%,
+  depending on the error SD of the latter. The default standard errors use the outer
+  product of the gradients, which assumes a correct likelihood. For sandwich standard
+  errors, estimate the Hessian (`estimate_ml_options={"hessian": None}`) and use
   `likelihood_result.se(method="robust")`.
 - **Ordered probit** (`OrderedProbitMeasurement(n_categories=K)`, integer codes
   `0..K-1`) is supported by CHS in every period: the first and last categories are
