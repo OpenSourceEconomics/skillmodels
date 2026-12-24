@@ -2,15 +2,18 @@
 
 import functools
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+import optimagic as om
 import pandas as pd
 from jax import Array
 from numpy.typing import NDArray
+from scipy.special import ndtri
 
 import skillmodels.chs.likelihood as lf
 import skillmodels.chs.likelihood_debug as lfd
@@ -22,6 +25,7 @@ from skillmodels.amn.start_values import (
     get_spearman_start_params,
 )
 from skillmodels.amn.types import AMNEstimationOptions, AMNEstimationResult
+from skillmodels.chs.halfline import LimitedUpdates, get_limited_updates
 from skillmodels.chs.kalman_filters import (
     calculate_sigma_scaling_factor_and_weights,
     is_all_linear,
@@ -36,10 +40,18 @@ from skillmodels.common.constraints import (
     align_index_names,
     enforce_fixed_constraints,
     get_constraints,
+    get_cutpoint_constraints,
+    get_probit_scale_constraints,
+    order_start_cutpoints,
     project_to_probability_constraints,
 )
-from skillmodels.common.measurement_models import GaussianMeasurement
-from skillmodels.common.model_spec import ModelSpec
+from skillmodels.common.measurement_models import (
+    GaussianMeasurement,
+    MeasurementModel,
+    OrderedProbitMeasurement,
+    ProbitMeasurement,
+)
+from skillmodels.common.model_spec import ModelSpec, Normalizations
 from skillmodels.common.params_index import get_params_index
 from skillmodels.common.parse_params import create_parsing_info
 from skillmodels.common.process_data import process_data
@@ -48,11 +60,13 @@ from skillmodels.common.types import ParsingInfo, ProcessedModel
 
 jax.config.update("jax_enable_x64", True)  # noqa: FBT003
 
+# The per-observation data, with the observations on axis 1.
 _SLICED_DATA = (
     "measurements",
     "controls",
     "observed_factors",
     "observed_factor_vars",
+    "events",
 )
 
 
@@ -108,7 +122,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
             are set including the bounds.
 
     """
-    _fail_if_non_gaussian_measurements(model_spec)
+    _fail_if_unsupported_measurements(model_spec)
     processed_model = process_model(model_spec)
     p_index = get_params_index(
         update_info=processed_model.update_info,
@@ -116,6 +130,7 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         dimensions=processed_model.dimensions,
         transition_info=processed_model.transition_info,
         endogenous_factors_info=processed_model.endogenous_factors_info,
+        measurement_models=frozendict(model_spec.measurement_models),
     )
 
     parsing_info = create_parsing_info(
@@ -132,7 +147,14 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         update_info=processed_model.update_info,
         anchoring_info=processed_model.anchoring,
         purpose="estimation",
+        measurement_models=frozendict(model_spec.measurement_models),
     )
+    limited_updates = get_limited_updates(
+        update_info=processed_model.update_info,
+        measurement_models=frozendict(model_spec.measurement_models),
+        params_index=p_index,
+    )
+    events = processed_data.get("events")
 
     # A physical observed input is repeated in both endogenous half-steps.
     # Marginalizing it separately in each half drops its posterior/cross-covariance.
@@ -180,20 +202,22 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
             sigma_weights=sigma_weights,
             sigma_scaling_factor=sigma_scaling_factor,
             chs_options=chs_options,
+            events=events,
+            limited_updates=limited_updates,
         )
 
     _jitted_loglike = jax.jit(partialed_loglikes["ll"])
     _jitted_loglikeobs = jax.jit(partialed_loglikes["llo"])
     _gradient = jax.jit(jax.grad(partialed_loglikes["ll"]))
 
-    def _person_loglike(params_vec: Array, *person_data: Array) -> Array:
+    def _person_loglike(params_vec: Array, *person_data: Array | None) -> Array:
         # Observations are independent, so the gradient of one observation's
         # log-likelihood, vmapped over observations, gives all scores in about the
         # time of one gradient.
         return partialed_loglikes["llo"](
             params_vec,
             **{
-                key: value[:, None]
+                key: None if value is None else value[:, None]
                 for key, value in zip(_SLICED_DATA, person_data, strict=True)
             },
         )[0]
@@ -202,20 +226,24 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         jax.vmap(jax.grad(_person_loglike), in_axes=(None, *[1] * len(_SLICED_DATA)))
     )
 
-    def _data_slices() -> Iterator[frozendict[str, Array]]:
+    def _data_slices() -> Iterator[frozendict[str, Array | None]]:
         """Yield the per-observation data in `chs_options.split_dataset` slices."""
         data = {
             "measurements": processed_data["measurements"],
             "controls": processed_data["controls"],
             "observed_factors": processed_data["observed_factors"],
             "observed_factor_vars": processed_data["observed_factor_vars"],
+            "events": events,
         }
         n_obs = data["measurements"].shape[1]
         step = int(n_obs / chs_options.split_dataset)
         for i in range(chs_options.split_dataset):
             stop = n_obs if i == chs_options.split_dataset - 1 else (i + 1) * step
             yield frozendict(
-                {key: value[:, i * step : stop] for key, value in data.items()}
+                {
+                    key: None if value is None else value[:, i * step : stop]
+                    for key, value in data.items()
+                }
             )
 
     def loglike(params: pd.DataFrame) -> float:
@@ -288,9 +316,30 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
         bounds_distance=chs_options.bounds_distance,
     )
 
+    probit_scale_constraints = get_probit_scale_constraints(
+        update_info=processed_model.update_info,
+        measurement_models=frozendict(model_spec.measurement_models),
+    )
+    cutpoint_constraints = get_cutpoint_constraints(
+        update_info=processed_model.update_info,
+        measurement_models=frozendict(model_spec.measurement_models),
+        # Categories without probability have no finite gradient, so the distance
+        # stays positive even with `robust_bounds=False`.
+        min_distance=max(chs_options.bounds_distance, 1e-6),
+    )
+    constraints = (
+        *constraints,
+        *probit_scale_constraints,
+        *cutpoint_constraints,
+    )
+
     if fixed_params is not None:
         fixed_constraints = _build_fixed_constraints_from_params(
             fixed_params, params_index=p_index
+        )
+        _fail_if_normalizations_are_fixed_elsewhere(
+            fixed_constraints,
+            normalizations=(*probit_scale_constraints, *cutpoint_constraints),
         )
         constraints = (*constraints, *fixed_constraints)
 
@@ -305,22 +354,54 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
     )
     if not params_template.index.equals(p_index):
         raise ValueError("params_template index is not equal to p_index")
+    # The generic SD lower bound does not apply to the fixed probit scale.
+    probit_locs = [c.loc for c in probit_scale_constraints]
+    params_template.loc[
+        params_template.index.isin(probit_locs), "lower_bound"
+    ] = -np.inf
 
+    # The seeding heuristics are Gaussian; they see a working model in which the
+    # limited measurements are Gaussian. Their values are start values only.
+    seed_spec = (
+        model_spec
+        if limited_updates is None
+        else _get_gaussian_working_model(
+            model_spec=model_spec,
+            processed_model=processed_model,
+            measurements=np.asarray(processed_data["measurements"], dtype=float),
+        )
+    )
     strategy = chs_options.start_params_strategy
     if strategy == "spearman":
         params_template = get_spearman_start_params(
-            model_spec=model_spec,
+            model_spec=seed_spec,
             data=data,
             params_template=params_template,
         )
     elif strategy == "amn":
-        amn_result = _estimate_amn_for_chs_seeding(model_spec=model_spec, data=data)
+        amn_result = _estimate_amn_for_chs_seeding(model_spec=seed_spec, data=data)
         params_template = get_amn_start_params(
-            model_spec=model_spec,
+            model_spec=seed_spec,
             data=data,
             params_template=params_template,
             amn_params=amn_result.params,
         )
+    if strategy in ("spearman", "amn"):
+        params_template = _seed_probit_start_values(
+            params_template=params_template,
+            measurements=np.asarray(processed_data["measurements"], dtype=float),
+            update_info=processed_model.update_info,
+            measurement_models=frozendict(model_spec.measurement_models),
+            constraints=constraints,
+            min_distance=chs_options.bounds_distance,
+        )
+    scale_constraints: list[om.constraints.Constraint] = [
+        *probit_scale_constraints,
+        *cutpoint_constraints,
+    ]
+    params_template = enforce_fixed_constraints(
+        params_template=params_template, constraints=tuple(scale_constraints)
+    )
 
     params_template = project_to_probability_constraints(
         params_template=params_template, constraints=constraints
@@ -342,25 +423,147 @@ def get_maximization_inputs(  # noqa: C901, PLR0915
     )
 
 
-def _fail_if_non_gaussian_measurements(model_spec: ModelSpec) -> None:
-    """Reject probit/Tobit measures: the CHS update is a Gaussian Kalman update.
+def _seed_probit_start_values(
+    params_template: pd.DataFrame,
+    measurements: np.ndarray,
+    update_info: pd.DataFrame,
+    measurement_models: frozendict[str, MeasurementModel],
+    constraints: tuple[om.constraints.Constraint, ...],
+    min_distance: float,
+) -> pd.DataFrame:
+    """Seed cutpoints and intercepts of (ordered) probit updates from category shares.
 
-    Such a measure would otherwise be silently estimated as a continuous Gaussian one.
+    With a unit-variance latent index around the intercept `mu` and `c_1 = 0`,
+    `P(y <= k - 1) = Phi(c_k - mu)` gives `mu = -Phi^{-1}(F_0)` and
+    `c_k = Phi^{-1}(F_{k-1}) - Phi^{-1}(F_0)`, where `F_j` is the observed share of
+    codes `<= j`. Shares are clipped away from 0 and 1 and the cutpoints are kept
+    strictly increasing, so empty categories still give a feasible start. Fixed
+    parameters, such as a normalized intercept, keep their fixed values, and the free
+    cutpoints move if they are not in order with the fixed ones.
     """
-    non_gaussian = sorted(
-        name
-        for name, model in model_spec.measurement_models.items()
-        if not isinstance(model, GaussianMeasurement)
+    out = params_template.copy()
+    has_probit = False
+    for row, (aug_period, var) in enumerate(update_info.index):
+        model = measurement_models.get(var)
+        if isinstance(model, OrderedProbitMeasurement):
+            n_cat = model.n_categories
+        elif isinstance(model, ProbitMeasurement):
+            n_cat = 2
+        else:
+            continue
+        has_probit = True
+        values = measurements[row][~np.isnan(measurements[row])]
+        if len(values) == 0:
+            # Without data, start from equal shares.
+            values = np.arange(n_cat)
+        half_obs = 0.5 / len(values)
+        shares = np.array([np.mean(values <= j) for j in range(n_cat - 1)])
+        quantiles = ndtri(np.clip(shares, half_obs, 1 - half_obs))
+        cutpoints = quantiles - quantiles[0]
+        min_gap = max(0.05, 2 * min_distance)
+        for k in range(1, n_cat - 1):
+            cutpoints[k] = max(cutpoints[k], cutpoints[k - 1] + min_gap)
+        if isinstance(model, OrderedProbitMeasurement):
+            locs = [
+                ("cutpoints", aug_period, var, f"cutpoint_{k}") for k in range(1, n_cat)
+            ]
+            out["value"] = out["value"].fillna(pd.Series(cutpoints, index=locs))
+        out.loc[("controls", aug_period, var, "constant"), "value"] = -quantiles[0]
+    if not has_probit:
+        return params_template
+    out = enforce_fixed_constraints(params_template=out, constraints=constraints)
+    return order_start_cutpoints(out, constraints)
+
+
+def _fail_if_unsupported_measurements(model_spec: ModelSpec) -> None:
+    """Reject a probit or Tobit outcome used for anchoring.
+
+    Anchoring maps a factor to the scale of the outcome, which a binary or censored
+    outcome does not have.
+    """
+    if model_spec.anchoring is None:
+        return
+    limited_anchors = sorted(
+        {
+            outcome
+            for outcome in model_spec.anchoring.outcomes.values()
+            if not isinstance(
+                model_spec.measurement_model(outcome), GaussianMeasurement
+            )
+        }
     )
-    if non_gaussian:
+    if limited_anchors:
         msg = (
-            f"CHS supports only Gaussian measurements, but {non_gaussian} are "
-            "non-Gaussian (probit/Tobit). The CHS likelihood runs a Gaussian Kalman "
-            "update for every measurement. Declare them Gaussian (a linear "
-            "probability / linear working model) or use estimate_af, which honours "
-            "probit/Tobit families in the initial period."
+            f"CHS anchoring requires Gaussian outcomes, but {limited_anchors} are "
+            "probit, Tobit, or ordered-probit measurements."
         )
         raise NotImplementedError(msg)
+
+
+def _get_gaussian_working_model(
+    model_spec: ModelSpec, processed_model: ProcessedModel, measurements: np.ndarray
+) -> ModelSpec:
+    """Return the model with Gaussian measurements that seeds a limited model.
+
+    A limited measurement with the same value for all persons in a period is valid,
+    but has no moments that could seed its parameters. The working model leaves it out
+    in that period, so its parameters get the neutral start values.
+    """
+    periods = processed_model.labels.aug_periods_to_periods
+    constant = {
+        (periods[aug_period], var)
+        for (aug_period, var), values in zip(
+            processed_model.update_info.index, measurements, strict=True
+        )
+        if len(np.unique(values[~np.isnan(values)])) == 1
+    }
+
+    def without_constant(per_period: tuple[Mapping[str, float], ...]) -> tuple:  # noqa: IMM001 - field of a record of the user
+        return tuple(
+            {var: x for var, x in values.items() if (period, var) not in constant}
+            for period, values in enumerate(per_period)
+        )
+
+    factors = {}
+    for name, factor in model_spec.factors.items():
+        norms = factor.normalizations
+        factors[name] = replace(
+            factor,
+            measurements=tuple(
+                tuple(var for var in variables if (period, var) not in constant)
+                for period, variables in enumerate(factor.measurements)
+            ),
+            normalizations=norms
+            and Normalizations(
+                loadings=without_constant(norms.loadings),
+                intercepts=without_constant(norms.intercepts),
+            ),
+        )
+    return model_spec._replace(factors=factors, measurement_models={})
+
+
+def _fail_if_normalizations_are_fixed_elsewhere(
+    fixed_constraints: tuple[FixedConstraintWithValue, ...],
+    normalizations: tuple[om.constraints.Constraint, ...],
+) -> None:
+    """Raise if `fixed_params` contradicts the scale or location of a latent index."""
+    normalized = {
+        c.loc: c.value
+        for c in normalizations
+        if isinstance(c, FixedConstraintWithValue)
+    }
+    conflicts = [
+        (c.loc, c.value)
+        for c in fixed_constraints
+        if c.loc in normalized and c.value != normalized[c.loc]
+    ]
+    if conflicts:
+        msg = (
+            "The measurement-error SD of a probit or ordered-probit measurement is "
+            "fixed to 1 and its first cutpoint to 0, but fixed_params pins "
+            f"{conflicts}."
+        )
+        raise ValueError(msg)
 
 
 def _estimate_amn_for_chs_seeding(
@@ -485,6 +688,8 @@ def _partial_some_log_likelihood(
     sigma_weights: Array,
     sigma_scaling_factor: Array,
     chs_options: CHSEstimationOptions,
+    events: Array | None,
+    limited_updates: LimitedUpdates | None,
 ) -> Callable:
     update_info = model.update_info
     iteration_periods, iteration_to_update = _get_iterations(
@@ -563,6 +768,8 @@ def _partial_some_log_likelihood(
         iteration_to_period=iteration_to_period,
         observed_factors=observed_factors,
         observed_factor_vars=observed_factor_vars,
+        events=events,
+        limited_updates=limited_updates,
     )
 
 

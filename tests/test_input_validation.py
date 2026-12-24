@@ -15,6 +15,7 @@ from skillmodels import (
     CorrectionSpec,
     FactorSpec,
     ModelSpec,
+    OrderedProbitMeasurement,
     TobitMeasurement,
 )
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
@@ -65,6 +66,14 @@ def test_records_store_one_type_per_field() -> None:
         ),
         (
             lambda: CorrectionSpec(instruments=("z",), kappa_degree=np.int64(1)),  # ty: ignore
+            ModelSpecInitializationError,
+        ),
+        (
+            lambda: OrderedProbitMeasurement(n_categories=3.0),  # ty: ignore
+            ModelSpecInitializationError,
+        ),
+        (
+            lambda: OrderedProbitMeasurement(n_categories=np.int64(3)),  # ty: ignore
             ModelSpecInitializationError,
         ),
         (lambda: FactorSpec(measurements=((1,),)), ModelSpecInitializationError),  # ty: ignore
@@ -214,6 +223,7 @@ def test_policies_refuse_wrong_fields(change) -> None:
         ("measurement_models", {"y": {"family": "tobit", "lowr": -1.0}}),
         ("measurement_models", {"y": {"kind": "probit"}}),
         ("measurement_models", {"y": {"family": "probit", "lower": 0.0}}),
+        ("measurement_models", {"y": {"family": "ordered_probit"}}),
         ("factors", {"f": {"measurements": [["y"]], "is_endogenus": True}}),
         ("factors", {"f": {"is_endogenous": True}}),
         (

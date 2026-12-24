@@ -82,8 +82,6 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   same likelihood with saved parameters, divide `shock_sds` by the loading of the
   outcome in the next period.
 - **Breaking:** `ModelSpec.from_dict` rejects unknown top-level keys.
-- **Breaking:** CHS rejects models with probit or Tobit measurements instead of treating
-  them as Gaussian.
 - **Breaking:** a non-finite likelihood or gradient raises an error. Set
   `CHSEstimationOptions(error_handling="continue")` to let the optimizer continue.
 - `estimate_chs` accepts `lower_bounds` and `upper_bounds`, and moves the start values
@@ -95,6 +93,37 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   values and derivatives. Subsequent filtered states are missing, so state
   ranges and variance decompositions can change.
 - Transition plots use the person-periods in which all factors are observed.
+- Support probit and Tobit measurements (`ModelSpec.measurement_models`) in the CHS
+  estimator in every period, via an exact half-line update under the Gaussian
+  predicted state with moment-matched filtered states.
+- CHS processes the Gaussian measurements of a period before its probit and Tobit
+  measurements, because only the update for the latter is an approximation. The
+  likelihood does not depend on the position of the Gaussian measurements among the
+  limited ones, but it depends on the order of the limited ones.
+  The rows of the parameter index follow this order, so match saved parameters by
+  index, not by position.
+- Support ordered-probit measurements (`OrderedProbitMeasurement`) in the CHS
+  estimator and `simulate_dataset`, with per-period
+  cutpoint parameters. Neighbouring cutpoints keep a distance of at least
+  `CHSEstimationOptions.bounds_distance` (or 1e-6, if larger). `estimate_chs` raises an error if
+  the data do not determine the cutpoints of a category without observations, or the
+  intercept of a probit that is constant in a period or of a Tobit with all
+  observations at the same bound.
+- Tobit values that are stored in 32 bit and equal to the rounded bound are censored.
+- **Breaking:** Tobit values beyond a bound raise an error. They were censored without a
+  message. CHS also refuses a Tobit measurement with one uncensored value and no
+  censoring in a period. AF also refuses probit values other than 0 and 1.
+- **Breaking:** `decompose_measurement_variance` leaves out probit and Tobit measurements
+  with a warning.
+- CHS start values: free cutpoints move if fixed or tied cutpoints would put them in the
+  wrong order.
+- User constraints in `estimate_chs` cannot fix the error SD of a probit or the first
+  cutpoint to another value than the normalization.
+- CHS scores anchoring outcomes after all measurements of a period, also after limited
+  ones.
+- `simulate_dataset` also returns the simulated measurements (`"aug_observed_data"`).
+- `simulate_dataset` returns missing values of (ordered) probit measurements if a
+  control is missing. It returned a category.
 - `estimate_chs` maximizes with `optimagic.maximize` and then computes the inference
   with `estimagic.estimate_ml`. An estimate at the bound of a `LinearConstraint` no
   longer raises an error because of rounding.
@@ -109,7 +138,7 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   container entry on construction and store one type per field: an `int` passed to a
   float field is stored as a `float`, a `list` as a `tuple`, a mapping as a frozen
   `MappingProxyType`. Booleans, strings and NumPy scalars are refused for numeric
-  fields, and integer fields (counts, `stagemap`) accept a Python
+  fields, and integer fields (counts, `stagemap`, `n_categories`) accept a Python
   `int` only. NaN and counts below one are refused. Invalid field data raises `ModelSpecInitializationError` or
   `OptionsInitializationError`, naming each failing field; domain checks keep raising
   `ValueError`.

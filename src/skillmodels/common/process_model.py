@@ -22,6 +22,7 @@ from skillmodels.common.control_function import (
     generate_kappa_terms,
 )
 from skillmodels.common.decorators import extract_params, jax_array_output
+from skillmodels.common.measurement_models import GaussianMeasurement
 from skillmodels.common.model_spec import FactorSpec, ModelSpec
 from skillmodels.common.types import (
     Anchoring,
@@ -652,6 +653,8 @@ def _get_update_info(
 
     Returns:
         DataFrame with one row per Kalman update needed in the likelihood function.
+        Within a period, process Gaussian measurements, then limited measurements,
+        then anchoring outcomes.
 
     """
     index = pd.MultiIndex(
@@ -679,6 +682,17 @@ def _get_update_info(
             name = f"{outcome}_{factor}"
             uinfo.loc[(aug_period, name), factor] = True
             uinfo.loc[(aug_period, name), "purpose"] = "anchoring"
+
+    # The Gaussian measurements update the state exactly. Anchoring outcomes
+    # only score the filtered state and reweight mixtures. They must follow
+    # every ordinary measurement, including uncensored Tobit observations.
+    is_limited = [
+        not isinstance(model_spec.measurement_model(var), GaussianMeasurement)
+        for var in uinfo.index.get_level_values("variable")
+    ]
+    phase = np.where(uinfo["purpose"].to_numpy() == "anchoring", 2, is_limited)
+    aug_periods = uinfo.index.get_level_values("aug_period").to_numpy(dtype=int)
+    uinfo = uinfo.iloc[np.lexsort((phase, aug_periods))]
 
     for col in [c for c in uinfo.columns if c != "purpose"]:
         uinfo[col] = uinfo[col].fillna(value=False).astype(bool)

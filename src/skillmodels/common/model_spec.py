@@ -24,6 +24,7 @@ from skillmodels._input_validation import (
 from skillmodels.common.measurement_models import (
     GaussianMeasurement,
     MeasurementModel,
+    OrderedProbitMeasurement,
     ProbitMeasurement,
     TobitMeasurement,
 )
@@ -49,6 +50,7 @@ _MEASUREMENT_FAMILIES = frozendict(
         "gaussian": GaussianMeasurement,
         "probit": ProbitMeasurement,
         "tobit": TobitMeasurement,
+        "ordered_probit": OrderedProbitMeasurement,
     }
 )
 

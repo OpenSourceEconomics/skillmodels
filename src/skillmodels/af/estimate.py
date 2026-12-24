@@ -29,6 +29,11 @@ from skillmodels.af.validate import (
     validate_af_model,
 )
 from skillmodels.amn.estimate import estimate_amn
+from skillmodels.common.measurement_models import (
+    OrderedProbitMeasurement,
+    classify_observations,
+    resolve_measurement_family,
+)
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_model import process_model
 from skillmodels.common.selector import as_multi_index
@@ -344,6 +349,28 @@ def _align_adapter_panel(data: pd.DataFrame, n_periods: int) -> pd.DataFrame:
     return data.sort_index()
 
 
+def _fail_if_measurements_have_invalid_values(
+    data: pd.DataFrame, model_spec: ModelSpec
+) -> None:
+    """Check the values of probit and Tobit measurements in the periods of the model."""
+    for name, model in model_spec.measurement_models.items():
+        if name not in data:
+            msg = f"The data have no column for the measurement '{name}'."
+            raise ValueError(msg)
+        used = {
+            period
+            for factor in model_spec.factors.values()
+            for period, names in enumerate(factor.measurements)
+            if name in names
+        }
+        rows = data.index.get_level_values(1).isin(used)
+        # Raises an error for values that the measurement cannot have.
+        classify_observations(
+            data.loc[rows, name].to_numpy(dtype=float),
+            *resolve_measurement_family(model),
+        )
+
+
 def _validate_af_inputs(
     data: pd.DataFrame,
     model_spec: ModelSpec,
@@ -353,6 +380,17 @@ def _validate_af_inputs(
     af_options: AFEstimationOptions,
 ) -> None:
     """Reject unsupported AF input combinations before any fitting begins."""
+    ordered = sorted(
+        name
+        for name, model in model_spec.measurement_models.items()
+        if isinstance(model, OrderedProbitMeasurement)
+    )
+    if ordered:
+        msg = (
+            f"AF estimation of ordered-probit measurements {ordered} is not supported."
+        )
+        raise NotImplementedError(msg)
+    _fail_if_measurements_have_invalid_values(data, model_spec)
     missing = [
         factor
         for factor in model_spec.missing_observed_factor_moments

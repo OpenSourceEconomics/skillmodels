@@ -4,16 +4,22 @@ import functools
 import itertools
 import warnings
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import numpy as np
 import optimagic as om
 import pandas as pd
-from scipy import sparse
+from scipy import optimize, sparse
 from scipy.sparse import csgraph
 
 import skillmodels.common.transition_functions as t_f_module
-from skillmodels._typing import ParamsKey
+from skillmodels._typing import ParamsKey, ReadOnlyArray, read_only
 from skillmodels.common.fixed_constraint import FixedConstraintWithValue
+from skillmodels.common.measurement_models import (
+    MeasurementModel,
+    OrderedProbitMeasurement,
+    ProbitMeasurement,
+)
 from skillmodels.common.params_index import get_investment_eq_index_tuples
 from skillmodels.common.selector import (
     align_index_names,
@@ -77,8 +83,8 @@ def _pairwise_equality_locs(
     locs: list[pd.MultiIndex] = []
     for sel in selectors:
         keywords = getattr(sel, "keywords", None)
-        loc = keywords.get("loc") if keywords else None
-        if not isinstance(loc, pd.MultiIndex):
+        loc = as_multi_index(keywords.get("loc") if keywords else None)
+        if loc is None:
             return None
         locs.append(loc)
     if len({len(loc) for loc in locs}) != 1:
@@ -370,6 +376,155 @@ def _tied_positions(
     return ()
 
 
+@dataclass(frozen=True)
+class LinearRestriction:
+    """The restriction `lower <= weights @ values[positions] <= upper`."""
+
+    positions: ReadOnlyArray
+    """Row positions in the params DataFrame."""
+    weights: ReadOnlyArray
+    """One weight for each position."""
+    lower: float
+    """Lower limit, `-inf` if there is none."""
+    upper: float
+    """Upper limit, equal to `lower` for an equation."""
+    is_cutpoint_distance: bool = False
+    """Whether this is only the smallest distance between two cutpoints."""
+
+
+def get_linear_restrictions(
+    params: pd.DataFrame, constraints: tuple[om.constraints.Constraint, ...]
+) -> tuple[LinearRestriction, ...]:
+    """Return fixed values, ties and linear constraints as linear restrictions.
+
+    A `om.FixedConstraint` without a value holds the parameter at its value in
+    `params`. Constraints of other types are left out.
+    """
+    out = []
+    for c in constraints:
+        if isinstance(c, om.FixedConstraint):
+            selected = _selected_positions(c.selector, params)
+            value = getattr(c, "value", None)
+            values = (
+                params["value"].to_numpy(dtype=float)[selected]
+                if value is None
+                else np.full(len(selected), float(value))
+            )
+            out += [
+                LinearRestriction(read_only(np.array([i])), read_only(np.ones(1)), v, v)
+                for i, v in zip(selected, values, strict=True)
+            ]
+        elif isinstance(c, om.LinearConstraint):
+            selected = _selected_positions(c.selector, params)
+            weights = np.broadcast_to(
+                np.asarray(c.weights, dtype=float), selected.shape
+            )
+            lower = -np.inf if c.lower_bound is None else float(c.lower_bound)
+            upper = np.inf if c.upper_bound is None else float(c.upper_bound)
+            if c.value is not None:
+                lower = upper = float(c.value)
+            is_distance = (
+                sorted(weights) == [-1.0, 1.0]
+                and np.isposinf(upper)
+                and set(params.index[selected].get_level_values(0)) == {"cutpoints"}
+            )
+            out.append(
+                LinearRestriction(
+                    read_only(selected),
+                    read_only(weights),
+                    lower,
+                    upper,
+                    bool(is_distance),
+                )
+            )
+        else:
+            out += [
+                LinearRestriction(
+                    read_only(np.array(pair)),
+                    read_only(np.array([1.0, -1.0])),
+                    0.0,
+                    0.0,
+                )
+                for tie in _tied_positions(c, params)
+                for pair in itertools.pairwise(tie)
+            ]
+    return tuple(out)
+
+
+def order_start_cutpoints(
+    params: pd.DataFrame, constraints: tuple[om.constraints.Constraint, ...]
+) -> pd.DataFrame:
+    """Move start cutpoints that are too close together or in the wrong order.
+
+    Return `params` unchanged if the cutpoints satisfy all restrictions on their
+    distance. Otherwise, solve a linear program for the closest point (sum of absolute
+    changes) that also satisfies the bounds and every fixed value, tie and linear
+    constraint linked to a cutpoint. Fixed parameters may lie outside their bounds.
+    """
+    values = params["value"].to_numpy(dtype=float)
+    restrictions = get_linear_restrictions(params, constraints)
+    distances = [r for r in restrictions if r.is_cutpoint_distance]
+    if not distances or all(
+        not r.weights @ values[r.positions] < r.lower for r in distances
+    ):
+        return params
+
+    block = set(np.concatenate([r.positions for r in distances]).tolist())
+    linked: list[LinearRestriction] = []
+    while len(new := [r for r in restrictions if block & {*r.positions}]) > len(linked):
+        linked = new
+        block.update(*(r.positions.tolist() for r in linked))
+    columns = np.array(sorted(block))
+    n = len(columns)
+    matrix = np.zeros((len(linked), n))
+    for row, r in zip(matrix, linked, strict=True):
+        np.add.at(row, np.searchsorted(columns, r.positions), r.weights)
+    lower = np.array([r.lower for r in linked])
+    upper = np.array([r.upper for r in linked])
+    is_distance = np.array([r.is_cutpoint_distance for r in linked])
+
+    is_fixed = np.array([len(r.positions) == 1 and r.lower == r.upper for r in linked])
+    fixed = np.any(matrix[is_fixed] != 0, axis=0)
+    box = np.column_stack([np.full(n, -np.inf), np.full(n, np.inf)])
+    if {"lower_bound", "upper_bound"} <= set(params.columns):
+        limits = params[["lower_bound", "upper_bound"]].to_numpy(dtype=float)
+        box[~fixed] = limits[columns][~fixed]
+
+    # Minimize sum(u) subject to -u <= x - start <= u and the restrictions. Prefer
+    # cutpoints that are clearly apart to cutpoints at their smallest distance.
+    eye = sparse.eye_array(n)
+    start = values[columns]
+    for wide in (np.maximum(0.05, 2 * lower), lower):
+        solution = optimize.milp(
+            c=np.repeat([0.0, 1.0], n),
+            constraints=[
+                optimize.LinearConstraint(
+                    np.hstack([matrix, np.zeros_like(matrix)]),
+                    np.where(is_distance, wide, lower),
+                    upper,
+                ),
+                optimize.LinearConstraint(sparse.hstack([eye, -eye]), -np.inf, start),
+                optimize.LinearConstraint(sparse.hstack([eye, eye]), start, np.inf),
+            ],
+            bounds=optimize.Bounds(
+                np.append(box[:, 0], np.zeros(n)),
+                np.append(box[:, 1], np.full(n, np.inf)),
+            ),
+        )
+        if solution.x is not None:
+            new_values = values.copy()
+            new_values[columns] = np.where(fixed, start, solution.x[:n])
+            return params.assign(value=new_values)
+    names = list(
+        params.index[np.unique(np.concatenate([r.positions for r in distances]))]
+    )
+    msg = (
+        "No increasing cutpoints satisfy the bounds, fixed values, ties and linear "
+        f"constraints together. The cutpoints are {names}."
+    )
+    raise ValueError(msg)
+
+
 def collect_fixed_locs(
     constraints: tuple[om.constraints.Constraint, ...],
 ) -> frozenset[ParamsKey]:
@@ -513,6 +668,84 @@ def get_constraints(
             bounds_distance=bounds_distance,
         )
 
+    return tuple(constraints)
+
+
+def get_probit_scale_constraints(
+    update_info: pd.DataFrame,
+    measurement_models: frozendict[str, MeasurementModel],
+) -> tuple[FixedConstraintWithValue, ...]:
+    """Fix the measurement-error SD of every (ordered) probit measurement update to 1.
+
+    A probit or ordered-probit measurement keeps its `meas_sds` row so the
+    parameter index stays aligned with the update rows; the row is a fixed
+    parameter, and the CHS likelihood uses a unit error SD for these updates
+    regardless of its value.
+
+    Args:
+        update_info: DataFrame with one row per Kalman update, indexed by
+            `(aug_period, variable)`.
+        measurement_models: Per-variable observation models.
+
+    Return:
+        One `FixedConstraintWithValue` per probit or ordered-probit update row.
+
+    """
+    return tuple(
+        FixedConstraintWithValue(loc=("meas_sds", aug_period, var, "-"), value=1.0)
+        for aug_period, var in update_info.index
+        if isinstance(
+            measurement_models.get(var), ProbitMeasurement | OrderedProbitMeasurement
+        )
+    )
+
+
+def get_cutpoint_constraints(
+    update_info: pd.DataFrame,
+    measurement_models: frozendict[str, MeasurementModel],
+    min_distance: float,
+) -> tuple[om.constraints.Constraint, ...]:
+    """Fix the first cutpoint of every ordered-probit update to 0 and order the rest.
+
+    Per update row `(aug_period, var)` with `K` categories:
+
+    - `("cutpoints", aug_period, var, "cutpoint_1")` is fixed to 0, which
+      normalizes the location of the latent index against the free intercept;
+    - for `K >= 3`, the cutpoints `cutpoint_1, ..., cutpoint_{K-1}` increase
+      by at least `min_distance`. Equal neighbours give a category without
+      probability: the likelihood of its observations is zero and the gradient is not
+      finite.
+
+    Ties across periods are not imposed; add them as equality constraints.
+
+    Args:
+        update_info: DataFrame with one row per Kalman update, indexed by
+            `(aug_period, variable)`.
+        measurement_models: Per-variable observation models.
+        min_distance: Smallest distance between neighbouring cutpoints.
+
+    Return:
+        The fixed and linear constraints of all ordered-probit update rows.
+
+    """
+    constraints: list[om.constraints.Constraint] = []
+    for aug_period, var in update_info.index:
+        model = measurement_models.get(var)
+        if not isinstance(model, OrderedProbitMeasurement):
+            continue
+        locs = [
+            ("cutpoints", aug_period, var, f"cutpoint_{k}")
+            for k in range(1, model.n_categories)
+        ]
+        constraints.append(FixedConstraintWithValue(loc=locs[0], value=0.0))
+        constraints.extend(
+            om.LinearConstraint(
+                selector=functools.partial(select_by_loc, loc=list(pair)),
+                weights=np.array([-1.0, 1.0]),
+                lower_bound=min_distance,
+            )
+            for pair in itertools.pairwise(locs)
+        )
     return tuple(constraints)
 
 
