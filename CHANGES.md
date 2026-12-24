@@ -111,6 +111,10 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   the effect was scaled by the coefficient of the lag. Policies in the last period are
   applied; they were ignored. An unknown factor, or a period in which the factor has no
   value, raises `SimulationCallError`.
+- **Breaking:** in models with a `CorrectionSpec`, policies do not change the unexplained
+  part of investment in any period. A policy on investment counted as unexplained, so
+  its simulated effect was the sum of the production coefficient and the `kappa` terms.
+  Estimates do not change. Simulate policies in such models again.
 - `simulate_policy_effect` compares simulations with the same shocks also without a
   `seed` and for policies with a positive `standard_deviation`.
 - **Breaking:** if `AnchoringSpec.outcomes` lists the factors in another order than the
