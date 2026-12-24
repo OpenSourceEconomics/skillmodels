@@ -1,6 +1,7 @@
 """Tests for visualize factor distributions."""
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -15,6 +16,8 @@ from skillmodels.common.visualize_factor_distributions import (
     bivariate_density_contours,
     bivariate_density_surfaces,
     combine_distribution_plots,
+    get_bivariate_density_data,
+    get_univariate_density_data,
     univariate_densities,
 )
 from skillmodels.test_data.model2 import MODEL2, MODEL2_CHS_OPTIONS
@@ -159,7 +162,7 @@ def test_univariate_densities_draw_a_density_that_integrates_to_one(curve_type) 
         assert histogram.type == "histogram"
         assert len(rug.x) == len(histogram.x)
         area = np.trapezoid(curve.y, curve.x)
-        assert 0.95 < area < 1.0 + 1e-6
+        assert area == pytest.approx(1, abs=0.005)
         if curve_type == "normal":
             expected = norm.pdf(curve.x, np.mean(histogram.x), np.std(histogram.x))
             np.testing.assert_allclose(curve.y, expected, rtol=1e-6)
@@ -186,3 +189,63 @@ def test_density_plots_skip_persons_without_filtered_states() -> None:
         assert len(fig.data)
     for fig in (*contours.values(), *surfaces.values()):
         assert np.isfinite(np.asarray(fig.data[0].z, dtype=float)).all()
+
+
+def test_density_data_are_the_points_of_the_figures() -> None:
+    data, _params, states = _load_model2_filtered()
+    kwargs: dict[str, Any] = {
+        "data": data,
+        "model_spec": MODEL2,
+        "period": 1,
+        "filtered_states": {"a": states, "b": states.assign(fac1=2 * states["fac1"])},
+    }
+    curves = get_univariate_density_data(**kwargs).groupby(["factor", "scenario"])
+    figures = univariate_densities(**kwargs)
+    assert len(curves) == 6
+    for (factor, scenario), curve in curves:
+        (trace,) = (t for t in figures[str(factor)].data if t.name == scenario)
+        np.testing.assert_array_equal(trace.x, curve["value"])
+        np.testing.assert_array_equal(trace.y, curve["density"])
+
+    grids = get_bivariate_density_data(**kwargs, n_points=7)
+    figures = bivariate_density_contours(**kwargs, n_points=7)
+    assert len(grids) == 3 * 2 * 7**2
+    for (fac_1, fac_2), pair in grids.groupby(["factor_1", "factor_2"]):
+        for trace, (_, grid) in zip(
+            figures[(str(fac_1), str(fac_2))].data,
+            pair.groupby("scenario"),
+            strict=True,
+        ):
+            table = grid.pivot_table(
+                index="value_2", columns="value_1", values="density"
+            )
+            np.testing.assert_array_equal(trace.x, table.columns)
+            np.testing.assert_array_equal(trace.y, table.index)
+            np.testing.assert_allclose(trace.z, table, rtol=1e-12)
+
+
+@pytest.mark.parametrize("scale", [1e-3, 1.0, 1e4])
+def test_density_grids_do_not_contain_the_extreme_values(scale) -> None:
+    """The grid covers the tails and starts and ends at round numbers."""
+    data, _params, states = _load_model2_filtered()
+    states = states.assign(**{fac: scale * states[fac] for fac in MODEL2.factors})
+    kwargs: dict[str, Any] = {
+        "data": data,
+        "model_spec": MODEL2,
+        "period": 1,
+        "filtered_states": states,
+    }
+    curves = get_univariate_density_data(**kwargs)
+    grids = get_bivariate_density_data(**kwargs, n_points=9)
+    for factor, grid in (
+        ("fac1", curves.query("factor == 'fac1'")["value"]),
+        ("fac1", grids.query("factor_1 == 'fac1'")["value_1"]),
+    ):
+        sample = states.query("period == 1")[factor]
+        bandwidth = sample.std() * len(sample) ** (-1 / 5)
+        for limit, extreme in (
+            (-grid.min(), -sample.min()),
+            (grid.max(), sample.max()),
+        ):
+            assert limit > extreme + 2.9 * bandwidth
+            assert float(f"{limit:.3g}") == pytest.approx(limit, rel=1e-12)
