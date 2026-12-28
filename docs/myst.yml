@@ -45,6 +45,7 @@ project:
         - file: explanations/names_and_concepts.md
         - file: explanations/notes_on_factor_scales.md
         - file: explanations/linear_predict.md
+        - file: explanations/accuracy_with_probits.ipynb
     - title: Reference Guides
       children:
         - file: reference_guides/estimator_prerequisites.md
