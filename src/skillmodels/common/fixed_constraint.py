@@ -9,6 +9,7 @@ time.
 """
 
 import functools
+import math
 import numbers
 from dataclasses import dataclass
 
@@ -17,6 +18,24 @@ import optimagic as om
 import pandas as pd
 
 from skillmodels.common.selector import select_by_loc
+
+
+def fail_if_not_numeric(values: pd.Series, name: str) -> None:
+    """Refuse strings and booleans, which a conversion to `float` would accept."""
+    dtype = values.dtype
+    if not pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype):
+        msg = f"The value column of {name} must be numeric, but has dtype {dtype}."
+        raise TypeError(msg)
+
+
+def fail_if_invalid_fixed_params(fixed_params: pd.DataFrame | None) -> None:
+    """Refuse values that no parameter can be fixed to."""
+    if fixed_params is None or fixed_params.empty:
+        return
+    fail_if_not_numeric(fixed_params["value"], "fixed_params")
+    missing = fixed_params.index[fixed_params["value"].isna()].tolist()
+    if missing:
+        raise ValueError(f"fixed_params has missing values for {missing}.")
 
 
 @dataclass(frozen=True)
@@ -44,6 +63,8 @@ class FixedConstraintWithValue(om.FixedConstraint):
         if isinstance(self.value, bool) or not isinstance(self.value, numbers.Real):
             msg = f"value must be a number, got {self.value!r}"
             raise TypeError(msg)
+        if math.isnan(self.value):
+            raise ValueError("value must not be NaN")
         object.__setattr__(self, "value", float(self.value))
         object.__setattr__(
             self,

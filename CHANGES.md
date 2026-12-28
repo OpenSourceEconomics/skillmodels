@@ -6,6 +6,16 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
 
 ## Unreleased
 
+- A custom transition function with the name of a built-in one, e.g. `linear` or
+  `constant`, was treated like the built-in function. This gave wrong likelihoods, in
+  part without a message. Its name is now recorded with the prefix `custom_`.
+- AMN: parameters of custom transition functions can be negative also if one parameter is
+  called `phi`, `rho`, `sigma` or `tfp`.
+- **Breaking:** a parameter of a custom transition function cannot be called `cf` in a
+  model with a `correction`. AMN overwrote it with the coefficient of the control
+  function.
+- **Breaking:** NaN is refused as argument of public functions and as fixed value; strings
+  and booleans are refused in `fixed_params`; `fit_mixture_em` needs positive counts.
 - Require Python 3.15 and JAX 0.11.2. Older JAX versions do not accept a `frozendict` as
   argument of compiled functions, so estimation raised a `TypeError`.
 - Exclude JAX 0.12.2. On CPUs, its compiler returned wrong `scores` for some persons, and

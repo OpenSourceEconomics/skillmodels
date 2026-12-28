@@ -439,9 +439,17 @@ def _get_transition_info(
         all_factors=all_factors,
     )
 
-    # `extract_params` preserves `__name__` via `functools.wraps`, but `ty` only
-    # sees the `Callable` return type, which does not expose it.
-    function_names = [f.__name__ for f in func_list]  # ty: ignore[missing-attribute]
+    # The names select the treatment of built-in functions. A user's function with the
+    # name of a built-in one must not get that treatment.
+    function_names = []
+    for factor in latent_factors:
+        spec = model_spec.factors[factor].transition_function
+        if isinstance(spec, str):
+            function_names.append(spec)
+        else:
+            name = spec.__name__  # ty: ignore[missing-attribute]
+            is_builtin_name = hasattr(t_f_module, f"params_{name}")
+            function_names.append(f"custom_{name}" if is_builtin_name else name)
 
     functions = {
         f"__next_{fac}__": func
@@ -457,6 +465,17 @@ def _get_transition_info(
         functions[factor] = partial(_extract_factor, pos=i)
 
     if control_function is not None:
+        ambiguous = [
+            factor
+            for factor, names in zip(latent_factors, param_names, strict=True)
+            if "cf" in names
+        ]
+        if ambiguous:
+            msg = (
+                "In a model with a correction, 'cf' is the control function. "
+                f"Rename this parameter in the transition functions of {ambiguous}."
+            )
+            raise ValueError(msg)
         functions = _inject_control_function_nodes(
             functions=frozendict(functions),
             control_function=control_function,
