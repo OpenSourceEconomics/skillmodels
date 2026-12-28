@@ -195,6 +195,7 @@ def test_fixed_constraint_refuses_a_bool() -> None:
         {"factor": "unknown"},
         {"period": 8},
         {"period": None, "aug_period": -1},
+        {"aug_period": 7},
     ],
 )
 def test_policies_refuse_wrong_fields(change) -> None:

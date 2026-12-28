@@ -16,6 +16,8 @@ releases are available on [PyPI](https://pypi.org/project/skillmodels/).
   function.
 - **Breaking:** NaN is refused as argument of public functions and as fixed value; strings
   and booleans are refused in `fixed_params`; `fit_mixture_em` needs positive counts.
+- **Breaking:** a policy cannot have both `period` and `aug_period`. Before, `period` was
+  ignored.
 - Require Python 3.15 and JAX 0.11.2. Older JAX versions do not accept a `frozendict` as
   argument of compiled functions, so estimation raised a `TypeError`.
 - Exclude JAX 0.12.2. On CPUs, its compiler returned wrong `scores` for some persons, and

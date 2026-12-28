@@ -507,6 +507,9 @@ def _convert_policy_periods(
             candidates = endogenous_factors_info.aug_periods_from_period(period)
             half = -1 if factor_info[p["factor"]].is_endogenous else 0
             p["aug_period"] = candidates[half] if candidates else None
+        elif period is not None:
+            msg = f"Give either 'period' or 'aug_period', not both: {policy}."
+            raise SimulationCallError(msg)
         if p["aug_period"] not in range(n_aug_periods):
             msg = f"The model has no value of the factor in the period of {policy}."
             raise SimulationCallError(msg)
