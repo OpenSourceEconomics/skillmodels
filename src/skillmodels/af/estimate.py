@@ -29,6 +29,7 @@ from skillmodels.af.validate import (
     validate_af_model,
 )
 from skillmodels.amn.estimate import estimate_amn
+from skillmodels.common.fixed_constraint import fail_if_invalid_fixed_params
 from skillmodels.common.model_spec import ModelSpec
 from skillmodels.common.process_model import process_model
 from skillmodels.common.selector import as_multi_index
@@ -108,6 +109,7 @@ def estimate_af(
         options = AFEstimationOptions()
     af_options = options
 
+    fail_if_invalid_fixed_params(fixed_params)
     _validate_af_inputs(
         data,
         model_spec,

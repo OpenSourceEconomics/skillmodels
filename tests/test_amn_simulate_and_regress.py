@@ -643,6 +643,52 @@ def test_registered_investment_function_reads_the_instrument(observed_factors):
     assert got == pytest.approx({"b_skills": 0.5, "b_income": 0.7}, abs=1e-3)
 
 
+@register_params(params=("skills", "ses"))
+def linear(ses, skills, params):
+    return params["skills"] * skills + params["ses"] * ses
+
+
+def test_custom_transition_called_linear_is_estimated_as_custom() -> None:
+    model = _cf_model_with_control()
+
+    def estimate(transition_function):
+        skills = replace(
+            model.factors["skills"], transition_function=transition_function
+        )
+        spec = model._replace(factors={**model.factors, "skills": skills})
+        return (
+            simulate_and_regress(
+                _cf_control_structural(),
+                process_model(spec),
+                spec,
+                mixture_weights=np.array([1.0]),
+                n_draws=4000,
+                seed=0,
+            )
+            .production_params["value"]
+            .xs(("transition", 0, "skills"))
+        )
+
+    got = estimate(linear)
+    expected = estimate(_skills_with_ses)
+
+    assert got.to_dict() == pytest.approx(expected.to_dict(), abs=1e-6)
+
+
+def test_parameters_of_custom_transitions_can_be_negative() -> None:
+    """The name `rho` does not make the other parameters shares."""
+
+    def law(states, params):
+        return params[0] * states[0] + params[1] * states[1]
+
+    states = np.random.default_rng(0).normal(size=(200, 2))
+    target = 0.5 * states[:, 0] - 0.7 * states[:, 1]
+
+    got, _ = _fit_generic_nls(law, ("rho", "slope"), target, states)
+
+    assert dict(got) == pytest.approx({"rho": 0.5, "slope": -0.7}, abs=1e-6)
+
+
 def test_simulate_and_regress_naive_path_is_biased():
     model = _cf_model()
     structural = _cf_structural()
