@@ -324,6 +324,8 @@ def fit_mixture_em(
 
     """
     del init_params  # reserved for follow-up
+    if min(n_components, max_iter, n_init) < 1:
+        raise ValueError("n_components, max_iter and n_init must be at least 1.")
     if augmented.ndim != 2:
         msg = "augmented must be a 2D array."
         raise ValueError(msg)

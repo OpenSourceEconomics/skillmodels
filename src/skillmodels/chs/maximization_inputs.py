@@ -45,6 +45,10 @@ from skillmodels.common.constraints import (
     order_start_cutpoints,
     project_to_probability_constraints,
 )
+from skillmodels.common.fixed_constraint import (
+    fail_if_invalid_fixed_params,
+    fail_if_not_numeric,
+)
 from skillmodels.common.measurement_models import (
     GaussianMeasurement,
     MeasurementModel,
@@ -694,6 +698,7 @@ def _build_fixed_constraints_from_params(
     the operands' level names differ, so the level names are
     normalised first via `align_index_names`.
     """
+    fail_if_invalid_fixed_params(fixed_params)
     aligned = align_index_names(fixed_params, target_names=tuple(params_index.names))
     common = params_index.intersection(aligned.index)
     return tuple(
@@ -833,8 +838,5 @@ def _get_jnp_params_vec(params: pd.DataFrame, target_index: pd.MultiIndex) -> Ar
             msg += f"Your params have missing entries: {missing_entries}. "
         raise ValueError(msg)
 
-    dtype = params["value"].dtype
-    if not pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype):
-        msg = f"The value column of params must be numeric, but has dtype {dtype}."
-        raise TypeError(msg)
+    fail_if_not_numeric(params["value"], "params")
     return jnp.array(params.reindex(target_index)["value"].to_numpy(dtype=float))

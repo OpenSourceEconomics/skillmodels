@@ -15,6 +15,7 @@ satisfy a `float` parameter there.
 
 import functools
 import inspect
+import math
 from collections.abc import Callable, Sequence
 from types import UnionType
 from typing import Union, get_args, get_origin, get_type_hints
@@ -71,7 +72,7 @@ def entry_point[**P, R](
     A builtin `int` where the annotation admits `float` but not `int` reaches the
     function as a `float`, also inside a tuple or list, so internal code receives the
     one type it is annotated with. A `bool` is not a number here: it is refused unless
-    the annotation admits `bool`.
+    the annotation admits `bool`. NaN is always refused.
     """
 
     def decorate(func: Callable[P, R]) -> Callable[P, R]:
@@ -128,6 +129,8 @@ def _convert_numbers(value: object, hints: tuple[object, ...]) -> object:  # noq
     if type(value) is bool and bool not in hints and {int, float} & {*hints}:
         msg = f"{value} is a bool, not a number."
         raise TypeError(msg)
+    if float in hints and isinstance(value, float) and math.isnan(value):
+        raise TypeError("NaN is not a number.")
     if type(value) is int and float in hints and int not in hints:
         return float(value)
     return value

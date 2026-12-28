@@ -1,6 +1,7 @@
 """Admission rules of the configuration records and the public entry points."""
 
 import copy
+import math
 import pickle
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,8 +20,12 @@ from skillmodels import (
     TobitMeasurement,
 )
 from skillmodels._beartype_conf import DIAGNOSTICS_CONF, entry_point
+from skillmodels.amn.mixture_em import fit_mixture_em
 from skillmodels.chs.maximization_inputs import _get_jnp_params_vec
-from skillmodels.common.fixed_constraint import FixedConstraintWithValue
+from skillmodels.common.fixed_constraint import (
+    FixedConstraintWithValue,
+    fail_if_invalid_fixed_params,
+)
 from skillmodels.common.process_model import process_model
 from skillmodels.common.simulate_data import _convert_policy_periods
 from skillmodels.common.state_ranges import create_state_ranges
@@ -199,6 +204,7 @@ def test_fixed_constraint_refuses_a_bool() -> None:
         {"factor": "unknown"},
         {"period": 8},
         {"period": None, "aug_period": -1},
+        {"aug_period": 7},
     ],
 )
 def test_policies_refuse_wrong_fields(change) -> None:
@@ -295,3 +301,39 @@ def test_entry_point_converts_numbers_in_a_sequence() -> None:
     assert func([0, 1]) == "[0.0, 1.0]"
     with pytest.raises(DiagnosticsCallError, match="bool"):
         func([True, 0.5])
+
+
+@pytest.mark.parametrize("value", [math.nan, np.float64("nan"), (0.0, math.nan)])
+def test_entry_point_refuses_nan(value) -> None:
+    @entry_point(DIAGNOSTICS_CONF)
+    def f(x: float | tuple[float, ...]) -> object:
+        return x
+
+    with pytest.raises(DiagnosticsCallError, match="NaN"):
+        f(value)
+
+
+@pytest.mark.parametrize("value", [True, "1", math.nan])
+def test_fixed_params_must_be_numbers(value) -> None:
+    fixed_params = pd.DataFrame({"value": [value]}, index=[("transition", 0, "f", "f")])
+    with pytest.raises((TypeError, ValueError), match="fixed_params"):
+        fail_if_invalid_fixed_params(fixed_params)
+
+
+def test_fixed_constraint_refuses_nan() -> None:
+    with pytest.raises(ValueError, match="NaN"):
+        FixedConstraintWithValue(loc="a", value=math.nan)
+
+
+@pytest.mark.parametrize(
+    ("n_components", "max_iter", "n_init"), [(0, 5, 1), (1, -1, 1), (1, 5, 0)]
+)
+def test_mixture_fit_needs_positive_counts(n_components, max_iter, n_init) -> None:
+    with pytest.raises(ValueError, match="must be at least 1"):
+        fit_mixture_em(
+            np.zeros((5, 1)),
+            method="missing_data",
+            n_components=n_components,
+            max_iter=max_iter,
+            n_init=n_init,
+        )

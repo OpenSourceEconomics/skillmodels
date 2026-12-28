@@ -9,6 +9,7 @@ from pandas.testing import assert_frame_equal
 
 from skillmodels.common.config import TEST_DATA_DIR
 from skillmodels.common.control_function import generate_kappa_terms
+from skillmodels.common.decorators import register_params
 from skillmodels.common.model_spec import CorrectionSpec, FactorSpec, ModelSpec
 from skillmodels.common.process_model import (
     _resolve_control_function,
@@ -539,3 +540,52 @@ def test_augmented_factor_spec_forwards_optional_flags() -> None:
     assert aug_fac3.is_endogenous is True
     # The control-function correction must survive augmentation too.
     assert aug_fac3.correction is corr
+
+
+def test_custom_function_with_a_built_in_name_is_not_treated_as_built_in(
+    model2,
+) -> None:
+    """The filter would replace the function by its linear part."""
+
+    @register_params(params=("a",))
+    def linear(fac1, params):
+        return params["a"] * fac1**2
+
+    model = model2.with_transition_functions(
+        {"fac1": linear, "fac2": "linear", "fac3": "constant"}
+    )
+
+    transition_info = process_model(model).transition_info
+
+    assert transition_info is not None
+    assert dict(transition_info.function_names) == {
+        "fac1": "custom_linear",
+        "fac2": "linear",
+        "fac3": "constant",
+    }
+
+
+def test_production_parameter_cannot_be_called_cf_in_a_corrected_model() -> None:
+    """AMN stores the coefficient of the control function under this name."""
+
+    @register_params(params=("cf",))
+    def law(ses, params):
+        return params["cf"] * ses
+
+    model = ModelSpec(
+        factors={
+            "skill": FactorSpec(
+                measurements=(("s1", "s2"),) * 2, transition_function=law
+            ),
+            "inv": FactorSpec(
+                measurements=(("i1", "i2"), ()),
+                transition_function="linear",
+                is_endogenous=True,
+                correction=CorrectionSpec(instruments=("z",)),
+            ),
+        },
+        observed_factors=("z", "ses"),
+    )
+
+    with pytest.raises(ValueError, match=r"Rename .*\['skill'\]"):
+        process_model(model)
