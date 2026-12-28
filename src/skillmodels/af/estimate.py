@@ -29,6 +29,7 @@ from skillmodels.af.validate import (
     validate_af_model,
 )
 from skillmodels.amn.estimate import estimate_amn
+from skillmodels.common.fixed_constraint import fail_if_invalid_fixed_params
 from skillmodels.common.measurement_models import (
     OrderedProbitMeasurement,
     classify_observations,
@@ -113,6 +114,7 @@ def estimate_af(
         options = AFEstimationOptions()
     af_options = options
 
+    fail_if_invalid_fixed_params(fixed_params)
     _validate_af_inputs(
         data,
         model_spec,

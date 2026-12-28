@@ -34,6 +34,7 @@ from skillmodels.amn.types import (
     MinimumDistanceResult,
     MixtureFitResult,
 )
+from skillmodels.common.fixed_constraint import fail_if_invalid_fixed_params
 from skillmodels.common.identification import (
     fail_if_initial_state_unanchored,
     warn_if_overrestricted,
@@ -253,6 +254,7 @@ def estimate_amn(
 
     """
     _fail_if_non_gaussian_measurements(model_spec)
+    fail_if_invalid_fixed_params(fixed_params)
     if require_initial_anchors and not for_start_values:
         fail_if_initial_state_unanchored(
             model_spec, fixed_params, tuple(constraints or ())

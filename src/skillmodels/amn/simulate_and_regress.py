@@ -380,11 +380,10 @@ def _fit_generic_nls(
 
     # CES share ("gamma") coordinates are optimised in log space so the
     # unconstrained Levenberg-Marquardt step cannot drive a share <= 0 and make
-    # the CES aggregator `log(sum_i gamma_i exp(...))` non-finite (Pro F11). Shares
-    # are the non-elasticity, non-constant free parameters of a CES-shaped
-    # transition; for a non-CES transition (no elasticity param) the mask is
-    # all-False and the fit is byte-for-byte unchanged.
-    is_ces_shaped = any(_is_elasticity_param(n) for n in param_names)
+    # the CES aggregator `log(sum_i gamma_i exp(...))` non-finite. Only the built-in
+    # function is known to have shares: parameters of a user's function can be negative,
+    # also if one of them is called e.g. `rho`.
+    is_ces_shaped = transition_func is tf.log_ces_general
     log_share_mask = np.array(
         [
             is_ces_shaped and not _is_elasticity_param(n) and n != "constant"
