@@ -22,7 +22,7 @@ metric_definitions:
     central and far-tail intervals
   shared_interval_mass_error: >-
     absolute error of log(Phi(b) - Phi(a)) and relative error of its derivatives
-    with respect to a and b in the shared measurement kernel, against a 220-digit
+    with respect to a and b in `normal_interval_terms`, against a 220-digit
     decimal integral at the exact binary64 ends, for every representable interval
     with finite ends of absolute value at most 12 (widths down to 1e-17,
     reflections and translations)
@@ -59,7 +59,7 @@ profiles:
         source: design/limited-measurements-chs.md, section 6
         structural_bound:
           value: 0
-          source_digest: sha256:e3495059f615855afd16b30e58e831d1297699d4ac93fc32066d5b1579638e09
+          source_digest: sha256:1c04b3cf9ff58123fbafad159518c2bfee4d9fe0651b6f5ecadbe051d10a906f
           assumptions: >-
             the likelihood evaluates the probability or density of each observed
             event in closed form under the Gaussian predicted state; no maximum,
@@ -82,7 +82,7 @@ profiles:
         source: design/limited-measurements-chs.md, section 6
         structural_bound:
           value: 0
-          source_digest: sha256:e3495059f615855afd16b30e58e831d1297699d4ac93fc32066d5b1579638e09
+          source_digest: sha256:1c04b3cf9ff58123fbafad159518c2bfee4d9fe0651b6f5ecadbe051d10a906f
           assumptions: >-
             the likelihood evaluates the probability or density of each observed
             event in closed form under the Gaussian predicted state; no maximum,

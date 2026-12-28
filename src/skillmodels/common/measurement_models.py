@@ -41,6 +41,7 @@ from skillmodels._input_validation import (
     STRICT_CONFIG,
     ConfigFloat,
     ExactInt,
+    Pair,
     translate_validation_errors,
 )
 from skillmodels.exceptions import ModelSpecInitializationError
@@ -63,20 +64,56 @@ class ProbitMeasurement:
 class TobitMeasurement:
     """Censored-normal measure (not truncated, selected, or zero-inflated).
 
-    `lower` / `upper` are the known censoring bounds; `None` disables that side.
-    At least one bound must be finite. Observations equal to a bound are treated as
-    censored (tail mass); interior observations use the normal density. Observations
-    beyond a bound raise an error.
+    The latent response is `y* = c + x'beta + lambda'theta + eps`,
+    `eps ~ N(0, sigma^2)` with a free `sigma`. Each observation is one of:
+
+    - a value strictly inside the bounds: the normal density of `y*`;
+    - a value at a bound: censored there (`y* <= lower` or `y* >= upper`, a tail
+      mass). A value beyond a bound raises an error;
+    - with `interval_columns`, a missing value with an interval
+      `lo < y* <= hi` from the two named data columns (an interval mass; an
+      infinite end makes it a half-line).
+
+    All observations share the intercept, loadings and `sigma`, so exact and
+    interval observations measure the latent response on one scale. A score that
+    takes integer values but is treated as continuous maps an observed range of
+    scores `k_lo, ..., k_hi` to the latent interval `(k_lo - 0.5, k_hi + 0.5]`
+    (with an infinite end at a censoring bound). Simulation draws the censored value
+    for every observation.
+
+    The likelihood is valid if two assumptions hold. The intervals are the cells of a
+    partition that does not depend on `y*`. Whether an observation is a value, an
+    interval or missing does not depend on `y*` or the factors, given the observed data.
+
+    If all intervals and censored values of a period have one finite end in common and
+    no value is observed inside the bounds, the data do not determine the scale: fix or
+    tie `sigma`.
     """
 
     lower: ConfigFloat | None = 0.0
     """Lower censoring bound, or `None` for no lower censoring."""
     upper: ConfigFloat | None = None
     """Upper censoring bound, or `None` for no upper censoring."""
+    interval_columns: Pair[str] | None = None
+    """Names of the data columns with the lower and the upper end of the latent
+    interval of each observation whose value is missing, or `None`. Both ends are
+    NaN where no interval is observed; `-inf` / `inf` mark an open end. A large number
+    is a finite end, which would distort the start values. `lower` keeps
+    its default of 0; pass `lower=None` for a response without a lower bound."""
 
     def __post_init__(self) -> None:  # noqa: D105
-        if self.lower is None and self.upper is None:
-            msg = "TobitMeasurement needs at least one finite censoring bound."
+        columns = self.interval_columns
+        if columns is not None and columns[0] == columns[1]:
+            msg = (
+                "TobitMeasurement.interval_columns must name two distinct data "
+                f"columns (lower end, upper end), got {columns}."
+            )
+            raise ValueError(msg)
+        if columns is None and self.lower is None and self.upper is None:
+            msg = (
+                "TobitMeasurement needs at least one finite censoring bound or "
+                "interval_columns."
+            )
             raise ValueError(msg)
         if (
             self.lower is not None
@@ -184,12 +221,13 @@ class ObservationEvent(enum.IntEnum):
     - `MISSING` -- the value is NaN.
     - `DENSITY` -- a continuous value: Gaussian, or Tobit strictly inside its bounds.
     - `LOWER_TAIL` -- the latent index lies below a threshold: probit `y = 0`
-      (threshold 0), Tobit `y = lower`, or ordered probit `y = 0` (below `c_1`).
+      (threshold 0), Tobit `y = lower`, a Tobit interval `(-inf, hi]`, or
+      ordered probit `y = 0` (below `c_1`).
     - `UPPER_TAIL` -- the latent index lies above a threshold: probit `y = 1`
-      (threshold 0), Tobit `y = upper`, or ordered probit `y = K - 1` (above
-      `c_{K-1}`).
-    - `INTERVAL` -- the latent index lies between two finite cutpoints: ordered
-      probit `0 < y < K - 1`.
+      (threshold 0), Tobit `y = upper`, a Tobit interval `(lo, inf)`, or
+      ordered probit `y = K - 1` (above `c_{K-1}`).
+    - `INTERVAL` -- the latent index lies between two finite ends: ordered
+      probit `0 < y < K - 1`, or a Tobit interval `(lo, hi]`.
     """
 
     MISSING = 0
@@ -206,11 +244,13 @@ def classify_observations(
     upper: float,
     *,
     n_categories: int | None = None,
+    interval_bounds: np.ndarray | None = None,
 ) -> np.ndarray:
     """Return the `ObservationEvent` code of each value of one measurement.
 
     A Tobit value is censored if it equals a bound, also if the bound was rounded to 32
-    bit.
+    bit. A Tobit observation with a missing value and an interval `(lo, hi]` is
+    `LOWER_TAIL` if `lo = -inf`, `UPPER_TAIL` if `hi = inf`, and `INTERVAL` otherwise.
 
     Args:
         values: 1d float64 array of submitted values; NaN marks a missing value.
@@ -218,6 +258,9 @@ def classify_observations(
         lower: Tobit lower censoring bound (`-inf` if none).
         upper: Tobit upper censoring bound (`+inf` if none).
         n_categories: Number of categories of an ordered-probit measurement.
+        interval_bounds: Array of shape (n_obs, 2) with the lower and the upper
+            end of the latent interval of each Tobit observation that is known
+            only by an interval; NaN where none is.
 
     Return:
         1d int8 array of `ObservationEvent` codes.
@@ -225,7 +268,8 @@ def classify_observations(
     Raises:
         ValueError: If a probit value is not 0 or 1, an ordered-probit value is not
             an integer code in `0..n_categories-1`, a limited-family value is
-            infinite, or a Tobit value is beyond a bound.
+            infinite, a Tobit value is beyond a bound, or an interval is invalid or
+            accompanies a value.
 
     """
     values = np.asarray(values, dtype=np.float64)
@@ -278,7 +322,71 @@ def classify_observations(
             raise ValueError(msg)
     events = np.where(lower_tail, ObservationEvent.LOWER_TAIL, events)
     events = np.where(upper_tail, ObservationEvent.UPPER_TAIL, events)
+    if interval_bounds is not None:
+        events = _with_interval_events(
+            events, missing, interval_bounds, lower=lower, upper=upper
+        )
     return events.astype(np.int8)
+
+
+# The derivatives of the likelihood use the square of the standardized ends.
+_LARGEST_INTERVAL_END = 1e100
+
+
+def _with_interval_events(
+    events: np.ndarray,
+    missing: np.ndarray,
+    interval_bounds: np.ndarray,
+    *,
+    lower: float,
+    upper: float,
+) -> np.ndarray:
+    """Set the events of observations known only by an interval."""
+    lows = np.asarray(interval_bounds[:, 0], dtype=np.float64)
+    highs = np.asarray(interval_bounds[:, 1], dtype=np.float64)
+    given = ~np.isnan(lows) | ~np.isnan(highs)
+    if (given & ~missing).any():
+        msg = "A Tobit observation has both a value and an interval."
+        raise ValueError(msg)
+    if (np.isnan(lows) != np.isnan(highs)).any():
+        msg = (
+            "A Tobit interval needs both ends; mark an open end by -inf or inf, "
+            "not NaN."
+        )
+        raise ValueError(msg)
+    lo, hi = lows[given], highs[given]
+    if not (lo < hi).all():
+        msg = "The lower end of a Tobit interval must be below its upper end."
+        raise ValueError(msg)
+    if (np.isinf(lo) & np.isinf(hi)).any():
+        msg = "A Tobit interval needs at least one finite end."
+        raise ValueError(msg)
+    ends = np.concatenate([lo, hi])
+    ends = ends[np.isfinite(ends)]
+    # Data stored in 32 bit have the rounded bound.
+    beyond_lower = (ends < lower) & (ends != np.float32(lower))
+    beyond_upper = (ends > upper) & (ends != np.float32(upper))
+    if (beyond_lower | beyond_upper).any():
+        msg = (
+            f"A finite end of a Tobit interval lies outside the censoring bounds "
+            f"({lower}, {upper}). Mark an end beyond a bound by -inf or inf."
+        )
+        raise ValueError(msg)
+    if (np.abs(ends) > _LARGEST_INTERVAL_END).any():
+        msg = (
+            "A finite end of a Tobit interval is larger than "
+            f"{_LARGEST_INTERVAL_END:g} in absolute value. Mark an open end by -inf "
+            "or inf."
+        )
+        raise ValueError(msg)
+    interval_events = np.where(
+        np.isneginf(lows),
+        ObservationEvent.LOWER_TAIL,
+        np.where(
+            np.isposinf(highs), ObservationEvent.UPPER_TAIL, ObservationEvent.INTERVAL
+        ),
+    )
+    return np.where(given, interval_events, events)
 
 
 def measurement_loglik(

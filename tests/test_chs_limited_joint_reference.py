@@ -27,15 +27,18 @@ _N_PERIODS = 3
 _FACTORS = ("a", "b")
 _MEASURES = {
     "a": ("probit_a", "gauss_a", "tobit", "gauss_both", "ordered_both"),
-    "b": ("ordered_b", "gauss_b", "probit_b", "gauss_both", "ordered_both"),
+    "b": ("ordered_b", "gauss_b", "probit_b", "gauss_both", "ordered_both", "score"),
 }
 _GAUSSIAN = ("gauss_a", "gauss_both", "gauss_b")
-_LIMITED = ("probit_a", "tobit", "ordered_both", "ordered_b", "probit_b")
+_LIMITED = ("probit_a", "tobit", "ordered_both", "ordered_b", "probit_b", "score")
 _TOBIT_BOUNDS = (-0.4, 1.1)
 _FAMILIES = {
     "probit_a": ProbitMeasurement(),
     "probit_b": ProbitMeasurement(),
     "tobit": TobitMeasurement(lower=_TOBIT_BOUNDS[0], upper=_TOBIT_BOUNDS[1]),
+    "score": TobitMeasurement(
+        lower=None, upper=1.5, interval_columns=("score_low", "score_high")
+    ),
     "ordered_both": OrderedProbitMeasurement(n_categories=5),
     "ordered_b": OrderedProbitMeasurement(n_categories=3),
 }
@@ -78,6 +81,14 @@ def _data(n_obs: int = 40) -> pd.DataFrame:
     values["ordered_b"] = rng.integers(3, size=n_rows).astype(float)
     data = pd.DataFrame(values, index=index)
     data = data.mask(rng.random(data.shape) < 0.2)
+    score = rng.normal(size=n_rows)
+    # A third of the scores is known only by a class: two half-lines and an interval.
+    classes = np.array([-math.inf, -0.5, 0.7, math.inf])
+    codes = np.searchsorted(classes, score) - 1
+    is_class = rng.random(n_rows) < 1 / 3
+    data["score"] = np.where(is_class, np.nan, np.minimum(score, 1.5))
+    data["score_low"] = np.where(is_class, classes[codes], np.nan)
+    data["score_high"] = np.where(is_class, classes[codes + 1], np.nan)
     # The production code stores data in single precision.
     return data.assign(x=rng.normal(size=n_rows)).astype("float32").astype(float)
 
@@ -104,20 +115,23 @@ def _params(template: pd.DataFrame) -> pd.DataFrame:
     return template.assign(value=np.array(values, dtype=float))
 
 
-def _latent_interval(name, y, cutpoints) -> tuple[float, float] | None:
-    """Return the ends of the latent index given `y`, None if `y` is a density."""
+def _latent_interval(name, row, cutpoints) -> tuple[float, float] | None:
+    """Return the ends of the latent index, None if the value has a density."""
+    y = row[name]
     if name.startswith("probit"):
         return (0.0, math.inf) if y == 1 else (-math.inf, 0.0)
     if name.startswith("ordered"):
         ends = [-math.inf, *cutpoints, math.inf]
         return ends[int(y)], ends[int(y) + 1]
-    if name == "tobit":
-        lower, upper = np.array(_TOBIT_BOUNDS, dtype="float32").astype(float)
-        if y <= lower:
-            return -math.inf, _TOBIT_BOUNDS[0]
-        if y >= upper:
-            return _TOBIT_BOUNDS[1], math.inf
-    return None
+    if name == "score" and np.isnan(y):
+        return row["score_low"], row["score_high"]
+    lower, upper = {"tobit": _TOBIT_BOUNDS, "score": (-math.inf, 1.5)}.get(
+        name, (-math.inf, math.inf)
+    )
+    # The data are in single precision, which rounds the bounds outwards.
+    if y <= lower:
+        return -math.inf, lower
+    return (upper, math.inf) if y >= upper else None
 
 
 def _reference_loglike(person: pd.DataFrame, values: dict) -> float:
@@ -139,7 +153,7 @@ def _reference_loglike(person: pd.DataFrame, values: dict) -> float:
         row = person.iloc[t]
         for name in (*_GAUSSIAN, *_LIMITED):
             y = row[name]
-            if np.isnan(y):
+            if np.isnan(y) and (name != "score" or np.isnan(row["score_low"])):
                 continue
             loading = np.array(
                 [values.get(("loadings", t, name, f), 0.0) for f in _FACTORS]
@@ -151,7 +165,7 @@ def _reference_loglike(person: pd.DataFrame, values: dict) -> float:
                 for k in range(1, 5)
                 if ("cutpoints", t, name, f"cutpoint_{k}") in values
             ]
-            interval = _latent_interval(name, y, cutpoints)
+            interval = _latent_interval(name, row, cutpoints)
             contributions = np.empty(2)
             for k in range(2):
                 gain = covs[k] @ loading

@@ -47,7 +47,10 @@ def normal_interval_terms(
     upper = jnp.asarray(upper, dtype=jnp.float64)
     # Keep the width and its derivatives independent of the location. Compute
     # both standardized ends directly for the wide half-line formula.
-    half = 0.5 * ((upper - lower) / scale)
+    # Only half-widths up to `_NARROW_SWITCH` are read, so cap wider spans, which can
+    # be infinite for finite ends.
+    span = upper - lower
+    half = 0.5 * jnp.where(span <= scale, span, scale) / scale
     lower = (lower - loc) / scale
     upper = (upper - loc) / scale
     flip = lower + upper > 0.0

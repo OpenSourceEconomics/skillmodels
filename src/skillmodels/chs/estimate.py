@@ -359,7 +359,8 @@ def _fail_if_empty_category_is_unidentified(
 
     observed = {
         (aug_period, var): _observed_categories(
-            panel.loc[period_of_row == labels.aug_periods_to_periods[aug_period], var],
+            panel[period_of_row == labels.aug_periods_to_periods[aug_period]],
+            var,
             models[var],
         )
         for aug_period, var in processed_model.update_info.index
@@ -423,19 +424,29 @@ def _n_categories(model: MeasurementModel) -> int:
     return model.n_categories if isinstance(model, OrderedProbitMeasurement) else 2
 
 
-def _observed_categories(values: pd.Series, model: MeasurementModel) -> frozenset[int]:
-    """Return the categories with observations; an uncensored Tobit value is in both."""
-    values = values.dropna().astype(float)
+def _observed_categories(
+    data: pd.DataFrame, var: str, model: MeasurementModel
+) -> frozenset[int]:
+    """Return the categories with observations.
+
+    An uncensored value and a finite interval of a Tobit are in both.
+    """
     if not isinstance(model, TobitMeasurement):
-        return frozenset(int(value) for value in values.unique())
+        return frozenset(int(v) for v in data[var].dropna().astype(float).unique())
     events = classify_observations(
-        values.to_numpy(), *resolve_measurement_family(model)
+        data[var].to_numpy(dtype=float, na_value=np.nan),
+        *resolve_measurement_family(model),
+        interval_bounds=None
+        if model.interval_columns is None
+        else data[list(model.interval_columns)].to_numpy(dtype=float, na_value=np.nan),
     )
     categories = frozendict(
         {
             ObservationEvent.LOWER_TAIL: (0,),
             ObservationEvent.UPPER_TAIL: (1,),
             ObservationEvent.DENSITY: (0, 1),
+            ObservationEvent.INTERVAL: (0, 1),
+            ObservationEvent.MISSING: (),
         }
     )
     return frozenset(
